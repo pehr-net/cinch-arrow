@@ -29,7 +29,7 @@ import foreign/managed
 
 export ArrowError (..), count-i64, i64-text, nat-of, pair-one, pair-two
 export Mapping (..), Buf, buf-of, buf-mapped, buf-len, buf-slice, buf-bytes, buf-pinned, buf-equals
-export rd-u8, rd-u16, rd-u32, rd-i32, rd-u64, rd-i64
+export rd-u8, rd-u16, rd-u32, rd-i32, rd-u64, rd-i64, buf-sum-i64, buf-sum-i64-unproved
 
 data ArrowError
   | Truncated I64
@@ -220,3 +220,41 @@ rd-u64 b i =
 
 rd-i64: Buf -> I64 -> Result ArrowError I64
 rd-i64 b i = map-result wrapping-u64-to-i64 (rd-u64 b i)
+
+-- | The wrapping sum of `n` little-endian int64 values from `pos`: one bounds
+-- check for the run and, for a mapping, one entry into it, where `rd-i64`
+-- pays both per value.
+buf-sum-i64: Buf -> I64 -> I64 -> Result ArrowError I64
+buf-sum-i64 b pos n =
+  if n < 0 || not (in-range b pos (wrapping-mul-i64 n 8)) then Err (Truncated pos)
+    else case b of
+      Heap bytes start _ -> Ok (heap-sum-i64 bytes (wrapping-add-i64 start pos) (nat-of n) 0)
+      Raw m off _ -> Ok (at-mapped m off (\a -> raw-sum-i64 a pos (nat-of n) 0))
+
+heap-sum-i64: Bytes -> I64 -> Nat -> I64 -> I64
+heap-sum-i64 bytes p k acc =
+  if k == 0 then acc
+    else heap-sum-i64 bytes (wrapping-add-i64 p 8) (k - 1) (wrapping-add-i64 acc (case heap-u64 bytes p of
+      Ok v -> wrapping-u64-to-i64 v
+      Err _ -> 0))
+
+-- | `buf-sum-i64` counting its loop in I64, which the termination checker
+-- cannot measure, so it is marked as possibly diverging: the probe that
+-- prices the Nat counter a termination proof needs.
+buf-sum-i64-unproved: Buf -> I64 -> I64 -> Result ArrowError I64
+buf-sum-i64-unproved b pos n =
+  if n < 0 || not (in-range b pos (wrapping-mul-i64 n 8)) then Err (Truncated pos)
+    else case b of
+      Heap bytes start _ -> Ok (heap-sum-i64 bytes (wrapping-add-i64 start pos) (nat-of n) 0)
+      Raw m off _ -> Ok (at-mapped m off (\a -> raw-sum-i64-unproved a pos (wrapping-add-i64 pos (wrapping-mul-i64 n 8)) 0))
+
+#[diverges]
+raw-sum-i64-unproved: I64 -> I64 -> I64 -> I64 -> I64
+raw-sum-i64-unproved a p end acc =
+  if end <= p then acc
+    else raw-sum-i64-unproved a (wrapping-add-i64 p 8) end (wrapping-add-i64 acc (wrapping-u64-to-i64 (raw-le64 a p)))
+
+raw-sum-i64: I64 -> I64 -> Nat -> I64 -> I64
+raw-sum-i64 a p k acc =
+  if k == 0 then acc
+    else raw-sum-i64 a (wrapping-add-i64 p 8) (k - 1) (wrapping-add-i64 acc (wrapping-u64-to-i64 (raw-le64 a p)))

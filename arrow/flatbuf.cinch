@@ -146,8 +146,8 @@ data Slot
   | SLong I64
   | SRef I64
 
-fb-new: FbB
-fb-new = FbB { chunks = Nil, fsize = 0 }
+fb-new: Unit -> FbB
+fb-new _ = FbB { chunks = Nil, fsize = 0 }
 
 fb-push: FbB -> Bytes -> FbB
 fb-push b x = FbB { chunks = Cons x b.chunks, fsize = wrapping-add-i64 b.fsize (bytes-len-i64 x) }

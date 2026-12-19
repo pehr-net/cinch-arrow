@@ -177,19 +177,19 @@ negate-digits digits carry = case digits of
     let v = wrapping-add-i64 (wrapping-sub-i64 255 d) carry in
     Cons (bit-and-i64 v 255) (negate-digits rest (wrapping-shr-i64 v 8))
 
--- | The decimal digits of `raw` from `i` folded into `digits`.
--- Recursion over the nested tree, which the termination checker cannot follow.
-#[diverges]
-read-digits: Buf -> I64 -> List I64 -> Result ArrowError (List I64)
-read-digits raw i digits =
-  if buf-len raw <= i then Ok digits
+-- | The decimal digits of `raw` from `i`, `left` of them, folded into
+-- `digits`.
+#[decreases(left)]
+read-digits: Buf -> I64 -> Nat -> List I64 -> Result ArrowError (List I64)
+read-digits raw i left digits =
+  if left == 0 then Ok digits
     else case rd-u8 raw i of
       Err e -> Err e
       Ok c ->
         let d = wrapping-sub-i64 (u8-to-i64 c) 48 in
         if d < 0 || 9 < d then bad "decimal digit"
           else case times-ten-plus digits d of
-            (next, out) -> if eq-i64 out 0 then read-digits raw (wrapping-add-i64 i 1) next else bad "decimal out of range"
+            (next, out) -> if eq-i64 out 0 then read-digits raw (wrapping-add-i64 i 1) (left - 1) next else bad "decimal out of range"
 
 last-digit: List I64 -> I64
 last-digit ds = case ds of
@@ -207,7 +207,7 @@ decimal-bytes width s = do
   let negative = eq-i64 sign 45
   let start = if negative || eq-i64 sign 43 then 1 else 0
   nonempty <-? (if buf-len raw <= start then bad "empty decimal" else Ok ())
-  magnitude <-? read-digits raw start (replicate (nat-of (wrapping-add-i64 width 1)) 0)
+  magnitude <-? read-digits raw start (nat-of (wrapping-sub-i64 (buf-len raw) start)) (replicate (nat-of (wrapping-add-i64 width 1)) 0)
   let digits = if negative then negate-digits magnitude 1 else magnitude
   let spare = last-digit digits
   let top = last-digit (take (nat-of width) digits)
@@ -348,14 +348,6 @@ type-of kids t = do
     else if name == "runendencoded" then run-end-of kids
     else Err (Unsupported (string-concat "type " name))
 
--- | The field's child fields; `children` may be absent for a flat type.
--- Recursion over the nested tree, which the termination checker cannot follow.
-#[diverges]
-child-fields-of: Json -> Result ArrowError (List Field)
-child-fields-of f = case jget "children" f of
-  None -> Ok Nil
-  Some v -> each field-of (jlist v)
-
 -- | A flat type must have no children.
 kids-fit: ArrowType -> List Field -> Result ArrowError Unit
 kids-fit t kids = case (child-fields t, kids) of
@@ -384,13 +376,16 @@ dict-of f = case jget "dictionary" f of
       TInt w s -> Ok (Some (DictEncoding { dict-id = did, index-width = w, index-signed = s, ordered = ordered }))
       _ -> bad "dictionary indexType"
 
--- Recursion over the nested tree, which the termination checker cannot follow.
-#[diverges]
-field-of: Json -> Result ArrowError Field
-field-of f = do
+-- | A field and its children (`children` may be absent for a flat type),
+-- with `depth` levels left.
+#[decreases(depth)]
+field-of: Nat -> Json -> Result ArrowError Field
+field-of depth f = do
   name <-? get-with as-string "name" f
   nullable <-? get-with as-bool "nullable" f
-  kids <-? child-fields-of f
+  kids <-? (case jget "children" f of
+              None -> Ok Nil
+              Some v -> if depth == 0 then (too-deep ()) else each (\k -> field-of (depth - 1) k) (jlist v))
   ty <-? get-with (type-of kids) "type" f
   fits <-? kids-fit ty kids
   dict <-? dict-of f
@@ -500,8 +495,8 @@ data Parts = { p-offsets: Bytes, p-values: Bytes, p-sizes: Bytes, p-variadic: Li
 parts: Bytes -> Bytes -> Bytes -> List Bytes -> Parts
 parts o v s x = Parts { p-offsets = o, p-values = v, p-sizes = s, p-variadic = x }
 
-no-bytes: Bytes
-no-bytes = bytes-new 0
+no-bytes: Unit -> Bytes
+no-bytes _ = bytes-new 0
 
 -- | The list `key` of column `c`, which must hold `n` entries.
 counted: String -> I64 -> Json -> Result ArrowError (List Json)
@@ -514,19 +509,19 @@ parts-of: ArrowType -> I64 -> Json -> Result ArrowError Parts
 parts-of t n c =
   let w = offset-width t in
   case t of
-    TNull -> Ok (parts no-bytes no-bytes no-bytes Nil)
-    TRunEnd _ _ -> Ok (parts no-bytes no-bytes no-bytes Nil)
-    TStruct _ -> Ok (parts no-bytes no-bytes no-bytes Nil)
-    TFixedList _ _ -> Ok (parts no-bytes no-bytes no-bytes Nil)
+    TNull -> Ok (parts (no-bytes ()) (no-bytes ()) (no-bytes ()) Nil)
+    TRunEnd _ _ -> Ok (parts (no-bytes ()) (no-bytes ()) (no-bytes ()) Nil)
+    TStruct _ -> Ok (parts (no-bytes ()) (no-bytes ()) (no-bytes ()) Nil)
+    TFixedList _ _ -> Ok (parts (no-bytes ()) (no-bytes ()) (no-bytes ()) Nil)
     TUnion mode _ _ -> do
       ids <-? counted "TYPE_ID" n c
       types <-? ints-of 8 ids
       offsets <-? dense-offsets mode n c
-      Ok (parts offsets types no-bytes Nil)
-    TUtf8 -> map-result (\ss -> let b = text-buffers w ss in parts (pair-one b) (pair-two b) no-bytes Nil) (get-data n c as-string)
-    TLargeUtf8 -> map-result (\ss -> let b = text-buffers w ss in parts (pair-one b) (pair-two b) no-bytes Nil) (get-data n c as-string)
-    TBinary -> map-result (\raws -> parts (offsets-of w raws) (bytes-concat raws) no-bytes Nil) (get-data n c as-hex)
-    TLargeBinary -> map-result (\raws -> parts (offsets-of w raws) (bytes-concat raws) no-bytes Nil) (get-data n c as-hex)
+      Ok (parts offsets types (no-bytes ()) Nil)
+    TUtf8 -> map-result (\ss -> let b = text-buffers w ss in parts (pair-one b) (pair-two b) (no-bytes ()) Nil) (get-data n c as-string)
+    TLargeUtf8 -> map-result (\ss -> let b = text-buffers w ss in parts (pair-one b) (pair-two b) (no-bytes ()) Nil) (get-data n c as-string)
+    TBinary -> map-result (\raws -> parts (offsets-of w raws) (bytes-concat raws) (no-bytes ()) Nil) (get-data n c as-hex)
+    TLargeBinary -> map-result (\raws -> parts (offsets-of w raws) (bytes-concat raws) (no-bytes ()) Nil) (get-data n c as-hex)
     TUtf8View -> views-of True n c
     TBinaryView -> views-of False n c
     TListView _ -> do
@@ -534,26 +529,26 @@ parts-of t n c =
       sizes <-? counted "SIZE" n c
       o <-? ints-of (wrapping-mul-i64 8 w) offs
       s <-? ints-of (wrapping-mul-i64 8 w) sizes
-      Ok (parts o no-bytes s Nil)
+      Ok (parts o (no-bytes ()) s Nil)
     TLargeListView _ -> do
       offs <-? counted "OFFSET" n c
       sizes <-? counted "SIZE" n c
       o <-? ints-of (wrapping-mul-i64 8 w) offs
       s <-? ints-of (wrapping-mul-i64 8 w) sizes
-      Ok (parts o no-bytes s Nil)
+      Ok (parts o (no-bytes ()) s Nil)
     _ ->
       if 0 < w then do
           offs <-? get-each as-i64 "OFFSET" c
-          Ok (parts (packed 64 (push-int (wrapping-mul-i64 8 w)) offs) no-bytes no-bytes Nil)
+          Ok (parts (packed 64 (push-int (wrapping-mul-i64 8 w)) offs) (no-bytes ()) (no-bytes ()) Nil)
         else do
           vals <-? counted "DATA" n c
           v <-? fixed-data t vals
-          Ok (parts no-bytes v no-bytes Nil)
+          Ok (parts (no-bytes ()) v (no-bytes ()) Nil)
 
 -- | A dense union's offsets; a sparse union has none.
 dense-offsets: UnionMode -> I64 -> Json -> Result ArrowError Bytes
 dense-offsets mode n c = case mode of
-  Sparse -> Ok no-bytes
+  Sparse -> Ok (no-bytes ())
   Dense -> case counted "OFFSET" n c of
     Err e -> Err e
     Ok offs -> ints-of 32 offs
@@ -568,24 +563,15 @@ views-of textual n c = do
   vs <-? counted "VIEWS" n c
   views <-? each (view-of textual) vs
   bufs <-? get-or Nil (\v -> each as-hex (jlist v)) "VARIADIC_DATA_BUFFERS" c
-  Ok (parts no-bytes (bytes-concat views) no-bytes bufs)
+  Ok (parts (no-bytes ()) (bytes-concat views) (no-bytes ()) bufs)
 
 -- Columns and tables --------------------------------------------------------
 
--- | The child columns of a nested column, one per child field.
--- Recursion over the nested tree, which the termination checker cannot follow.
-#[diverges]
-children-of: List Field -> Json -> Result ArrowError (List ArrowArray)
-children-of fields c = case fields of
-  Nil -> Ok Nil
-  _ -> get-with (\v -> columns-of False fields (jlist v)) "children" c
-
--- | The column for field `f`. A dictionary's column is named after its id,
--- not its field, so `named` says whether to check the name.
--- Recursion over the nested tree, which the termination checker cannot follow.
-#[diverges]
-column-of: Bool -> Field -> Json -> Result ArrowError ArrowArray
-column-of named f c = do
+-- | The column for field `f`, given its child columns. A dictionary's
+-- column is named after its id, not its field, so `named` says whether to
+-- check the name.
+column-of: Bool -> Field -> Json -> List ArrowArray -> Result ArrowError ArrowArray
+column-of named f c kids = do
   name <-? get-with as-string "name" c
   n <-? get-with as-i64 "count" c
   same-name <-? (if not named || name == f.name then Ok () else bad (string-concat "column out of schema order: " name))
@@ -595,24 +581,32 @@ column-of named f c = do
                Some vs -> if eq-i64 (count-i64 vs) n then Ok () else bad (string-concat "VALIDITY length differs from count in " name)
                None -> Ok ())
   ps <-? parts-of t n c
-  kids <-? children-of (child-fields t) c
   Ok (arr-build t n valid ps.p-offsets ps.p-values ps.p-sizes ps.p-variadic kids NoDict)
 
--- Recursion over the nested tree, which the termination checker cannot follow.
-#[diverges]
-columns-of: Bool -> List Field -> List Json -> Result ArrowError (List ArrowArray)
-columns-of named fields cols = case (fields, cols) of
-  (Nil, Nil) -> Ok Nil
-  (Cons f fs, Cons c cs) -> case column-of named f c of
-    Err e -> Err e
-    Ok a -> map-result (\rest -> Cons a rest) (columns-of named fs cs)
-  _ -> bad "column count differs from the schema"
+-- | One column per field, each with its child columns, `depth` levels left.
+-- One function walks both down and along, so every recursive call lowers the
+-- measure: the depth for the children, the fields left for the siblings.
+#[decreases(depth, fields)]
+columns-of: Nat -> Bool -> List Field -> List Json -> Result ArrowError (List ArrowArray)
+columns-of depth named fields cols = case fields of
+  Nil -> (case cols of
+            Nil -> Ok Nil
+            _ -> bad "column count differs from the schema")
+  Cons f fs -> case cols of
+    Nil -> bad "column count differs from the schema"
+    Cons c cs -> do
+      kids <-? (case child-fields (layout-type f) of
+                  Nil -> Ok Nil
+                  ks -> if depth == 0 then (too-deep ()) else get-with (\v -> columns-of (depth - 1) False ks (jlist v)) "children" c)
+      a <-? column-of named f c kids
+      rest <-? columns-of depth named fs cs
+      Ok (Cons a rest)
 
 batch-of: List Field -> Dicts -> Json -> Result ArrowError Batch
 batch-of fields ds b = do
   rows <-? get-with as-i64 "count" b
   cols <-? get-with (\v -> Ok (jlist v)) "columns" b
-  arrays <-? columns-of True fields cols
+  arrays <-? columns-of max-depth True fields cols
   attached <-? attach-all ds fields arrays Nil
   Ok (Batch { rows = rows, columns = attached })
 
@@ -628,7 +622,10 @@ dictionary-of dfs ds d = do
   body <-? need "data" d
   cols <-? get-with (\v -> Ok (jlist v)) "columns" body
   column <-? (case cols of
-                Cons c Nil -> column-of False vf c
+                Cons c Nil -> (case columns-of max-depth False (Cons vf Nil) (Cons c Nil) of
+                                 Ok (Cons a Nil) -> Ok a
+                                 Ok _ -> bad "dictionary data is not one column"
+                                 Err e -> Err e)
                 _ -> bad "dictionary data is not one column")
   values <-? attach ds vf column
   add-dict ds did delta values
@@ -644,7 +641,7 @@ dictionaries-of dfs ds entries = case entries of
 json-table: Json -> Result ArrowError Table
 json-table j = do
   schema <-? need "schema" j
-  fields <-? get-each field-of "fields" schema
+  fields <-? get-each (field-of max-depth) "fields" schema
   metadata <-? meta-of schema
   entries <-? get-or Nil (\v -> Ok (jlist v)) "dictionaries" j
   ds <-? dictionaries-of (dict-fields fields) (Dicts { known = Nil }) entries
@@ -680,8 +677,6 @@ ids-eq xs ys = case (xs, ys) of
   (Cons x xr, Cons y yr) -> eq-i64 x y && ids-eq xr yr
   _ -> False
 
--- Recursion over the nested tree, which the termination checker cannot follow.
-#[diverges]
 type-eq: ArrowType -> ArrowType -> Bool
 type-eq a b = case (a, b) of
   (TNull, TNull) -> True
@@ -706,18 +701,16 @@ type-eq a b = case (a, b) of
   (TListView f, TListView g) -> field-eq f g
   (TLargeListView f, TLargeListView g) -> field-eq f g
   (TFixedList f n, TFixedList g m) -> eq-i64 n m && field-eq f g
-  (TStruct fs, TStruct gs) -> fields-eq (fields-list fs) (fields-list gs)
-  (TMap f p, TMap g q) -> p == q && field-eq f g
-  (TUnion m i fs, TUnion n j gs) -> mode-eq m n && ids-eq i j && fields-eq (fields-list fs) (fields-list gs)
+  (TStruct fs, TStruct gs) -> fields-eq fs gs
+  (TMap f p, TMap g q) -> p == q && entries-eq f g
+  (TUnion m i fs, TUnion n j gs) -> mode-eq m n && ids-eq i j && fields-eq fs gs
   (TRunEnd r v, TRunEnd s w) -> field-eq r s && field-eq v w
   _ -> False
 
--- Recursion over the nested tree, which the termination checker cannot follow.
-#[diverges]
-fields-eq: List Field -> List Field -> Bool
+fields-eq: Fields -> Fields -> Bool
 fields-eq xs ys = case (xs, ys) of
-  (Nil, Nil) -> True
-  (Cons f fs, Cons g gs) -> field-eq f g && fields-eq fs gs
+  (FieldsEnd, FieldsEnd) -> True
+  (FieldsCons f fs, FieldsCons g gs) -> field-eq f g && fields-eq fs gs
   _ -> False
 
 opt-eq: forall a. (a -> a -> Bool) -> Option a -> Option a -> Bool
@@ -736,8 +729,22 @@ meta-eq xs ys =
   eq-i64 (count-i64 xs) (count-i64 ys)
   && all (\m -> any (\n -> m.key == n.key && m.value == n.value) ys) xs
 
--- Recursion over the nested tree, which the termination checker cannot follow.
-#[diverges]
+-- | A map's entries field against another's. The format names them
+-- `entries`, `key` and `value` without enforcing it (Schema.fbs, Map), and
+-- writers differ, so their names are not compared.
+entries-eq: Field -> Field -> Bool
+entries-eq f g =
+  f.nullable == g.nullable && opt-eq dict-eq f.dict g.dict && (case (f.atype, g.atype) of
+    (TStruct fs, TStruct gs) -> unnamed-eq fs gs
+    _ -> type-eq f.atype g.atype)
+
+unnamed-eq: Fields -> Fields -> Bool
+unnamed-eq xs ys = case (xs, ys) of
+  (FieldsEnd, FieldsEnd) -> True
+  (FieldsCons f fs, FieldsCons g gs) ->
+    f.nullable == g.nullable && type-eq f.atype g.atype && opt-eq dict-eq f.dict g.dict && unnamed-eq fs gs
+  _ -> False
+
 field-eq: Field -> Field -> Bool
 field-eq f g =
   f.name == g.name && f.nullable == g.nullable && type-eq f.atype g.atype
@@ -750,18 +757,32 @@ is-dict a = case a.dict of
 
 -- | Slot `i` of `a` and slot `j` of `b`, two arrays of the same field:
 -- validity, then the value. The indices differ inside lists, unions, runs
--- and dictionaries.
--- Recursion over the nested tree, which the termination checker cannot follow.
-#[diverges]
+-- and dictionaries. The comparison descends `a.children` and `a.dict`
+-- themselves, never a list made from them, which is what the termination
+-- checker follows.
 slot-eq: ArrowArray -> I64 -> ArrowArray -> I64 -> Bool
 slot-eq a i b j =
   if not (arr-valid a i == arr-valid b j) then False
     else if not (arr-valid a i) then True
     else if is-dict a || is-dict b then
-      case (arr-dict-slot a i, arr-dict-slot b j) of
-        (Some (ca, x), Some (cb, y)) -> slot-eq ca x cb y
+      case (a.dict, b.dict, arr-int a i, arr-int b j) of
+        (DictChunks ca, DictChunks cb, Some k, Some m) -> 0 <= k && 0 <= m && entry-eq ca k cb m
         _ -> False
     else value-eq a i b j
+
+-- | Entry `k` of the dictionary chunks `ca` against entry `m` of `cb`.
+entry-eq: Arrays -> I64 -> Arrays -> I64 -> Bool
+entry-eq ca k cb m = case ca of
+  ArraysEnd -> False
+  ArraysCons c rest ->
+    if k < c.len then entry-eq-in c k cb m else entry-eq rest (wrapping-sub-i64 k c.len) cb m
+
+-- | Slot `k` of chunk `c` against entry `m` of the chunks `cb`.
+entry-eq-in: ArrowArray -> I64 -> Arrays -> I64 -> Bool
+entry-eq-in c k cb m = case cb of
+  ArraysEnd -> False
+  ArraysCons d rest ->
+    if m < d.len then slot-eq c k d m else entry-eq-in c k rest (wrapping-sub-i64 m d.len)
 
 value-eq: ArrowArray -> I64 -> ArrowArray -> I64 -> Bool
 value-eq a i b j = case int-width a.kind of
@@ -769,7 +790,7 @@ value-eq a i b j = case int-width a.kind of
   None -> case a.kind of
     TFloat _ -> opt-eq eq-u64 (map-option f64-bits (arr-float a i)) (map-option f64-bits (arr-float b j))
     TBool -> opt-eq (\p q -> p == q) (arr-bool a i) (arr-bool b j)
-    TStruct _ -> kids-eq (arr-children a) i (arr-children b) j
+    TStruct _ -> kids-eq a.children i b.children j
     TList _ -> range-eq a i b j
     TLargeList _ -> range-eq a i b j
     TListView _ -> range-eq a i b j
@@ -784,39 +805,43 @@ value-eq a i b j = case int-width a.kind of
         else opt-eq (\p q -> buf-bytes p == buf-bytes q) (arr-binary a i) (arr-binary b j)
 
 -- | A struct slot: every child at the same slot.
-kids-eq: List ArrowArray -> I64 -> List ArrowArray -> I64 -> Bool
+kids-eq: Arrays -> I64 -> Arrays -> I64 -> Bool
 kids-eq xs i ys j = case (xs, ys) of
-  (Nil, Nil) -> True
-  (Cons x xr, Cons y yr) -> slot-eq x i y j && kids-eq xr i yr j
+  (ArraysEnd, ArraysEnd) -> True
+  (ArraysCons x xr, ArraysCons y yr) -> slot-eq x i y j && kids-eq xr i yr j
   _ -> False
 
 -- | A list slot: runs of child slots of the same length and the same slots.
 range-eq: ArrowArray -> I64 -> ArrowArray -> I64 -> Bool
-range-eq a i b j = case (arr-range a i, arr-range b j, arr-children a, arr-children b) of
-  (Some (s, e), Some (t, u), Cons ca _, Cons cb _) ->
+range-eq a i b j = case (arr-range a i, arr-range b j, a.children, b.children) of
+  (Some (s, e), Some (t, u), ArraysCons ca _, ArraysCons cb _) ->
     let n = wrapping-sub-i64 e s in
-    eq-i64 n (wrapping-sub-i64 u t) && run-eq ca s cb t (nat-of n)
+    eq-i64 n (wrapping-sub-i64 u t) && every-step (nat-of n) s t (\x y -> slot-eq ca x cb y)
   _ -> False
 
--- | `k` slots of `ca` from `s` against `k` slots of `cb` from `t`.
-run-eq: ArrowArray -> I64 -> ArrowArray -> I64 -> Nat -> Bool
-run-eq ca s cb t k =
+-- | `p` holds for `k` steps of a pair of indices, from `s` and `t`.
+every-step: Nat -> I64 -> I64 -> (I64 -> I64 -> Bool) -> Bool
+every-step k s t p =
   if k == 0 then True
-    else slot-eq ca s cb t && run-eq ca (wrapping-add-i64 s 1) cb (wrapping-add-i64 t 1) (k - 1)
+    else p s t && every-step (k - 1) (wrapping-add-i64 s 1) (wrapping-add-i64 t 1) p
 
 -- | A union slot: the same child, and that child's slots equal.
 union-eq: ArrowArray -> I64 -> ArrowArray -> I64 -> Bool
 union-eq a i b j = case (arr-union a i, arr-union b j) of
-  (Some (p, x), Some (q, y)) ->
-    eq-i64 p q && (case (nth (nat-of p) (arr-children a), nth (nat-of q) (arr-children b)) of
-      (Some ca, Some cb) -> slot-eq ca x cb y
-      _ -> False)
+  (Some (p, x), Some (q, y)) -> eq-i64 p q && child-eq p a.children x b.children y
+  _ -> False
+
+-- | Slot `x` of child `p` of `xs` against slot `y` of child `p` of `ys`.
+child-eq: I64 -> Arrays -> I64 -> Arrays -> I64 -> Bool
+child-eq p xs x ys y = case (xs, ys) of
+  (ArraysCons ca xr, ArraysCons cb yr) ->
+    if p <= 0 then slot-eq ca x cb y else child-eq (wrapping-sub-i64 p 1) xr x yr y
   _ -> False
 
 -- | A run-end-encoded slot: its runs' values equal.
 run-value-eq: ArrowArray -> I64 -> ArrowArray -> I64 -> Bool
-run-value-eq a i b j = case (arr-run a i, arr-run b j, arr-children a, arr-children b) of
-  (Some x, Some y, Cons _ (Cons va _), Cons _ (Cons vb _)) -> slot-eq va x vb y
+run-value-eq a i b j = case (arr-run a i, arr-run b j, a.children, b.children) of
+  (Some x, Some y, ArraysCons _ (ArraysCons va _), ArraysCons _ (ArraysCons vb _)) -> slot-eq va x vb y
   _ -> False
 
 -- | The first slot from `i` (k slots) where the arrays differ.

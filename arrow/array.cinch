@@ -53,6 +53,7 @@ export arr-offset, arr-range, arr-union, arr-run, arr-dict-slot, union-position
 export half-to-f64, f64-to-half
 export arr-from-ints, arr-from-bools, arr-from-strings, arr-build, bitmap
 export table-column, table-rows, column-sum
+export max-depth, too-deep
 export Dicts (..), dict-fields, plain-field, with-dict, with-children, attach, attach-all, add-dict, each-slot, id-lookup
 
 -- Types ---------------------------------------------------------------------
@@ -587,6 +588,17 @@ arr-dict-slot a i = case a.dict of
     None -> None
     Some k -> if k < 0 then None else chunk-slot cs k
 
+-- | How deep fields may nest: 64, the limit Arrow C++'s IPC reader sets
+-- (`kMaxNestingDepth`). Each reader that walks fields out of a file counts it
+-- down a level at a time, so a file whose fields point back at themselves is
+-- refused rather than followed for ever, and the count is the measure that
+-- proves the walk ends.
+max-depth: Nat
+max-depth = 64
+
+too-deep: forall x. Unit -> Result ArrowError x
+too-deep _ = Err (Malformed "fields nested more than 64 deep")
+
 -- Dictionaries --------------------------------------------------------------
 
 plain-field: Field -> Field
@@ -594,15 +606,38 @@ plain-field f = Field { name = f.name, nullable = f.nullable, atype = f.atype, d
 
 -- | Every dictionary-encoded field as (id, the field of its values), each
 -- field's after those within its values, so a dictionary comes after any it
--- depends on. It descends the type tree through `child-fields`, whose list the
--- termination checker cannot follow, so it is marked as possibly diverging.
-#[diverges]
+-- depends on.
 dict-fields: List Field -> List (I64, Field)
-dict-fields fs = foldr (\f acc ->
-    let inner = dict-fields (child-fields f.atype) in
-    case f.dict of
-      Some d -> append inner (Cons (d.dict-id, plain-field f) acc)
-      None -> append inner acc) Nil fs
+dict-fields fs = case fs of
+  Nil -> Nil
+  Cons f rest -> append (field-dicts f) (dict-fields rest)
+
+-- The walk descends `Field`, `ArrowType` and `Fields` themselves, never a list
+-- made from them, which is what the termination checker follows.
+field-dicts: Field -> List (I64, Field)
+field-dicts f =
+  let inner = type-dicts f.atype in
+  case f.dict of
+    Some d -> append inner (Cons (d.dict-id, plain-field f) Nil)
+    None -> inner
+
+type-dicts: ArrowType -> List (I64, Field)
+type-dicts t = case t of
+  TList g -> field-dicts g
+  TLargeList g -> field-dicts g
+  TListView g -> field-dicts g
+  TLargeListView g -> field-dicts g
+  TFixedList g _ -> field-dicts g
+  TMap g _ -> field-dicts g
+  TStruct fs -> fields-dicts fs
+  TUnion _ _ fs -> fields-dicts fs
+  TRunEnd r v -> append (field-dicts r) (field-dicts v)
+  _ -> Nil
+
+fields-dicts: Fields -> List (I64, Field)
+fields-dicts fs = case fs of
+  FieldsEnd -> Nil
+  FieldsCons f rest -> append (field-dicts f) (fields-dicts rest)
 
 -- | Each dictionary read so far: its id and its chunks in order.
 data Dicts = { known: List (I64, List ArrowArray) }
@@ -623,9 +658,8 @@ check-indices a size = each-slot a.len (\i ->
       Some k -> if 0 <= k && k < size then Ok () else Err (Malformed "dictionary index out of range")
       None -> Err (Malformed "dictionary index unreadable"))
 
--- | Give each dictionary-encoded array within `a` its dictionary.
--- Recursion over the nested tree, which the termination checker cannot follow.
-#[diverges]
+-- | Give each dictionary-encoded array within `a` its dictionary. It
+-- descends `a.children` itself, which the termination checker follows.
 attach: Dicts -> Field -> ArrowArray -> Result ArrowError ArrowArray
 attach ds f a = case f.dict of
   Some d -> case id-lookup d.dict-id ds.known of
@@ -636,11 +670,16 @@ attach ds f a = case f.dict of
   None -> case child-fields f.atype of
     Nil -> Ok a
     kids -> do
-      attached <-? attach-all ds kids (arr-children a) Nil
+      attached <-? attach-kids ds kids a.children Nil
       Ok (with-children a attached)
 
--- Recursion over the nested tree, which the termination checker cannot follow.
-#[diverges]
+attach-kids: Dicts -> List Field -> Arrays -> List ArrowArray -> Result ArrowError (List ArrowArray)
+attach-kids ds fields arrays acc = case (fields, arrays) of
+  (Cons f fs, ArraysCons a rest) -> case attach ds f a of
+    Err e -> Err e
+    Ok b -> attach-kids ds fs rest (Cons b acc)
+  _ -> Ok (reverse acc)
+
 attach-all: Dicts -> List Field -> List ArrowArray -> List ArrowArray -> Result ArrowError (List ArrowArray)
 attach-all ds fields arrays acc = case (fields, arrays) of
   (Cons f fs, Cons a as-rest) -> case attach ds f a of
@@ -686,8 +725,9 @@ pack-bits xs bb acc k = case xs of
 bitmap: List Bool -> Bytes
 bitmap bs = pack-bits bs (bb-with-capacity 8) 0 0
 
-none: Buf
-none = buf-of (bytes-new 0)
+-- | An empty buffer, made per use (see `magic` in arrow/ipc).
+none: Unit -> Buf
+none _ = buf-of (bytes-new 0)
 
 -- | An array from its parts. `valid` gives each slot's validity, or is
 -- `None` for a layout without a bitmap (Null, Union, RunEndEncoded); a Null
@@ -700,8 +740,8 @@ arr-build kind len valid offsets values sizes variadic kids dict =
         (_, None) -> 0
   in
   let vbuf = case valid of
-        Some vs -> if eq-i64 nulls 0 then none else buf-of (bitmap vs)
-        None -> none
+        Some vs -> if eq-i64 nulls 0 then (none ()) else buf-of (bitmap vs)
+        None -> (none ())
   in
   ArrowArray { kind = kind, len = len, nulls = nulls, validity = vbuf,
           offsets = buf-of offsets, values = buf-of values, sizes = buf-of sizes,

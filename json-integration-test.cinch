@@ -7,10 +7,9 @@
 -- JSON_TO_ARROW reads the integration JSON file and writes the table as an
 -- Arrow IPC file. VALIDATE maps the Arrow file, reads it in place (decoding
 -- compressed bodies through `arrow/compress`), reads the JSON file, and
--- requires the two tables to hold the same data. The driver links the codecs:
---
---   cinch build json-integration-test.cinch --native-object codecs/target/release/libcinch_arrow_codecs.a -o build/json-integration-test
--- The runner
+-- requires the two tables to hold the same data. The driver links the codecs'
+-- shared library, which it finds at run time through LD_LIBRARY_PATH
+-- (`infra/check.py driver`). The runner
 -- crosses implementations with these two modes: one writes a file from JSON,
 -- another validates it against the same JSON. Its gold files, written by
 -- Arrow's own releases, are checked with VALIDATE alone.

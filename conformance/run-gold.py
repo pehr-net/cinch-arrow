@@ -6,7 +6,8 @@ which has no Cinch tester. For every case in every gold directory of an
 arrow-testing checkout (data/arrow-ipc-stream/integration/<dir>/), it:
 
   1. VALIDATE: the driver maps generated_<case>.arrow_file, written by an
-     Arrow release, and compares it with generated_<case>.json.gz.
+     Arrow release, and compares it with generated_<case>.json.gz; then the
+     same for generated_<case>.stream, the stream format of the same data.
   2. Round trip: JSON_TO_ARROW writes our own file from that JSON, then
      VALIDATE reads it back.
   3. Cross-check, when pyarrow imports: pyarrow (Arrow C++) reads our file
@@ -65,6 +66,11 @@ def run_case(driver, gold_dir, case, work):
         return "not covered", out
     if status != 0:
         return "FAIL", f"gold VALIDATE: {out}"
+    gold_stream = gold_dir / f"generated_{case}.stream"
+    if gold_stream.exists():
+        status, out = run(driver, "VALIDATE", json_path, gold_stream)
+        if status != 0:
+            return "FAIL", f"gold stream VALIDATE: {out}"
     status, out = run(driver, "JSON_TO_ARROW", json_path, ours)
     if status != 0:
         return "FAIL", f"JSON_TO_ARROW: {out}"

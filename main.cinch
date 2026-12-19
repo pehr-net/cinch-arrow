@@ -22,8 +22,8 @@ import data/result
 import data/string
 import effect/file
 
-sample: Table
-sample =
+sample: Unit -> Table
+sample _ =
   let id-field = field "id" True (TInt 64 True)
       name-field = field "name" True TUtf8
       flag-field = field "flag" True TBool
@@ -45,7 +45,7 @@ names-code t = case table-column t 0 1 of
 
 round-trip-code: Int
 round-trip-code =
-  let first = ipc-write sample in
+  let first = ipc-write (sample ()) in
   case ipc-read first of
     Err _ -> 1
     Ok back ->
@@ -84,7 +84,7 @@ mapped-code expected = do
 main: [IO r] Int
 main = do
   let code = round-trip-code
-  let bytes = ipc-write sample
+  let bytes = ipc-write (sample ())
   saved <- save bytes
   in-place <- mapped-code bytes
   if not (code == 0) then code else if not (saved == 0) then saved else in-place

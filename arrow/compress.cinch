@@ -131,9 +131,9 @@ decode-scan s = do
     (Err e, _) -> Err e
     (_, Err e) -> Err e
 
--- | Read a file held in any `Buf`, compressed or not.
+-- | Read a file or a stream held in any `Buf`, compressed or not.
 ipc-read-buf-compressed: Buf -> [Foreign Codec] Result ArrowError Table
-ipc-read-buf-compressed file = case ipc-scan file of
+ipc-read-buf-compressed file = case ipc-scan-any file of
   Err e -> Err e
   Ok s -> do
     decoded <- decode-scan s

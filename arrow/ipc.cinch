@@ -60,10 +60,13 @@ import data/result
 import data/string
 
 export Codec (..), Body (..), DictBody (..), Scan (..)
-export ipc-read, ipc-read-buf, ipc-scan, ipc-assemble, ipc-write
+export ipc-read, ipc-read-buf, ipc-scan, ipc-scan-stream, ipc-scan-any, ipc-assemble, ipc-write
 
-magic: Bytes
-magic = string-to-bytes "ARROW1"
+-- A heap value is made per use, by a function of Unit, never held in a
+-- top-level constant: an optimised Cinch build (`--opt-level` 1 or more)
+-- returns a wrong value the second time such a constant is read.
+magic: Unit -> Bytes
+magic _ = string-to-bytes "ARROW1"
 
 -- | Metadata versions as Schema.fbs numbers them: V4 3, V5 4.
 metadata-v4: I64
@@ -348,8 +351,9 @@ read-meta t k = do
 -- | Field: name 0, nullable 1, type_type 2, type 3, dictionary 4, children 5,
 -- custom_metadata 6. Children are read first, since the type is built from
 -- them. A dictionary-encoded field's type is the type of its values.
-read-field: FbTable -> Result ArrowError Field
-read-field f = do
+#[decreases(depth)]
+read-field: Nat -> FbTable -> Result ArrowError Field
+read-field depth f = do
   name <-? fb-string f 0
   nullable <-? fb-bool f 1 False
   tag <-? fb-u8 f 2 0
@@ -357,19 +361,24 @@ read-field f = do
   dictionary <-? fb-table f 4
   children <-? fb-vector f 5
   let (child-count, child-start) = children
-  kids <-? read-n (to-nat child-count) 0 (field-at f.tbuf child-start) Nil
+  kids <-? (if child-count <= 0 then Ok Nil
+             else if depth == 0 then (too-deep ())
+             else read-n (to-nat child-count) 0 (\i -> with-vec-table f.tbuf child-start i (\ft -> read-field (depth - 1) ft)) Nil)
   ty <-? read-type tag type-table kids
   fit <-? kids-fit ty kids
   dict <-? read-dict-encoding dictionary
   metadata <-? read-meta f 6
   Ok (Field { name = from-option "" name, nullable = nullable, atype = ty, dict = dict, metadata = metadata })
 
--- Recursion over the nested tree, which the termination checker cannot follow.
-#[diverges]
-field-at: Buf -> I64 -> I64 -> Result ArrowError Field
-field-at b start i = do
+-- | `k` applied to table `i` of the vector at `start`.
+with-vec-table: forall a. Buf -> I64 -> I64 -> (FbTable -> Result ArrowError a) -> Result ArrowError a
+with-vec-table b start i k = do
   ft <-? fb-vec-table b start i
-  read-field ft
+  k ft
+
+-- | Field `i` of the vector at `start`, read with `depth` levels left.
+field-at: Nat -> Buf -> I64 -> I64 -> Result ArrowError Field
+field-at depth b start i = with-vec-table b start i (\ft -> read-field depth ft)
 
 -- | Schema: endianness 0 (Little 0, Big 1), fields 1, custom_metadata 2.
 -- Also returns whether the data is big-endian.
@@ -379,7 +388,7 @@ read-schema s = do
   order-ok <-? refuse-if (1 < endianness) (Malformed "endianness")
   fields <-? fb-vector s 1
   let (count, start) = fields
-  fs <-? read-n (to-nat count) 0 (field-at s.tbuf start) Nil
+  fs <-? read-n (to-nat count) 0 (field-at max-depth s.tbuf start) Nil
   metadata <-? read-meta s 2
   Ok (fs, metadata, eq-i64 endianness 1)
 
@@ -419,8 +428,8 @@ take-bufs k bufs acc =
 aligned8: I64 -> Bool
 aligned8 x = eq-i64 (bit-and-i64 x 7) 0
 
-none: Buf
-none = buf-of (bytes-new 0)
+none: Unit -> Buf
+none _ = buf-of (bytes-new 0)
 
 part-code: Part -> I64
 part-code p = case p of
@@ -434,19 +443,17 @@ part-code p = case p of
 part-of: List Part -> List Buf -> Part -> Buf
 part-of parts bufs p = case (parts, bufs) of
   (Cons q qs, Cons b bs) -> if eq-i64 (part-code q) (part-code p) then b else part-of qs bs p
-  _ -> none
+  _ -> (none ())
 
 -- | The field nodes, buffers and variadic buffer counts not yet taken,
 -- whether the metadata is V4, whose unions carry a validity bitmap, and
 -- whether the body is big-endian.
 data Rest = { nodes: List (I64, I64), bufs: List Buf, counts: List I64, legacy: Bool, big: Bool }
 
--- | One field's array: its node and buffers (its own, then any variadic
--- ones), then its children's, depth first.
--- Recursion over the nested tree, which the termination checker cannot follow.
-#[diverges]
-take-array: Field -> Rest -> Result ArrowError (ArrowArray, Rest)
-take-array f r = case r.nodes of
+-- | One field's node and own buffers (its own, then any variadic ones), as
+-- an array whose children are still to be read, and what follows them.
+take-own: Field -> Rest -> Result ArrowError (ArrowArray, Rest)
+take-own f r = case r.nodes of
   Nil -> Err (Malformed "fewer field nodes than fields")
   Cons node more -> do
     let t = layout-type f
@@ -461,21 +468,28 @@ take-array f r = case r.nodes of
     split <-? take-bufs (skip + n-own + to-nat n-variadic) r.bufs Nil
     let bufs = drop skip (pair-one split)
     let next = Rest { nodes = more, bufs = pair-two split, counts = counts-left, legacy = r.legacy, big = r.big }
-    kids <-? take-arrays (child-fields t) next Nil
-    let raw = ArrowArray { kind = t, len = pair-one node, nulls = pair-two node,
-                    validity = part-of parts bufs PValidity, offsets = part-of parts bufs POffsets,
-                    values = part-of parts bufs PValues, sizes = part-of parts bufs PSizes,
-                    variadic = drop n-own bufs, children = arrays-of (pair-one kids), dict = NoDict }
-    checked <-? check-array (if r.big then to-little raw else raw)
-    Ok (checked, pair-two kids)
+    Ok (ArrowArray { kind = t, len = pair-one node, nulls = pair-two node,
+                     validity = part-of parts bufs PValidity, offsets = part-of parts bufs POffsets,
+                     values = part-of parts bufs PValues, sizes = part-of parts bufs PSizes,
+                     variadic = drop n-own bufs, children = ArraysEnd, dict = NoDict }, next)
 
--- | One array per field, in order.
-take-arrays: List Field -> Rest -> List ArrowArray -> Result ArrowError (List ArrowArray, Rest)
-take-arrays fields r acc = case fields of
+-- | One array per field, in order: each field's node and buffers, then its
+-- children's, depth first, with `depth` levels left. One function does both
+-- walks, so every recursive call lowers the measure: the depth for the
+-- children, the fields left at this level for the siblings.
+#[decreases(depth, fields)]
+take-arrays: Nat -> List Field -> Rest -> List ArrowArray -> Result ArrowError (List ArrowArray, Rest)
+take-arrays depth fields r acc = case fields of
   Nil -> Ok (reverse acc, r)
-  Cons f rest -> case take-array f r of
-    Err e -> Err e
-    Ok taken -> take-arrays rest (pair-two taken) (Cons (pair-one taken) acc)
+  Cons f rest -> do
+    taken <-? take-own f r
+    let (bare, next) = taken
+    kids <-? (case child-fields bare.kind of
+                Nil -> Ok (Nil, next)
+                ks -> if depth == 0 then (too-deep ()) else take-arrays (depth - 1) ks next Nil)
+    let raw = with-children bare (pair-one kids)
+    checked <-? check-array (if r.big then to-little raw else raw)
+    take-arrays depth rest (pair-two kids) (Cons checked acc)
 
 -- Checking arrays -----------------------------------------------------------
 
@@ -625,17 +639,25 @@ check-array a = do
 
 -- Reading messages ----------------------------------------------------------
 
--- | A message's metadata version and header table, which must have tag `want`.
--- Message: version 0, header_type 1, header 2.
-read-message: Buf -> I64 -> Result ArrowError (I64, FbTable)
-read-message metadata want = do
+-- | A message's metadata version, header tag, header table and body length.
+-- Message: version 0, header_type 1, header 2, bodyLength 3.
+read-message-any: Buf -> Result ArrowError (I64, I64, FbTable, I64)
+read-message-any metadata = do
   msg <-? fb-root metadata
   version <-? fb-u16 msg 0 0
   tag <-? fb-u8 msg 1 0
   old <-? refuse-if (version < metadata-v4) (Unsupported "metadata older than V4")
-  kind <-? refuse-if (ne-i64 tag want) (Malformed "block holds another kind of message")
   header <-? fb-table msg 2
   h <-? need "message header" header
+  body-len <-? fb-i64 msg 3 0
+  Ok (version, tag, h, body-len)
+
+-- | A message's metadata version and header table, which must have tag `want`.
+read-message: Buf -> I64 -> Result ArrowError (I64, FbTable)
+read-message metadata want = do
+  m <-? read-message-any metadata
+  let (version, tag, h, body-len) = m
+  kind <-? refuse-if (ne-i64 tag want) (Malformed "block holds another kind of message")
   Ok (version, h)
 
 -- | How a message body's buffers are stored: as they are, or each one
@@ -699,7 +721,7 @@ read-arrays big b fields = do
   node-vec <-? fb-vector rb 1
   counts <-? read-i64s rb 4
   nodes <-? read-n (to-nat (pair-one node-vec)) 0 (read-pair rb.tbuf (pair-two node-vec)) Nil
-  taken <-? take-arrays fields (Rest { nodes = nodes, bufs = b.bbufs, counts = counts, legacy = b.bversion < metadata-v5, big = big }) Nil
+  taken <-? take-arrays max-depth fields (Rest { nodes = nodes, bufs = b.bbufs, counts = counts, legacy = b.bversion < metadata-v5, big = big }) Nil
   Ok (rows, pair-one taken)
 
 -- | One footer Block as the message's metadata and body. A Block is 24 bytes:
@@ -724,13 +746,17 @@ read-block file footer e = do
 block-at: (I64, I64) -> I64 -> I64
 block-at v i = wrapping-add-i64 (pair-two v) (wrapping-mul-i64 24 i)
 
--- | DictionaryBatch: id 0, data 1, isDelta 2.
 scan-dictionary: Buf -> Buf -> I64 -> Result ArrowError DictBody
 scan-dictionary file footer e = do
   block <-? read-block file footer e
   let (metadata, body) = block
   message <-? read-message metadata header-dictionary
   let (version, db) = message
+  dictionary-body version db body
+
+-- | DictionaryBatch: id 0, data 1, isDelta 2.
+dictionary-body: I64 -> FbTable -> Buf -> Result ArrowError DictBody
+dictionary-body version db body = do
   did <-? fb-i64 db 0 0
   data-table <-? fb-table db 1
   rb <-? need "dictionary data" data-table
@@ -753,7 +779,7 @@ ipc-scan file = do
   let n = buf-len file
   opening <-? buf-slice file 0 6
   closing <-? buf-slice file (wrapping-sub-i64 n 6) 6
-  magic-ok <-? refuse-if (not (buf-equals opening magic && buf-equals closing magic)) BadMagic
+  magic-ok <-? refuse-if (not (buf-equals opening (magic ()) && buf-equals closing (magic ()))) BadMagic
   footer-len <-? rd-i32 file (wrapping-sub-i64 n 10)
   footer <-? buf-slice file (wrapping-sub-i64 (wrapping-sub-i64 n 10) footer-len) footer-len
   root <-? fb-root footer
@@ -766,6 +792,80 @@ ipc-scan file = do
   blocks <-? fb-vector root 3
   batches <-? read-n (to-nat (pair-one blocks)) 0 (\i -> scan-batch file footer (block-at blocks i)) Nil
   Ok (Scan { sfields = fields, smeta = metadata, sbig = big, sdicts = dicts, sbatches = batches })
+
+-- Reading a stream ----------------------------------------------------------
+
+-- | The message at `pos` of a stream: where the next one starts, its metadata
+-- version, header tag and header table, and its body; `None` at the
+-- end-of-stream marker. A message is the 0xFFFFFFFF prefix (which writers
+-- before 0.15 omit), the metadata's length, the metadata, then the body.
+stream-message: Buf -> I64 -> Result ArrowError (Option (I64, I64, I64, FbTable, Buf))
+stream-message file pos = do
+  marker <-? rd-u32 file pos
+  let len-at = if eq-u32 marker 0xFFFFFFFF then wrapping-add-i64 pos 4 else pos
+  len <-? rd-i32 file len-at
+  if eq-i64 len 0 then Ok None
+    else do
+      let meta-at = wrapping-add-i64 len-at 4
+      metadata <-? buf-slice file meta-at len
+      m <-? read-message-any metadata
+      let (version, tag, header, body-len) = m
+      let body-at = wrapping-add-i64 meta-at len
+      body <-? buf-slice file body-at body-len
+      Ok (Some (wrapping-add-i64 body-at body-len, version, tag, header, body))
+
+none-yet: forall a. List a -> Bool
+none-yet xs = case xs of
+  Nil -> True
+  _ -> False
+
+-- | The dictionary batches and record batches from `pos` to the end-of-stream
+-- marker or the end of the stream, in order; `left` is the bytes from `pos`
+-- to the end, the measure that proves the walk ends. A dictionary that
+-- replaces one after a record batch is refused: a `Scan` applies every
+-- dictionary before any batch, which only deltas survive.
+#[decreases(left)]
+scan-stream: Buf -> I64 -> Nat -> List DictBody -> List Body -> Result ArrowError (List DictBody, List Body)
+scan-stream file pos left dicts batches =
+  if left == 0 then Ok (reverse dicts, reverse batches)
+    else case stream-message file pos of
+      Err e -> Err e
+      Ok None -> Ok (reverse dicts, reverse batches)
+      Ok (Some (next, version, tag, header, body)) ->
+        let step = nat-of (wrapping-sub-i64 next pos) in
+        if step == 0 || left < step then bad "message runs past the end of the stream"
+          else if eq-i64 tag header-dictionary then
+            case dictionary-body version header body of
+              Err e -> Err e
+              Ok d ->
+                if not d.ddelta && not (none-yet batches) then Err (Unsupported "dictionary replaced after a record batch")
+                  else scan-stream file next (left - step) (Cons d dicts) batches
+          else if eq-i64 tag header-record-batch then
+            case read-body version header body of
+              Err e -> Err e
+              Ok b -> scan-stream file next (left - step) dicts (Cons b batches)
+          else bad "unexpected message in a stream"
+
+-- | Every message of a stream, with its buffers as stored. The first must be
+-- the schema.
+ipc-scan-stream: Buf -> Result ArrowError Scan
+ipc-scan-stream file = do
+  first <-? stream-message file 0
+  opening <-? need "schema message" first
+  let (next, version, tag, header, body) = opening
+  schema-first <-? refuse-if (ne-i64 tag header-schema) (Malformed "stream does not start with a schema")
+  schema <-? read-schema header
+  let (fields, metadata, big) = schema
+  messages <-? scan-stream file next (nat-of (wrapping-sub-i64 (buf-len file) next)) Nil Nil
+  let (dicts, batches) = messages
+  Ok (Scan { sfields = fields, smeta = metadata, sbig = big, sdicts = dicts, sbatches = batches })
+
+-- | A file or a stream, told apart by the file's opening magic.
+ipc-scan-any: Buf -> Result ArrowError Scan
+ipc-scan-any b =
+  case buf-slice b 0 6 of
+    Ok opening -> if buf-equals opening (magic ()) then ipc-scan b else ipc-scan-stream b
+    Err _ -> ipc-scan-stream b
 
 -- | One dictionary batch applied to the dictionaries read before it.
 apply-dictionary: Bool -> List (I64, Field) -> Dicts -> DictBody -> Result ArrowError Dicts
@@ -806,10 +906,10 @@ ipc-assemble s = do
   batches <-? assemble-batches s.sbig s.sfields ds s.sbatches Nil
   Ok (Table { schema = s.sfields, metadata = s.smeta, batches = batches })
 
--- | Read a file held in any `Buf` whose bodies are stored plain.
+-- | Read a file or a stream held in any `Buf` whose bodies are stored plain.
 ipc-read-buf: Buf -> Result ArrowError Table
 ipc-read-buf file = do
-  s <-? ipc-scan file
+  s <-? ipc-scan-any file
   ipc-assemble s
 
 -- | Read a file held in memory. The table's buffers are views into `file`.
@@ -929,12 +1029,11 @@ build-dict b o = case o of
 -- | Field: name, nullable, type_type, type, dictionary, children (always
 -- present, empty for a flat type, since some readers require the vector),
 -- custom_metadata. Children are built first: a FlatBuffer is built back to
--- front.
--- Recursion over the nested tree, which the termination checker cannot follow.
-#[diverges]
+-- front. The build descends `Field`, `ArrowType` and `Fields` themselves,
+-- which the termination checker follows.
 build-field: FbB -> Field -> (FbB, I64)
 build-field b f =
-  let (b0, kids) = build-fields b (child-fields f.atype) Nil in
+  let (b0, kids) = build-kids b f.atype in
   let (b1, name) = fb-string-build b0 f.name in
   let (b2, ty) = build-type b1 f.atype in
   let (b3, children) = fb-vec-refs b2 kids in
@@ -942,19 +1041,45 @@ build-field b f =
   let (b5, metadata) = build-meta b4 f.metadata in
   fb-table-build b5 [SRef name, SInt (bool-i64 f.nullable), SInt (type-tag f.atype), SRef ty, dict, SRef children, metadata]
 
--- Recursion over the nested tree, which the termination checker cannot follow.
-#[diverges]
-build-fields: FbB -> List Field -> List I64 -> (FbB, List I64)
+build-kids: FbB -> ArrowType -> (FbB, List I64)
+build-kids b t = case t of
+  TList g -> build-one b g
+  TLargeList g -> build-one b g
+  TListView g -> build-one b g
+  TLargeListView g -> build-one b g
+  TFixedList g _ -> build-one b g
+  TMap g _ -> build-one b g
+  TStruct fs -> build-fields b fs Nil
+  TUnion _ _ fs -> build-fields b fs Nil
+  TRunEnd r v ->
+    let (b1, x) = build-field b r in
+    let (b2, y) = build-field b1 v in
+    (b2, Cons x (Cons y Nil))
+  _ -> (b, Nil)
+
+build-one: FbB -> Field -> (FbB, List I64)
+build-one b g =
+  let (b1, x) = build-field b g in
+  (b1, Cons x Nil)
+
+build-fields: FbB -> Fields -> List I64 -> (FbB, List I64)
 build-fields b fields acc = case fields of
+  FieldsEnd -> (b, reverse acc)
+  FieldsCons f rest ->
+    let (b1, r) = build-field b f in
+    build-fields b1 rest (Cons r acc)
+
+build-field-list: FbB -> List Field -> List I64 -> (FbB, List I64)
+build-field-list b fields acc = case fields of
   Nil -> (b, reverse acc)
   Cons f rest ->
     let (b1, r) = build-field b f in
-    build-fields b1 rest (Cons r acc)
+    build-field-list b1 rest (Cons r acc)
 
 -- | Schema: endianness (absent, so Little), fields, custom_metadata.
 build-schema: FbB -> List Field -> List Meta -> (FbB, I64)
 build-schema b fields metadata =
-  let (b1, refs) = build-fields b fields Nil in
+  let (b1, refs) = build-field-list b fields Nil in
   let (b2, vec) = fb-vec-refs b1 refs in
   let (b3, m) = build-meta b2 metadata in
   fb-table-build b3 [SNone, SRef vec, m]
@@ -966,7 +1091,7 @@ build-schema b fields metadata =
 -- multiple of 8 bytes, so the body that follows starts aligned.
 message: I64 -> (FbB -> (FbB, I64)) -> I64 -> Bytes
 message tag header body-len =
-  let (b1, h) = header fb-new in
+  let (b1, h) = header (fb-new ()) in
   let (b2, m) = fb-table-build b1 [SInt metadata-v5, SInt tag, SRef h, SLong body-len] in
   let metadata = fb-finish b2 m in
   bytes-concat [le32 continuation, le32 (bytes-len-i64 metadata), metadata]
@@ -988,10 +1113,16 @@ lay-buffers bufs at = case bufs of
 -- | Every array of a body in IPC order: each column, then its children,
 -- depth first. A dictionary-encoded array has no children here; its
 -- dictionary is written in its own messages.
--- Recursion over the nested tree, which the termination checker cannot follow.
-#[diverges]
 flat-arrays: List ArrowArray -> List ArrowArray
-flat-arrays arrays = foldr (\a acc -> Cons a (append (flat-arrays (arr-children a)) acc)) Nil arrays
+flat-arrays arrays = case arrays of
+  Nil -> Nil
+  Cons a rest -> Cons a (append (flat-kids a.children) (flat-arrays rest))
+
+-- Descends `a.children` itself, which the termination checker follows.
+flat-kids: Arrays -> List ArrowArray
+flat-kids xs = case xs of
+  ArraysEnd -> Nil
+  ArraysCons a rest -> Cons a (append (flat-kids a.children) (flat-kids rest))
 
 all-buffers: List ArrowArray -> List Bytes
 all-buffers arrays = foldr (\a acc -> append (map buf-bytes (array-buffers a)) acc) Nil (flat-arrays arrays)
@@ -1061,17 +1192,24 @@ find-in: I64 -> Field -> ArrowArray -> Option (List ArrowArray)
 find-in did f a = case (f.dict, a.dict) of
   (Some d, DictChunks cs) ->
     if eq-i64 d.dict-id did then Some (arrays-list cs)
-      else find-chunks did (plain-field f) (arrays-list cs)
-  _ -> find-dict did (child-fields f.atype) (arr-children a)
+      else find-chunks did (plain-field f) cs
+  _ -> find-kids did (child-fields f.atype) a.children
 
--- Recursion over the nested tree, which the termination checker cannot follow.
-#[diverges]
-find-chunks: I64 -> Field -> List ArrowArray -> Option (List ArrowArray)
+-- find-chunks and find-kids descend the `Arrays` within the array, which the
+-- termination checker follows.
+find-chunks: I64 -> Field -> Arrays -> Option (List ArrowArray)
 find-chunks did vf chunks = case chunks of
-  Nil -> None
-  Cons c rest -> case find-in did vf c of
+  ArraysEnd -> None
+  ArraysCons c rest -> case find-in did vf c of
     Some cs -> Some cs
     None -> find-chunks did vf rest
+
+find-kids: I64 -> List Field -> Arrays -> Option (List ArrowArray)
+find-kids did fields arrays = case (fields, arrays) of
+  (Cons f fs, ArraysCons a rest) -> case find-in did f a of
+    Some cs -> Some cs
+    None -> find-kids did fs rest
+  _ -> None
 
 -- | The ids in order, each once.
 unique-ids: List (I64, Field) -> List I64 -> List I64
@@ -1099,7 +1237,7 @@ chunk-msgs did cs first = case cs of
 -- | Footer: version, schema, dictionaries, recordBatches.
 footer-bytes: Table -> List Bytes -> List Bytes -> Bytes
 footer-bytes t dict-blocks batch-blocks =
-  let (b1, schema) = build-schema fb-new t.schema t.metadata in
+  let (b1, schema) = build-schema (fb-new ()) t.schema t.metadata in
   let (b2, dictionaries) = fb-vec-structs b1 dict-blocks in
   let (b3, record-batches) = fb-vec-structs b2 batch-blocks in
   let (b4, root) = fb-table-build b3 [SInt metadata-v5, SRef schema, SRef dictionaries, SRef record-batches] in
@@ -1107,11 +1245,11 @@ footer-bytes t dict-blocks batch-blocks =
 
 ipc-write: Table -> Bytes
 ipc-write t =
-  let opening = bytes-concat [magic, zeros 2] in
+  let opening = bytes-concat [magic (), zeros 2] in
   let schema-msg = message header-schema (\b -> build-schema b t.schema t.metadata) 0 in
   let dicts = write-msgs (dict-msgs t) (wrapping-add-i64 8 (bytes-len-i64 schema-msg)) Nil Nil in
   let batches = write-msgs (map BatchMsg t.batches) dicts.pos Nil Nil in
   let end-of-stream = bytes-concat [le32 continuation, le32 0] in
   let footer = footer-bytes t dicts.blocks batches.blocks in
   bytes-concat (Cons opening (Cons schema-msg
-    (append dicts.pieces (append batches.pieces [end-of-stream, footer, le32 (bytes-len-i64 footer), magic]))))
+    (append dicts.pieces (append batches.pieces [end-of-stream, footer, le32 (bytes-len-i64 footer), magic ()]))))

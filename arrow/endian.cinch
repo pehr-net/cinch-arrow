@@ -46,25 +46,33 @@ push-copied b at n bb =
   if n <= 0 then bb
     else push-copied b (wrapping-add-i64 at 1) (wrapping-sub-i64 n 1) (bb-push-u8 bb (byte-at b at))
 
--- | From `at`, each field reversed, the field widths taken from `pattern` in
--- turn and cycling; `left` is what remains of the pattern this round. A
--- trailing piece too short for its field (padding) is copied.
--- Recursion over the nested tree, which the termination checker cannot follow.
-#[diverges]
-swap-fields: Buf -> List I64 -> List I64 -> I64 -> BytesBuilder %1 -> BytesBuilder
-swap-fields b pattern left at bb =
+-- | From `at`, records of `width` bytes (`step` as a `Nat`), each laid out as
+-- `pattern`'s fields, every field reversed; `left` counts the bytes from `at`
+-- to the end, the measure that proves the loop ends. A trailing piece shorter
+-- than a record is swapped field by field as far as whole fields go, then
+-- copied.
+#[decreases(left)]
+swap-records: Buf -> List I64 -> I64 -> Nat -> I64 -> Nat -> BytesBuilder %1 -> BytesBuilder
+swap-records b pattern width step at left bb =
   let rest-len = wrapping-sub-i64 (buf-len b) at in
-  if rest-len <= 0 then bb
-    else case left of
-      Nil -> case pattern of
-        Nil -> push-copied b at rest-len bb
-        _ -> swap-fields b pattern pattern at bb
-      Cons w more ->
-        if w <= rest-len then swap-fields b pattern more (wrapping-add-i64 at w) (push-reversed b at w bb)
-          else push-copied b at rest-len bb
+  if left == 0 then bb
+    else if step == 0 then push-copied b at rest-len bb
+    else if left < step then swap-record b pattern at rest-len bb
+    else swap-records b pattern width step (wrapping-add-i64 at width) (left - step) (swap-record b pattern at width bb)
+
+-- | One record from `at`, `avail` bytes of it present: each field of
+-- `pattern` reversed while it fits, then the rest copied.
+swap-record: Buf -> List I64 -> I64 -> I64 -> BytesBuilder %1 -> BytesBuilder
+swap-record b pattern at avail bb = case pattern of
+  Nil -> push-copied b at avail bb
+  Cons w more ->
+    if w <= avail then swap-record b more (wrapping-add-i64 at w) (wrapping-sub-i64 avail w) (push-reversed b at w bb)
+      else push-copied b at avail bb
 
 swap-pattern: List I64 -> Buf -> Buf
-swap-pattern pattern b = buf-of (bb-finish (swap-fields b pattern pattern 0 (bb-with-capacity (buf-len b))))
+swap-pattern pattern b =
+  let width = foldr (\w n -> wrapping-add-i64 w n) 0 pattern in
+  buf-of (bb-finish (swap-records b pattern width (nat-of width) 0 (nat-of (buf-len b)) (bb-with-capacity (buf-len b))))
 
 -- | A big-endian 32-bit value at `at`.
 be32: Buf -> I64 -> I64
@@ -72,24 +80,23 @@ be32 b at =
   let byte = \k -> u8-to-i64 (byte-at b (wrapping-add-i64 at k)) in
   bit-or-i64 (wrapping-shl-i64 (byte 0) 24) (bit-or-i64 (wrapping-shl-i64 (byte 1) 16) (bit-or-i64 (wrapping-shl-i64 (byte 2) 8) (byte 3)))
 
--- | 16-byte views from `at`: length reversed; then 12 inline bytes kept, or
+-- | 16-byte views from `at`, `left` bytes before the end: length reversed; then 12 inline bytes kept, or
 -- a 4-byte prefix kept and the buffer index and offset reversed.
--- Recursion over the nested tree, which the termination checker cannot follow.
-#[diverges]
-swap-view-list: Buf -> I64 -> BytesBuilder %1 -> BytesBuilder
-swap-view-list b at bb =
+#[decreases(left)]
+swap-view-list: Buf -> I64 -> Nat -> BytesBuilder %1 -> BytesBuilder
+swap-view-list b at left bb =
   let rest-len = wrapping-sub-i64 (buf-len b) at in
-  if rest-len <= 0 then bb
-    else if rest-len < 16 then push-copied b at rest-len bb
+  if left == 0 then bb
+    else if left < 16 then push-copied b at rest-len bb
     else
       let size = be32 b at in
       let bb1 = push-reversed b at 4 bb in
       let bb2 = if size <= 12 then push-copied b (wrapping-add-i64 at 4) 12 bb1
                 else push-reversed b (wrapping-add-i64 at 12) 4 (push-reversed b (wrapping-add-i64 at 8) 4 (push-copied b (wrapping-add-i64 at 4) 4 bb1)) in
-      swap-view-list b (wrapping-add-i64 at 16) bb2
+      swap-view-list b (wrapping-add-i64 at 16) (left - 16) bb2
 
 swap-views: Buf -> Buf
-swap-views b = buf-of (bb-finish (swap-view-list b 0 (bb-with-capacity (buf-len b))))
+swap-views b = buf-of (bb-finish (swap-view-list b 0 (nat-of (buf-len b)) (bb-with-capacity (buf-len b))))
 
 -- | The values buffer of an array of layout type `t`, little-endian.
 values-to-little: ArrowType -> Buf -> Buf
