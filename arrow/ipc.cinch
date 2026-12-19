@@ -1,0 +1,406 @@
+-- | The Arrow IPC file format with version 5 metadata: read a whole file held
+-- in memory into a `Table`, and write a `Table` back.
+--
+-- The reader finds the schema and every record batch through the footer, as
+-- the format's file readers do. It refuses, with `Unsupported`, what this
+-- package cannot represent: dictionary-encoded and nested fields, compressed
+-- bodies, big-endian data, and every type `arrow/array` lacks.
+--
+-- The writer lays out: magic, the schema message, one message per record batch
+-- (metadata, then a body of 8-byte-padded buffers), the end-of-stream marker,
+-- the footer, its length and the closing magic. Every message starts on an
+-- 8-byte boundary.
+--
+-- Sharing live memory with another process (the stream format over a pipe,
+-- shared memory, the C data interface) is out of scope here.
+
+import arrow/array
+import arrow/flatbuf
+import data/bytes
+import data/bytes/build
+import data/bool
+import data/core
+import data/list
+import data/machine
+import data/nat
+import data/option
+import data/result
+import data/string
+
+export ipc-read, ipc-write
+
+magic: Bytes
+magic = string-to-bytes "ARROW1"
+
+-- | Metadata version V5, the current one, as Schema.fbs numbers it.
+metadata-v5: I64
+metadata-v5 = 4
+
+-- | MessageHeader union tags from Message.fbs.
+header-schema: I64
+header-schema = 1
+
+header-record-batch: I64
+header-record-batch = 3
+
+continuation: I64
+continuation = 4294967295
+
+need: forall x. String -> Option x -> Result ArrowError x
+need what o = case o of
+  None -> Err (Malformed (string-concat "missing " what))
+  Some v -> Ok v
+
+refuse-if: Bool -> ArrowError -> Result ArrowError Unit
+refuse-if bad e = if bad then Err e else Ok ()
+
+to-nat: I64 -> Nat
+to-nat x = if 0 <= x then nat-from-i64 x else 0
+
+-- | `f i, f (i+1), ...`, k calls, stopping at the first error.
+read-n: forall a. Nat -> I64 -> (I64 -> Result ArrowError a) -> List a -> Result ArrowError (List a)
+read-n k i f acc =
+  if k == 0 then Ok (reverse acc)
+  else case f i of
+    Err e -> Err e
+    Ok x -> read-n (k - 1) (wrapping-add-i64 i 1) f (Cons x acc)
+
+-- Reading the schema --------------------------------------------------------
+
+int-type: I64 -> Bool -> Result ArrowError ArrowType
+int-type width signed =
+  if eq-i64 width 8 || eq-i64 width 16 || eq-i64 width 32 || eq-i64 width 64 then Ok (TInt width signed)
+  else Err (Malformed (string-concat "int width " (i64-text width)))
+
+read-int-type: FbTable -> Result ArrowError ArrowType
+read-int-type tb = do
+  width <-? fb-i32 tb 0 0
+  signed <-? fb-bool tb 1 False
+  int-type width signed
+
+-- | Precision: HALF 0 (the default), SINGLE 1, DOUBLE 2.
+float-type: I64 -> Result ArrowError ArrowType
+float-type precision =
+  if eq-i64 precision 1 then Ok (TFloat 32)
+  else if eq-i64 precision 2 then Ok (TFloat 64)
+  else Err (Unsupported "half-precision float")
+
+read-float-type: FbTable -> Result ArrowError ArrowType
+read-float-type tb = do
+  precision <-? fb-u16 tb 0 0
+  float-type precision
+
+with-table: forall a. String -> Option FbTable -> (FbTable -> Result ArrowError a) -> Result ArrowError a
+with-table what o f = case o of
+  None -> Err (Malformed (string-concat "missing " what))
+  Some tb -> f tb
+
+-- | Type union tags from Schema.fbs: Int 2, FloatingPoint 3, Utf8 5, Bool 6.
+read-type: I64 -> Option FbTable -> Result ArrowError ArrowType
+read-type tag t =
+  if eq-i64 tag 2 then with-table "Int type" t read-int-type
+  else if eq-i64 tag 3 then with-table "FloatingPoint type" t read-float-type
+  else if eq-i64 tag 5 then Ok TUtf8
+  else if eq-i64 tag 6 then Ok TBool
+  else Err (Unsupported (string-concat "type id " (i64-text tag)))
+
+-- | Field: name 0, nullable 1, type_type 2, type 3, dictionary 4, children 5.
+read-field: FbTable -> Result ArrowError Field
+read-field f = do
+  name <-? fb-string f 0
+  nullable <-? fb-bool f 1 False
+  tag <-? fb-u8 f 2 0
+  type-table <-? fb-table f 3
+  dictionary <-? fb-field f 4
+  children <-? fb-vector f 5
+  let (child-count, _) = children
+  flat-a <-? refuse-if (is-some dictionary) (Unsupported "dictionary-encoded field")
+  flat-b <-? refuse-if (ne-i64 child-count 0) (Unsupported "nested field")
+  ty <-? read-type tag type-table
+  Ok (Field { name = from-option "" name, nullable = nullable, atype = ty })
+
+field-at: Bytes -> I64 -> I64 -> Result ArrowError Field
+field-at b start i = do
+  ft <-? fb-vec-table b start i
+  read-field ft
+
+-- | Schema: endianness 0 (Little 0, Big 1), fields 1.
+read-schema: FbTable -> Result ArrowError (List Field)
+read-schema s = do
+  endianness <-? fb-u16 s 0 0
+  little <-? refuse-if (ne-i64 endianness 0) (Unsupported "big-endian data")
+  fields <-? fb-vector s 1
+  let (count, start) = fields
+  read-n (to-nat count) 0 (field-at s.tbuf start) Nil
+
+-- Reading record batches ----------------------------------------------------
+
+-- | Element `i` of a vector of 16-byte structs of two int64s (FieldNode, Buffer).
+read-pair: Bytes -> I64 -> I64 -> Result ArrowError (I64, I64)
+read-pair b start i = do
+  let e = wrapping-add-i64 start (wrapping-mul-i64 16 i)
+  one <-? rd-i64 b e
+  two <-? rd-i64 b (wrapping-add-i64 e 8)
+  Ok (one, two)
+
+buffer-count: ArrowType -> Nat
+buffer-count t = case t of
+  TUtf8 -> 3
+  _ -> 2
+
+-- | Copy the next `k` buffers out of the body; also returns the specs left.
+split-buffers: Bytes -> Nat -> List (I64, I64) -> List Bytes -> Result ArrowError (List Bytes, List (I64, I64))
+split-buffers body k specs acc =
+  if k == 0 then Ok (reverse acc, specs)
+  else case specs of
+    Nil -> Err (Malformed "fewer buffers than the schema needs")
+    Cons spec rest ->
+      if not (aligned8 (pair-one spec)) then Err (Malformed "buffer offset not a multiple of 8")
+      else case take-bytes body (pair-one spec) (pair-two spec) of
+        Err e -> Err e
+        Ok bytes -> split-buffers body (k - 1) rest (Cons bytes acc)
+
+aligned8: I64 -> Bool
+aligned8 x = eq-i64 (bit-and-i64 x 7) 0
+
+at-least: String -> Bytes -> I64 -> Result ArrowError Unit
+at-least what b n =
+  if n <= bytes-len-i64 b then Ok () else Err (Malformed (string-concat what " buffer too short"))
+
+bitmap-bytes: I64 -> I64
+bitmap-bytes n = wrapping-shr-i64 (wrapping-add-i64 n 7) 3
+
+check-validity: Array -> Result ArrowError Unit
+check-validity a = if eq-i64 a.nulls 0 then Ok () else at-least "validity" a.validity (bitmap-bytes a.len)
+
+check-values: Array -> Result ArrowError Unit
+check-values a = case a.kind of
+  TInt width _ -> at-least "values" a.values (wrapping-mul-i64 a.len (wrapping-shr-i64 width 3))
+  TFloat width -> at-least "values" a.values (wrapping-mul-i64 a.len (wrapping-shr-i64 width 3))
+  TBool -> at-least "values" a.values (bitmap-bytes a.len)
+  TUtf8 -> if eq-i64 a.len 0 then Ok () else at-least "offsets" a.offsets (wrapping-mul-i64 4 (wrapping-add-i64 a.len 1))
+
+-- | Offsets `i` onward (k of them) never decrease, start at or above 0, and
+-- end within the data buffer.
+offsets-ok: Bytes -> Nat -> I64 -> I64 -> I64 -> Result ArrowError Unit
+offsets-ok offs k i prev limit =
+  if k == 0 then (if prev <= limit then Ok () else Err (Malformed "utf8 offset past the data"))
+  else case rd-i32 offs (wrapping-mul-i64 4 i) of
+    Err e -> Err e
+    Ok o ->
+      if o < prev then Err (Malformed "utf8 offsets decrease")
+      else offsets-ok offs (k - 1) (wrapping-add-i64 i 1) o limit
+
+check-offsets: Array -> Result ArrowError Unit
+check-offsets a = case a.kind of
+  TUtf8 ->
+    if eq-i64 a.len 0 then Ok ()
+    else offsets-ok a.offsets (to-nat (wrapping-add-i64 a.len 1)) 0 0 (bytes-len-i64 a.values)
+  _ -> Ok ()
+
+-- | Refuse an array whose buffers are too short for its length or whose
+-- offsets are out of order, so bad data is reported here rather than read
+-- later as nulls.
+check-array: Array -> Result ArrowError Array
+check-array a = do
+  validity-ok <-? check-validity a
+  values-ok <-? check-values a
+  offsets-fine <-? check-offsets a
+  Ok a
+
+make-array: ArrowType -> (I64, I64) -> List Bytes -> Result ArrowError Array
+make-array t node bufs = case bufs of
+  Cons v (Cons d Nil) ->
+    check-array (Array { kind = t, len = pair-one node, nulls = pair-two node, validity = v, offsets = bytes-new 0, values = d })
+  Cons v (Cons o (Cons d Nil)) ->
+    check-array (Array { kind = t, len = pair-one node, nulls = pair-two node, validity = v, offsets = o, values = d })
+  _ -> Err (Malformed "buffer count")
+
+-- | One array per field, taking each field's node and buffers in order.
+take-arrays: Bytes -> List Field -> List (I64, I64) -> List (I64, I64) -> List Array -> Result ArrowError (List Array)
+take-arrays body fields nodes specs acc = case fields of
+  Nil -> Ok (reverse acc)
+  Cons f rest -> case nodes of
+    Nil -> Err (Malformed "fewer field nodes than fields")
+    Cons node more -> do
+      split <-? split-buffers body (buffer-count f.atype) specs Nil
+      a <-? make-array f.atype node (pair-one split)
+      take-arrays body rest more (pair-two split) (Cons a acc)
+
+-- | V4 is 3 in Schema.fbs; older metadata lays buffers out differently.
+check-message: I64 -> I64 -> Result ArrowError Unit
+check-message version tag =
+  if version < 3 then Err (Unsupported "metadata older than V4")
+  else if ne-i64 tag header-record-batch then Err (Malformed "block is not a record batch")
+  else Ok ()
+
+-- | Message: version 0, header_type 1, header 2. RecordBatch: length 0,
+-- nodes 1, buffers 2, compression 3.
+read-batch: Bytes -> Bytes -> List Field -> Result ArrowError Batch
+read-batch meta body fields = do
+  msg <-? fb-root meta
+  version <-? fb-u16 msg 0 0
+  tag <-? fb-u8 msg 1 0
+  message-ok <-? check-message version tag
+  header <-? fb-table msg 2
+  rb <-? need "record batch header" header
+  compression <-? fb-field rb 3
+  plain <-? refuse-if (is-some compression) (Unsupported "compressed body")
+  rows <-? fb-i64 rb 0 0
+  node-vec <-? fb-vector rb 1
+  buffer-vec <-? fb-vector rb 2
+  nodes <-? read-n (to-nat (pair-one node-vec)) 0 (read-pair meta (pair-two node-vec)) Nil
+  specs <-? read-n (to-nat (pair-one buffer-vec)) 0 (read-pair meta (pair-two buffer-vec)) Nil
+  cols <-? take-arrays body fields nodes specs Nil
+  Ok (Batch { rows = rows, columns = cols })
+
+-- | One footer Block: the message's file offset, its metadata length (prefix
+-- included) and its body length. Writers before 0.15 omit the 0xFFFFFFFF prefix.
+read-block: Bytes -> Bytes -> List Field -> I64 -> Result ArrowError Batch
+read-block file footer fields e = do
+  offset <-? rd-i64 footer e
+  meta-len <-? rd-i32 footer (wrapping-add-i64 e 8)
+  body-len <-? rd-i64 footer (wrapping-add-i64 e 16)
+  block-ok <-? refuse-if (not (aligned8 offset && aligned8 meta-len && aligned8 body-len))
+                 (Malformed "block not aligned to 8 bytes")
+  marker <-? rd-u32 file offset
+  let len-at = if eq-u32 marker 0xFFFFFFFF then wrapping-add-i64 offset 4 else offset
+  fb-len <-? rd-i32 file len-at
+  meta <-? take-bytes file (wrapping-add-i64 len-at 4) fb-len
+  body <-? take-bytes file (wrapping-add-i64 offset meta-len) body-len
+  read-batch meta body fields
+
+-- | Footer: version 0, schema 1, dictionaries 2, recordBatches 3. A Block is
+-- 24 bytes: offset, metaDataLength and 4 bytes of padding, bodyLength.
+ipc-read: Bytes -> Result ArrowError Table
+ipc-read file = do
+  let n = bytes-len-i64 file
+  opening <-? take-bytes file 0 6
+  closing <-? take-bytes file (wrapping-sub-i64 n 6) 6
+  magic-ok <-? refuse-if (not (opening == magic && closing == magic)) BadMagic
+  footer-len <-? rd-i32 file (wrapping-sub-i64 n 10)
+  footer <-? take-bytes file (wrapping-sub-i64 (wrapping-sub-i64 n 10) footer-len) footer-len
+  root <-? fb-root footer
+  schema-table <-? fb-table root 1
+  st <-? need "footer schema" schema-table
+  fields <-? read-schema st
+  blocks <-? fb-vector root 3
+  let block-at = \i -> wrapping-add-i64 (pair-two blocks) (wrapping-mul-i64 24 i)
+  batches <-? read-n (to-nat (pair-one blocks)) 0 (\i -> read-block file footer fields (block-at i)) Nil
+  Ok (Table { schema = fields, batches = batches })
+
+-- Writing -------------------------------------------------------------------
+
+bool-i64: Bool -> I64
+bool-i64 b = if b then 1 else 0
+
+type-tag: ArrowType -> I64
+type-tag t = case t of
+  TInt _ _ -> 2
+  TFloat _ -> 3
+  TUtf8 -> 5
+  TBool -> 6
+
+-- | Int: bitWidth, is_signed. FloatingPoint: precision. Utf8 and Bool: no fields.
+type-slots: ArrowType -> List Slot
+type-slots t = case t of
+  TInt width signed -> [SInt width, SInt (bool-i64 signed)]
+  TFloat width -> [SInt (if eq-i64 width 32 then 1 else 2)]
+  _ -> Nil
+
+-- | Field: name, nullable, type_type, type, dictionary (absent), children
+-- (present and empty, since some readers require the vector).
+build-field: FbB -> Field -> (FbB, I64)
+build-field b f =
+  let (b1, name) = fb-string-build b f.name in
+  let (b2, ty) = fb-table-build b1 (type-slots f.atype) in
+  let (b3, children) = fb-vec-refs b2 Nil in
+  fb-table-build b3 [SRef name, SInt (bool-i64 f.nullable), SInt (type-tag f.atype), SRef ty, SNone, SRef children]
+
+build-fields: FbB -> List Field -> List I64 -> (FbB, List I64)
+build-fields b fields acc = case fields of
+  Nil -> (b, reverse acc)
+  Cons f rest ->
+    let (b1, r) = build-field b f in
+    build-fields b1 rest (Cons r acc)
+
+-- | Schema: endianness (absent, so Little), fields.
+build-schema: FbB -> List Field -> (FbB, I64)
+build-schema b fields =
+  let (b1, refs) = build-fields b fields Nil in
+  let (b2, vec) = fb-vec-refs b1 refs in
+  fb-table-build b2 [SNone, SRef vec]
+
+-- | An encapsulated message: continuation marker, metadata length, then the
+-- Message (version, header_type, header, bodyLength). The metadata is a
+-- multiple of 8 bytes, so the body that follows starts aligned.
+message: I64 -> (FbB -> (FbB, I64)) -> I64 -> Bytes
+message tag header body-len =
+  let (b1, h) = header fb-new in
+  let (b2, m) = fb-table-build b1 [SInt metadata-v5, SInt tag, SRef h, SLong body-len] in
+  let meta = fb-finish b2 m in
+  bytes-concat [le32 continuation, le32 (bytes-len-i64 meta), meta]
+
+-- | A body being laid out: its pieces, one Buffer struct per buffer, and its length.
+data Laid = { parts: List Bytes, specs: List Bytes, total: I64 }
+
+-- | Place buffers from offset `at`, each padded to a multiple of 8 bytes.
+lay-buffers: List Bytes -> I64 -> Laid
+lay-buffers bufs at = case bufs of
+  Nil -> Laid { parts = Nil, specs = Nil, total = at }
+  Cons b rest ->
+    let len = bytes-len-i64 b in
+    let pad = bit-and-i64 (wrapping-sub-i64 0 len) 7 in
+    let laid = lay-buffers rest (wrapping-add-i64 at (wrapping-add-i64 len pad)) in
+    Laid { parts = Cons b (Cons (zeros pad) laid.parts),
+           specs = Cons (bytes-concat [le64 at, le64 len]) laid.specs, total = laid.total }
+
+append: forall a. List a -> List a -> List a
+append xs ys = case xs of
+  Nil -> ys
+  Cons x rest -> Cons x (append rest ys)
+
+all-buffers: List Array -> List Bytes
+all-buffers arrays = foldr (\a acc -> append (array-buffers a) acc) Nil arrays
+
+-- | RecordBatch: length, nodes (one FieldNode per column), buffers.
+build-record-batch: Batch -> List Bytes -> FbB -> (FbB, I64)
+build-record-batch batch specs b =
+  let nodes = map (\a -> bytes-concat [le64 a.len, le64 a.nulls]) batch.columns in
+  let (b1, node-vec) = fb-vec-structs b nodes in
+  let (b2, buffer-vec) = fb-vec-structs b1 specs in
+  fb-table-build b2 [SLong batch.rows, SRef node-vec, SRef buffer-vec]
+
+data Written = { pieces: List Bytes, blocks: List Bytes }
+
+-- | Each batch's message and body, and its footer Block, starting at file offset `pos`.
+write-batches: List Batch -> I64 -> Written -> Written
+write-batches batches pos acc = case batches of
+  Nil -> Written { pieces = reverse acc.pieces, blocks = reverse acc.blocks }
+  Cons batch rest ->
+    let laid = lay-buffers (all-buffers batch.columns) 0 in
+    let meta = message header-record-batch (build-record-batch batch laid.specs) laid.total in
+    let block = bytes-concat [le64 pos, le32 (bytes-len-i64 meta), zeros 4, le64 laid.total] in
+    let whole = bytes-concat (Cons meta laid.parts) in
+    write-batches rest (wrapping-add-i64 pos (bytes-len-i64 whole))
+      (Written { pieces = Cons whole acc.pieces, blocks = Cons block acc.blocks })
+
+-- | Footer: version, schema, dictionaries (empty), recordBatches.
+footer-bytes: List Field -> List Bytes -> Bytes
+footer-bytes fields blocks =
+  let (b1, schema) = build-schema fb-new fields in
+  let (b2, dictionaries) = fb-vec-structs b1 Nil in
+  let (b3, record-batches) = fb-vec-structs b2 blocks in
+  let (b4, root) = fb-table-build b3 [SInt metadata-v5, SRef schema, SRef dictionaries, SRef record-batches] in
+  fb-finish b4 root
+
+ipc-write: Table -> Bytes
+ipc-write t =
+  let opening = bytes-concat [magic, zeros 2] in
+  let schema-msg = message header-schema (\b -> build-schema b t.schema) 0 in
+  let written = write-batches t.batches (wrapping-add-i64 8 (bytes-len-i64 schema-msg))
+                  (Written { pieces = Nil, blocks = Nil }) in
+  let end-of-stream = bytes-concat [le32 continuation, le32 0] in
+  let footer = footer-bytes t.schema written.blocks in
+  bytes-concat (Cons opening (Cons schema-msg
+    (append written.pieces [end-of-stream, footer, le32 (bytes-len-i64 footer), magic])))

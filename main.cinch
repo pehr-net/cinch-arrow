@@ -1,0 +1,67 @@
+-- | Round trip: build a three-column table, write it as an Arrow IPC file,
+-- read it back, write it again, and require byte-identical output and the
+-- values put in. Also writes `roundtrip.arrow`, so an outside reader such as
+-- pyarrow can judge conformance.
+--
+-- Exit status: 0 pass; 1 read failed; 2 bytes differ; 3 values differ;
+-- 10 the file could not be written.
+
+import arrow/array
+import arrow/flatbuf
+import arrow/ipc
+import data/bool
+import data/core
+import data/list
+import data/machine
+import data/option
+import data/path (path-from-string)
+import data/result
+import data/string
+import effect/file
+
+sample: Table
+sample =
+  let id-field = Field { name = "id", nullable = True, atype = TInt 64 True }
+      name-field = Field { name = "name", nullable = True, atype = TUtf8 }
+      flag-field = Field { name = "flag", nullable = True, atype = TBool }
+      ids = arr-from-ints [Some 10, Some 20, None, Some 30]
+      names = arr-from-strings [Some "alpha", None, Some "gamma", Some "δelta"]
+      flags = arr-from-bools [Some True, Some False, Some True, None]
+      batch = Batch { rows = 4, columns = [ids, names, flags] }
+  in Table { schema = [id-field, name-field, flag-field], batches = [batch] }
+
+-- | 0 when the names column holds what `sample` put in.
+names-code: Table -> Int
+names-code t = case table-column t 0 1 of
+  None -> 3
+  Some names ->
+    if from-option "" (arr-utf8 names 0) == "alpha"
+       && is-none (arr-utf8 names 1)
+       && from-option "" (arr-utf8 names 3) == "δelta"
+    then 0 else 3
+
+round-trip-code: Int
+round-trip-code =
+  let first = ipc-write sample in
+  case ipc-read first of
+    Err _ -> 1
+    Ok back ->
+      if not (ipc-write back == first) then 2
+      else if not (eq-i64 (column-sum back 0) 60 && eq-i64 (table-rows back) 4) then 3
+      else names-code back
+
+save: Bytes -> [IO r] Int
+save bytes = do
+  opened <- file-create (path-from-string "roundtrip.arrow")
+  case opened of
+    Err _ -> 10
+    Ok f -> do
+      written <- file-write f bytes
+      closed <- file-close f
+      0
+
+main: [IO r] Int
+main = do
+  let code = round-trip-code
+  saved <- save (ipc-write sample)
+  if code == 0 then saved else code

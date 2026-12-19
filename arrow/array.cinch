@@ -1,0 +1,195 @@
+-- | Arrow arrays held in Arrow's own memory layout, so a batch writes to IPC
+-- with no conversion: little-endian values, least-significant-bit-first
+-- bitmaps, 32-bit offsets for strings. An empty validity buffer means no nulls,
+-- as the format allows.
+--
+-- Supported types: Int (8, 16, 32 or 64 bits, signed or not), FloatingPoint
+-- (32 or 64 bits), Bool and Utf8. Buffers are owned copies; reading through a
+-- shared mapping instead is the next step toward live sharing.
+--
+-- Accessors return `None` for a null slot, an out-of-range index, or a buffer
+-- too short for the slot, so a bad array never reads out of bounds.
+
+import arrow/flatbuf
+import data/bytes
+import data/bytes/build
+import data/bytes-builder
+import data/bool
+import data/core
+import data/list
+import data/machine
+import data/nat
+import data/option
+import data/result
+import data/string
+
+export ArrowType (..), Field (..), Array (..), Batch (..), Table (..)
+export arr-valid, arr-int, arr-float, arr-bool, arr-utf8, array-buffers
+export arr-from-ints, arr-from-bools, arr-from-strings
+export table-column, table-rows, column-sum
+
+-- | `TInt` carries its bit width and signedness; `TFloat` its bit width.
+data ArrowType
+  | TInt I64 Bool
+  | TFloat I64
+  | TBool
+  | TUtf8
+
+data Field = { name: String, nullable: Bool, atype: ArrowType }
+
+-- | `offsets` is used by Utf8 only and is empty for every other type.
+data Array = { kind: ArrowType, len: I64, nulls: I64, validity: Bytes, offsets: Bytes, values: Bytes }
+
+data Batch = { rows: I64, columns: List Array }
+
+data Table = { schema: List Field, batches: List Batch }
+
+-- | The buffers IPC carries for this array, in the order the format lists them.
+array-buffers: Array -> List Bytes
+array-buffers a = case a.kind of
+  TUtf8 -> [a.validity, a.offsets, a.values]
+  _ -> [a.validity, a.values]
+
+-- Reading -------------------------------------------------------------------
+
+bit-at: Bytes -> I64 -> Bool
+bit-at b i = case rd-u8 b (wrapping-shr-i64 i 3) of
+  Err _ -> False
+  Ok byte -> ne-u8 (bit-and-u8 byte (wrapping-shl-u8 1 (wrapping-i64-to-u32 (bit-and-i64 i 7)))) 0
+
+arr-valid: Array -> I64 -> Bool
+arr-valid a i =
+  if i < 0 || a.len <= i then False
+  else if eq-i64 a.nulls 0 then True
+  else bit-at a.validity i
+
+ok-option: forall e x. Result e x -> Option x
+ok-option r = case r of
+  Err _ -> None
+  Ok v -> Some v
+
+present: forall x. Array -> I64 -> Result ArrowError x -> Option x
+present a i r = if arr-valid a i then ok-option r else None
+
+-- | Sign-extend a `width`-bit value read as unsigned.
+extend: Bool -> I64 -> I64 -> I64
+extend signed width v =
+  let full = wrapping-shl-i64 1 (wrapping-i64-to-u32 width) in
+  let half = wrapping-shr-i64 full 1 in
+  if signed && half <= v then wrapping-sub-i64 v full else v
+
+-- | Integer `i` of a `width`-bit buffer. A uint64 above the I64 maximum wraps
+-- negative; callers that need the full range read `values` themselves.
+int-at: Bytes -> I64 -> I64 -> Bool -> Result ArrowError I64
+int-at b i width signed =
+  let p = wrapping-mul-i64 i (wrapping-shr-i64 width 3) in
+  if eq-i64 width 8 then map-result (\v -> extend signed 8 (u8-to-i64 v)) (rd-u8 b p)
+  else if eq-i64 width 16 then map-result (\v -> extend signed 16 v) (rd-u16 b p)
+  else if eq-i64 width 32 then map-result (\v -> extend signed 32 (u32-to-i64 v)) (rd-u32 b p)
+  else rd-i64 b p
+
+arr-int: Array -> I64 -> Option I64
+arr-int a i = case a.kind of
+  TInt width signed -> present a i (int-at a.values i width signed)
+  _ -> None
+
+arr-float: Array -> I64 -> Option F64
+arr-float a i = case a.kind of
+  TFloat width ->
+    if eq-i64 width 64 then present a i (map-result f64-from-bits (rd-u64 a.values (wrapping-mul-i64 8 i)))
+    else present a i (map-result (\v -> f32-to-f64 (f32-from-bits v)) (rd-u32 a.values (wrapping-mul-i64 4 i)))
+  _ -> None
+
+arr-bool: Array -> I64 -> Option Bool
+arr-bool a i = case a.kind of
+  TBool -> present a i (Ok (bit-at a.values i))
+  _ -> None
+
+utf8-at: Array -> I64 -> Result ArrowError String
+utf8-at a i = do
+  start <-? rd-i32 a.offsets (wrapping-mul-i64 4 i)
+  stop <-? rd-i32 a.offsets (wrapping-mul-i64 4 (wrapping-add-i64 i 1))
+  raw <-? take-bytes a.values start (wrapping-sub-i64 stop start)
+  case string-from-bytes raw of
+    None -> Err BadUtf8
+    Some text -> Ok text
+
+arr-utf8: Array -> I64 -> Option String
+arr-utf8 a i = case a.kind of
+  TUtf8 -> present a i (utf8-at a i)
+  _ -> None
+
+-- Building ------------------------------------------------------------------
+
+-- | Pack booleans LSB-first; `acc` holds the byte being filled, `k` its next bit.
+pack-bits: List Bool -> BytesBuilder %1 -> U32 -> U32 -> Bytes
+pack-bits xs bb acc k = case xs of
+  Nil -> if eq-u32 k 0 then bb-finish bb else bb-finish (bb-push-u8 bb (wrapping-u32-to-u8 acc))
+  Cons x rest ->
+    let acc2 = if x then bit-or-u32 acc (wrapping-shl-u32 1 k) else acc in
+    if eq-u32 k 7 then pack-bits rest (bb-push-u8 bb (wrapping-u32-to-u8 acc2)) 0 0
+    else pack-bits rest bb acc2 (wrapping-add-u32 k 1)
+
+bitmap: List Bool -> Bytes
+bitmap bs = pack-bits bs (bb-with-capacity 8) 0 0
+
+null-count: forall x. List (Option x) -> I64
+null-count xs = count-i64 (filter is-none xs)
+
+validity-of: forall x. List (Option x) -> Bytes
+validity-of xs = if eq-i64 (null-count xs) 0 then bytes-new 0 else bitmap (map is-some xs)
+
+push-ints: List (Option I64) -> BytesBuilder %1 -> BytesBuilder
+push-ints xs bb = case xs of
+  Nil -> bb
+  Cons x rest -> push-ints rest (bb-push-u64-le bb (wrapping-i64-to-u64 (from-option 0 x)))
+
+arr-from-ints: List (Option I64) -> Array
+arr-from-ints xs =
+  let n = count-i64 xs in
+  Array { kind = TInt 64 True, len = n, nulls = null-count xs, validity = validity-of xs,
+          offsets = bytes-new 0, values = bb-finish (push-ints xs (bb-with-capacity (wrapping-mul-i64 8 n))) }
+
+arr-from-bools: List (Option Bool) -> Array
+arr-from-bools xs =
+  Array { kind = TBool, len = count-i64 xs, nulls = null-count xs, validity = validity-of xs,
+          offsets = bytes-new 0, values = bitmap (map (from-option False) xs) }
+
+push-offsets: List Bytes -> I64 -> BytesBuilder %1 -> BytesBuilder
+push-offsets raws at bb = case raws of
+  Nil -> bb
+  Cons r rest ->
+    let next = wrapping-add-i64 at (bytes-len-i64 r) in
+    push-offsets rest next (bb-push-u32-le bb (wrapping-i64-to-u32 next))
+
+arr-from-strings: List (Option String) -> Array
+arr-from-strings xs =
+  let raws = map (\x -> string-to-bytes (from-option "" x)) xs in
+  let n = count-i64 xs in
+  let first = bb-push-u32-le (bb-with-capacity (wrapping-mul-i64 4 (wrapping-add-i64 n 1))) 0 in
+  Array { kind = TUtf8, len = n, nulls = null-count xs, validity = validity-of xs,
+          offsets = bb-finish (push-offsets raws 0 first), values = bytes-concat raws }
+
+-- Using ---------------------------------------------------------------------
+
+table-column: Table -> Nat -> Nat -> Option Array
+table-column t batch col = case nth batch t.batches of
+  None -> None
+  Some b -> nth col b.columns
+
+table-rows: Table -> I64
+table-rows t = foldr (\b acc -> wrapping-add-i64 b.rows acc) 0 t.batches
+
+-- | Add slots i, i+1, ... (k of them) to `acc`, counting a null as zero.
+sum-ints: Array -> Nat -> I64 -> I64 -> I64
+sum-ints a k i acc =
+  if k == 0 then acc
+  else sum-ints a (k - 1) (wrapping-add-i64 i 1) (wrapping-add-i64 acc (from-option 0 (arr-int a i)))
+
+array-sum: Array -> I64
+array-sum a = sum-ints a (if 0 <= a.len then nat-from-i64 a.len else 0) 0 0
+
+-- | The sum of the non-null values of integer column `col` across every batch.
+column-sum: Table -> Nat -> I64
+column-sum t col =
+  foldr (\b acc -> wrapping-add-i64 acc (from-option 0 (map-option array-sum (nth col b.columns)))) 0 t.batches

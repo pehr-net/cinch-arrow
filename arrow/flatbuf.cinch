@@ -1,0 +1,304 @@
+-- | Arrow's error type, bounds-checked little-endian reads over `Bytes`, a
+-- FlatBuffers table reader, and a back-to-front FlatBuffers builder.
+--
+-- Own code: Cinch has no FlatBuffers package, and Arrow's IPC metadata is
+-- FlatBuffers. This covers only what Arrow's schema uses: tables, strings,
+-- vectors of tables and vectors of structs.
+--
+-- Every read checks its bounds and returns `Result`, so a malformed file is an
+-- `Err`, never an out-of-bounds read.
+--
+-- The builder writes back to front, as the FlatBuffers reference builders do:
+-- children first, so every unsigned offset points forward. Each table field
+-- gets an 8-byte slot at table+8+8k, which keeps every scalar naturally aligned
+-- at the cost of a few padding bytes. Finished buffers are a multiple of 8
+-- bytes long, so the alignment holds wherever an IPC writer places them.
+
+import data/bytes
+import data/bytes/build
+import data/bytes-builder
+import data/bool
+import data/core
+import data/list
+import data/machine
+import data/nat
+import data/option
+import data/result
+import data/string
+
+export ArrowError (..), count-i64, i64-text, pair-one, pair-two
+export rd-u8, rd-u16, rd-u32, rd-i32, rd-u64, rd-i64, take-bytes
+export le32, le64, zeros
+export FbTable (..), fb-root, fb-field, fb-i64, fb-i32, fb-u16, fb-u8, fb-bool
+export fb-table, fb-string, fb-vector, fb-vec-table
+export FbB, Slot (..), fb-new, fb-table-build, fb-string-build, fb-vec-refs, fb-vec-structs, fb-finish
+
+data ArrowError
+  | Truncated I64
+  | BadMagic
+  | BadUtf8
+  | Unsupported String
+  | Malformed String
+
+count-i64: forall a. List a -> I64
+count-i64 xs = case xs of
+  Nil -> 0
+  Cons _ rest -> wrapping-add-i64 1 (count-i64 rest)
+
+i64-text: I64 -> String
+i64-text x = int-to-string (int-from-i64 x)
+
+pair-one: forall a b. (a, b) -> a
+pair-one p = case p of
+  (x, _) -> x
+
+pair-two: forall a b. (a, b) -> b
+pair-two p = case p of
+  (_, y) -> y
+
+-- Reads ---------------------------------------------------------------------
+
+rd-u8: Bytes -> I64 -> Result ArrowError U8
+rd-u8 b i =
+  if 0 <= i && i < bytes-len-i64 b then Ok (bytes-get-u8-at b i) else Err (Truncated i)
+
+rd-u16: Bytes -> I64 -> Result ArrowError I64
+rd-u16 b i = do
+  lo <-? rd-u8 b i
+  hi <-? rd-u8 b (wrapping-add-i64 i 1)
+  Ok (bit-or-i64 (u8-to-i64 lo) (wrapping-shl-i64 (u8-to-i64 hi) 8))
+
+rd-u32: Bytes -> I64 -> Result ArrowError U32
+rd-u32 b i =
+  let n = bytes-len b in
+  if 0 <= i && 4 <= n then
+    let lim-n = n - 4 in
+    let lim = nat-to-i64 lim-n in
+    if i <= lim then Ok (bytes-load-le32-at b i) else Err (Truncated i)
+  else Err (Truncated i)
+
+rd-i32: Bytes -> I64 -> Result ArrowError I64
+rd-i32 b i = map-result (\v -> i32-to-i64 (wrapping-u32-to-i32 v)) (rd-u32 b i)
+
+rd-u64: Bytes -> I64 -> Result ArrowError U64
+rd-u64 b i =
+  let n = bytes-len b in
+  if 0 <= i && 8 <= n then
+    let lim-n = n - 8 in
+    let lim = nat-to-i64 lim-n in
+    if i <= lim then Ok (bytes-load-le64-at b i) else Err (Truncated i)
+  else Err (Truncated i)
+
+rd-i64: Bytes -> I64 -> Result ArrowError I64
+rd-i64 b i = map-result wrapping-u64-to-i64 (rd-u64 b i)
+
+-- | A fresh copy of `len` bytes at `pos`, or `Truncated` if they are not all there.
+take-bytes: Bytes -> I64 -> I64 -> Result ArrowError Bytes
+take-bytes src pos len =
+  if 0 <= pos && 0 <= len then
+    let p = nat-from-i64 pos in
+    let n = nat-from-i64 len in
+    if p + n <= bytes-len src then
+      let out = bytes-new n in
+      let _ = bytes-copy-range out src 0 p n in
+      Ok out
+    else Err (Truncated pos)
+  else Err (Truncated pos)
+
+-- Little-endian encodings ---------------------------------------------------
+
+le32: I64 -> Bytes
+le32 v = bb-finish (bb-push-u32-le (bb-with-capacity 4) (wrapping-i64-to-u32 v))
+
+le64: I64 -> Bytes
+le64 v = bb-finish (bb-push-u64-le (bb-with-capacity 8) (wrapping-i64-to-u64 v))
+
+zeros: I64 -> Bytes
+zeros n = bb-finish (bb-push-repeat (bb-with-capacity n) 0 n)
+
+-- FlatBuffers reader --------------------------------------------------------
+
+-- | A table: the buffer it lives in and the absolute position of its start.
+data FbTable = { tbuf: Bytes, tpos: I64 }
+
+-- | The position an unsigned offset stored at `p` points to.
+fb-deref: Bytes -> I64 -> Result ArrowError I64
+fb-deref b p = map-result (\off -> wrapping-add-i64 p (u32-to-i64 off)) (rd-u32 b p)
+
+fb-root: Bytes -> Result ArrowError FbTable
+fb-root b = map-result (\p -> FbTable { tbuf = b, tpos = p }) (fb-deref b 0)
+
+-- | Absolute position of field `k`, or `None` when the vtable omits it.
+fb-field: FbTable -> I64 -> Result ArrowError (Option I64)
+fb-field t k = do
+  soff <-? rd-i32 t.tbuf t.tpos
+  let vt = wrapping-sub-i64 t.tpos soff
+  vlen <-? rd-u16 t.tbuf vt
+  let entry = wrapping-add-i64 4 (wrapping-mul-i64 2 k)
+  vt-entry t vt entry vlen
+
+-- | The field position vtable entry `entry` names, if the vtable is long enough
+-- to hold it and the entry is not zero.
+vt-entry: FbTable -> I64 -> I64 -> I64 -> Result ArrowError (Option I64)
+vt-entry t vt entry vlen =
+  if vlen < wrapping-add-i64 entry 2 then Ok None
+  else map-result (\o -> if eq-i64 o 0 then None else Some (wrapping-add-i64 t.tpos o))
+         (rd-u16 t.tbuf (wrapping-add-i64 vt entry))
+
+fb-scalar: FbTable -> I64 -> I64 -> (Bytes -> I64 -> Result ArrowError I64) -> Result ArrowError I64
+fb-scalar t k d rd = do
+  f <-? fb-field t k
+  case f of
+    None -> Ok d
+    Some p -> rd t.tbuf p
+
+fb-i64: FbTable -> I64 -> I64 -> Result ArrowError I64
+fb-i64 t k d = fb-scalar t k d rd-i64
+
+fb-i32: FbTable -> I64 -> I64 -> Result ArrowError I64
+fb-i32 t k d = fb-scalar t k d rd-i32
+
+fb-u16: FbTable -> I64 -> I64 -> Result ArrowError I64
+fb-u16 t k d = fb-scalar t k d rd-u16
+
+fb-u8: FbTable -> I64 -> I64 -> Result ArrowError I64
+fb-u8 t k d = fb-scalar t k d (\b p -> map-result u8-to-i64 (rd-u8 b p))
+
+fb-bool: FbTable -> I64 -> Bool -> Result ArrowError Bool
+fb-bool t k d = map-result (\v -> ne-i64 v 0) (fb-u8 t k (if d then 1 else 0))
+
+fb-table: FbTable -> I64 -> Result ArrowError (Option FbTable)
+fb-table t k = do
+  f <-? fb-field t k
+  case f of
+    None -> Ok None
+    Some p -> map-result (\q -> Some (FbTable { tbuf = t.tbuf, tpos = q })) (fb-deref t.tbuf p)
+
+fb-string: FbTable -> I64 -> Result ArrowError (Option String)
+fb-string t k = do
+  f <-? fb-field t k
+  case f of
+    None -> Ok None
+    Some p -> do
+      s <-? fb-deref t.tbuf p
+      len <-? rd-u32 t.tbuf s
+      raw <-? take-bytes t.tbuf (wrapping-add-i64 s 4) (u32-to-i64 len)
+      case string-from-bytes raw of
+        None -> Err BadUtf8
+        Some text -> Ok (Some text)
+
+-- | A vector's element count and the position of its first element; an
+-- absent vector reads as empty.
+fb-vector: FbTable -> I64 -> Result ArrowError (I64, I64)
+fb-vector t k = do
+  f <-? fb-field t k
+  case f of
+    None -> Ok (0, 0)
+    Some p -> do
+      v <-? fb-deref t.tbuf p
+      n <-? rd-u32 t.tbuf v
+      Ok (u32-to-i64 n, wrapping-add-i64 v 4)
+
+-- | Element `i` of a vector of tables starting at `start`.
+fb-vec-table: Bytes -> I64 -> I64 -> Result ArrowError FbTable
+fb-vec-table b start i =
+  map-result (\q -> FbTable { tbuf = b, tpos = q }) (fb-deref b (wrapping-add-i64 start (wrapping-mul-i64 4 i)))
+
+-- FlatBuffers builder -------------------------------------------------------
+
+-- | A buffer under construction: chunks in final order, front first, and the
+-- byte count so far. An object's reference is the size just after its first
+-- byte was added, i.e. its distance from the buffer's end.
+data FbB = { chunks: List Bytes, fsize: I64 }
+
+-- | One table field: absent, a scalar up to 32 bits, a 64-bit scalar, or a
+-- reference to an object already built.
+data Slot
+  | SNone
+  | SInt I64
+  | SLong I64
+  | SRef I64
+
+fb-new: FbB
+fb-new = FbB { chunks = Nil, fsize = 0 }
+
+fb-push: FbB -> Bytes -> FbB
+fb-push b x = FbB { chunks = Cons x b.chunks, fsize = wrapping-add-i64 b.fsize (bytes-len-i64 x) }
+
+-- | Pad so that after `extra` more bytes the size is a multiple of `align`.
+fb-align: FbB -> I64 -> I64 -> FbB
+fb-align b align extra =
+  let pad = bit-and-i64 (wrapping-sub-i64 0 (wrapping-add-i64 b.fsize extra)) (wrapping-sub-i64 align 1) in
+  if eq-i64 pad 0 then b else fb-push b (zeros pad)
+
+-- | A slot's 8 bytes, given the reference the slot itself will have.
+slot-bytes: Slot -> I64 -> Bytes
+slot-bytes s here = case s of
+  SNone -> zeros 8
+  SInt v -> bytes-concat [le32 v, zeros 4]
+  SLong v -> le64 v
+  SRef r -> bytes-concat [le32 (wrapping-sub-i64 here r), zeros 4]
+
+push-slots: FbB -> List Slot -> FbB
+push-slots b ss = case ss of
+  Nil -> b
+  Cons s rest -> push-slots (fb-push b (slot-bytes s (wrapping-add-i64 b.fsize 8))) rest
+
+slot-offset: Slot -> I64 -> I64
+slot-offset s k = case s of
+  SNone -> 0
+  _ -> wrapping-add-i64 8 (wrapping-mul-i64 8 k)
+
+vt-entries: List Slot -> I64 -> BytesBuilder %1 -> BytesBuilder
+vt-entries ss k bb = case ss of
+  Nil -> bb
+  Cons s rest -> vt-entries rest (wrapping-add-i64 k 1) (bb-push-u16-le bb (wrapping-i64-to-u16 (slot-offset s k)))
+
+-- | Build a table whose field k holds `slots` element k; the vtable sits
+-- directly before the table, so the table's signed vtable offset is the
+-- vtable's length.
+fb-table-build: FbB -> List Slot -> (FbB, I64)
+fb-table-build b0 slots =
+  let n = count-i64 slots in
+  let vlen = wrapping-add-i64 4 (wrapping-mul-i64 2 n) in
+  let b1 = push-slots (fb-align b0 8 0) (reverse slots) in
+  let b2 = fb-push b1 (bytes-concat [le32 vlen, zeros 4]) in
+  let header = bb-push-u16-le (bb-push-u16-le (bb-with-capacity vlen) (wrapping-i64-to-u16 vlen))
+                 (wrapping-i64-to-u16 (wrapping-add-i64 8 (wrapping-mul-i64 8 n))) in
+  (fb-push b2 (bb-finish (vt-entries slots 0 header)), b2.fsize)
+
+fb-string-build: FbB -> String -> (FbB, I64)
+fb-string-build b s =
+  let raw = string-to-bytes s in
+  let len = bytes-len-i64 raw in
+  let b1 = fb-push (fb-align b 4 (wrapping-add-i64 len 1)) (bytes-concat [raw, zeros 1]) in
+  let b2 = fb-push b1 (le32 len) in
+  (b2, b2.fsize)
+
+push-refs: FbB -> List I64 -> FbB
+push-refs b rs = case rs of
+  Nil -> b
+  Cons r rest -> push-refs (fb-push b (le32 (wrapping-sub-i64 (wrapping-add-i64 b.fsize 4) r))) rest
+
+-- | A vector of references to tables already built, in order.
+fb-vec-refs: FbB -> List I64 -> (FbB, I64)
+fb-vec-refs b refs =
+  let n = count-i64 refs in
+  let b1 = push-refs (fb-align b 4 (wrapping-mul-i64 4 n)) (reverse refs) in
+  let b2 = fb-push b1 (le32 n) in
+  (b2, b2.fsize)
+
+-- | A vector of structs, each already encoded with 8-byte alignment.
+fb-vec-structs: FbB -> List Bytes -> (FbB, I64)
+fb-vec-structs b structs =
+  let body = bytes-concat structs in
+  let b1 = fb-push (fb-align b 8 (bytes-len-i64 body)) body in
+  let b2 = fb-push b1 (le32 (count-i64 structs)) in
+  (b2, b2.fsize)
+
+-- | The finished buffer, with its root offset in front; a multiple of 8 long.
+fb-finish: FbB -> I64 -> Bytes
+fb-finish b root =
+  let b1 = fb-align b 8 4 in
+  let b2 = fb-push b1 (le32 (wrapping-sub-i64 (wrapping-add-i64 b1.fsize 4) root)) in
+  bytes-concat b2.chunks
