@@ -63,6 +63,9 @@ sum-arrays mode arrays acc = case arrays of
             else if mode == "bulk64" then (case buf-sum-i64-unproved a.values 0 a.len of
                                              Ok v -> v
                                              Err _ -> 0)
+            else if mode == "plain" || mode == "mask" || mode == "word" || mode == "std" then (case lab-sum mode a.values a.validity a.len of
+                                             Ok v -> v
+                                             Err _ -> 0)
             else sum-reads a.values (nat-of a.len) 0 0 in
     sum-arrays mode rest (wrapping-add-i64 acc s)
 
@@ -75,7 +78,7 @@ report mode mapped = case mapped of
     Ok t -> do
       let total = if mode == "sum" then sum-columns column-sum t (list-length t.schema) 0
                   else if mode == "slots" then sum-columns column-sum-slots t (list-length t.schema) 0
-                  else if mode == "values" || mode == "bulk" || mode == "bulk64" then sum-buffers mode t.batches 0
+                  else if mode == "values" || mode == "bulk" || mode == "bulk64" || mode == "plain" || mode == "mask" || mode == "word" || mode == "std" then sum-buffers mode t.batches 0
                   else 0
       _ <- say (string-concat (i64-text (table-rows t)) (string-concat " " (i64-text total)))
       0

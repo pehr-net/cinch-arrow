@@ -113,7 +113,7 @@ def main():
         print(f"{COLUMNS} int64 columns x {ROWS:,} rows, {ROWS // BATCH} batches, 10% null: {size:.0f} MiB")
         start = measure([cinch, "start", str(path)], inner=False)[0]
         rows = []
-        for mode in ("scan", "sum", "slots", "values", "bulk", "bulk64"):
+        for mode in ("scan", "sum", "slots", "values", "bulk", "bulk64") + tuple(os.environ.get("LAB_MODES", "").split()):
             t, mib, out = measure([cinch, mode, str(path)], inner=False)
             rows.append(("cinch", mode, t - start, mib, out))
         for mode in ("scan", "sum"):
