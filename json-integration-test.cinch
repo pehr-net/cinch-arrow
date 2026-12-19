@@ -7,7 +7,10 @@
 -- JSON_TO_ARROW reads the integration JSON file and writes the table as an
 -- Arrow IPC file. VALIDATE maps the Arrow file, reads it in place (decoding
 -- compressed bodies through `arrow/compress`), reads the JSON file, and
--- requires the two tables to hold the same data. The driver links the codecs'
+-- requires the two tables to hold the same data. SUMS, a mode of ours that
+-- the runner does not know, maps and reads the Arrow file and requires every
+-- top-level column's `column-sum` to equal `column-sum-slots`: the bulk kernel
+-- against the slot-by-slot reference. The driver links the codecs'
 -- shared library, which it finds at run time through LD_LIBRARY_PATH
 -- (`infra/check.py driver`). The runner
 -- crosses implementations with these two modes: one writes a file from JSON,
@@ -126,10 +129,36 @@ validate a = do
             Err e -> fail-with e
             Ok got -> compare-tables want got
 
+-- | The first of columns k-1 .. 0 whose two sums differ, with its number
+-- as `at`, which counts down beside `k`.
+sums-differ: Table -> Nat -> I64 -> Option (Nat, I64)
+sums-differ t k at =
+  if k == 0 then None
+    else if eq-i64 (column-sum t (k - 1)) (column-sum-slots t (k - 1)) then sums-differ t (k - 1) (wrapping-sub-i64 at 1)
+    else Some (k - 1, wrapping-sub-i64 at 1)
+
+sums: Args -> [IO r, Foreign Codec] Int
+sums a = do
+  mapped <- map-file (path-from-string a.arrow)
+  case mapped of
+    Err e -> fail-with e
+    Ok file -> do
+      read <- ipc-read-buf-compressed file
+      case read of
+        Err e -> fail-with e
+        Ok t -> case sums-differ t (list-length t.schema) (count-i64 t.schema) of
+          None -> 0
+          Some (k, at) -> do
+            _ <- say (string-concat "column " (string-concat (i64-text at)
+                       (string-concat ": kernel " (string-concat (i64-text (column-sum t k))
+                         (string-concat ", slots " (i64-text (column-sum-slots t k)))))))
+            1
+
 run: Args -> [IO r, Foreign Codec] Int
 run a =
   if a.mode == "JSON_TO_ARROW" then json-to-arrow a
     else if a.mode == "VALIDATE" then validate a
+    else if a.mode == "SUMS" then sums a
     else do
       _ <- say (string-concat "unsupported mode: " a.mode)
       64
@@ -142,6 +171,6 @@ main = do
     Ok ws ->
       let a = foldl take-arg (Args { json = "", arrow = "", mode = "" }) ws in
       if a.json == "" || a.arrow == "" then do
-          _ <- say "usage: json-integration-test --json=PATH --arrow=PATH --mode=JSON_TO_ARROW|VALIDATE"
+          _ <- say "usage: json-integration-test --json=PATH --arrow=PATH --mode=JSON_TO_ARROW|VALIDATE|SUMS"
           64
         else run a

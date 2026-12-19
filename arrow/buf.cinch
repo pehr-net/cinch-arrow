@@ -29,7 +29,7 @@ import foreign/managed
 
 export ArrowError (..), count-i64, i64-text, nat-of, pair-one, pair-two
 export Mapping (..), Buf, buf-of, buf-mapped, buf-len, buf-slice, buf-bytes, buf-pinned, buf-equals
-export rd-u8, rd-u16, rd-u32, rd-i32, rd-u64, rd-i64, buf-sum-i64, buf-sum-i64-unproved
+export rd-u8, rd-u16, rd-u32, rd-i32, rd-u64, rd-i64, sign-extend, buf-sum-ints, buf-sum-i64, buf-sum-i64-unproved
 
 data ArrowError
   | Truncated I64
@@ -220,6 +220,97 @@ rd-u64 b i =
 
 rd-i64: Buf -> I64 -> Result ArrowError I64
 rd-i64 b i = map-result wrapping-u64-to-i64 (rd-u64 b i)
+
+-- | Sign-extend a `width`-bit value read as unsigned.
+sign-extend: Bool -> I64 -> I64 -> I64
+sign-extend is-signed width v =
+  let full = wrapping-shl-i64 1 (wrapping-i64-to-u32 width) in
+  let half = wrapping-shr-i64 full 1 in
+  if is-signed && half <= v then wrapping-sub-i64 v full else v
+
+-- Column kernels ------------------------------------------------------------
+
+-- | The wrapping sum of the first `n` integers of a `width`-bit values buffer
+-- (8, 16, 32 or 64), counting only slots whose bit is set in `validity` when
+-- `masked`. Both ranges are checked once; then, over a mapping, the loop
+-- loads without checks, reads validity a byte (eight slots) at a time, skips
+-- a byte with no valid slot and masks a full byte's eight values without a
+-- branch. A uint64 above the I64 maximum wraps negative, as `int-at` reads it.
+buf-sum-ints: Buf -> Buf -> Bool -> I64 -> Bool -> I64 -> Result ArrowError I64
+buf-sum-ints values validity masked width is-signed n =
+  let size = wrapping-mul-i64 n (wrapping-shr-i64 width 3) in
+  let vsize = wrapping-shr-i64 (wrapping-add-i64 n 7) 3 in
+  if n < 0 || not (eq-i64 width 8 || eq-i64 width 16 || eq-i64 width 32 || eq-i64 width 64) then
+      Err (Malformed "an integer column needs 8, 16, 32 or 64 bits")
+    else if not (in-range values 0 size) then Err (Truncated size)
+    else if masked && not (in-range validity 0 vsize) then Err (Truncated vsize)
+    else Ok (with-int-loader values width is-signed (\ld ->
+               if masked then with-u8-loader validity (\vb -> sum-bytes ld vb (nat-of vsize) 0 n 0)
+                 else sum-bytes ld (\_ -> 255) (nat-of vsize) 0 n 0))
+
+-- | `k` given a loader of slot `i` of a `width`-bit buffer, chosen once:
+-- unchecked loads inside a mapping, checked reads of heap bytes. Callers
+-- check the range first.
+with-int-loader: forall r. Buf -> I64 -> Bool -> ((I64 -> I64) -> r) -> r
+with-int-loader b width is-signed k = case b of
+  Heap _ _ _ -> k (\i -> case heap-int b width is-signed i of
+                           Ok v -> v
+                           Err _ -> 0)
+  Raw m off _ -> at-mapped m off (\a ->
+    if eq-i64 width 64 then k (\i -> wrapping-u64-to-i64 (raw-le64 a (wrapping-shl-i64 i 3)))
+      else if eq-i64 width 32 then k (\i -> sign-extend is-signed 32 (u32-to-i64 (raw-le32 a (wrapping-shl-i64 i 2))))
+      else if eq-i64 width 16 then k (\i ->
+             let p = wrapping-shl-i64 i 1 in
+             sign-extend is-signed 16 (bit-or-i64 (u8-to-i64 (raw-u8 a p)) (wrapping-shl-i64 (u8-to-i64 (raw-u8 a (wrapping-add-i64 p 1))) 8)))
+      else k (\i -> sign-extend is-signed 8 (u8-to-i64 (raw-u8 a i))))
+
+heap-int: Buf -> I64 -> Bool -> I64 -> Result ArrowError I64
+heap-int b width is-signed i =
+  if eq-i64 width 64 then rd-i64 b (wrapping-shl-i64 i 3)
+    else if eq-i64 width 32 then map-result (\v -> sign-extend is-signed 32 (u32-to-i64 v)) (rd-u32 b (wrapping-shl-i64 i 2))
+    else if eq-i64 width 16 then map-result (\v -> sign-extend is-signed 16 v) (rd-u16 b (wrapping-shl-i64 i 1))
+    else map-result (\v -> sign-extend is-signed 8 (u8-to-i64 v)) (rd-u8 b i)
+
+-- | `k` given a loader of byte `j` of `b`, as `with-int-loader`.
+with-u8-loader: forall r. Buf -> ((I64 -> I64) -> r) -> r
+with-u8-loader b k = case b of
+  Heap _ _ _ -> k (\j -> case rd-u8 b j of
+                           Ok v -> u8-to-i64 v
+                           Err _ -> 0)
+  Raw m off _ -> at-mapped m off (\a -> k (\j -> u8-to-i64 (raw-u8 a j)))
+
+-- | Validity bytes j .. j+k-1, `left` slots still to sum from slot 8j.
+#[decreases(k)]
+sum-bytes: (I64 -> I64) -> (I64 -> I64) -> Nat -> I64 -> I64 -> I64 -> I64
+sum-bytes ld vb k j left acc =
+  if k == 0 then acc
+    else
+      let byte = vb j in
+      let base = wrapping-shl-i64 j 3 in
+      let next = if eq-i64 byte 0 then acc
+                   else if left < 8 then sum-bits ld byte base 0 (nat-of left) acc
+                   else wrapping-add-i64 acc (sum-eight ld byte base) in
+      sum-bytes ld vb (k - 1) (wrapping-add-i64 j 1) (wrapping-sub-i64 left 8) next
+
+-- | Slot `base + b` masked by bit `b` of `byte`: the value, or 0.
+masked-at: (I64 -> I64) -> I64 -> I64 -> I64 -> I64
+masked-at ld byte base b =
+  bit-and-i64 (ld (wrapping-add-i64 base b)) (wrapping-sub-i64 0 (bit-and-i64 (wrapping-shr-i64 byte (wrapping-i64-to-u32 b)) 1))
+
+-- | The eight slots of one validity byte, each masked by its bit.
+sum-eight: (I64 -> I64) -> I64 -> I64 -> I64
+sum-eight ld byte base =
+  wrapping-add-i64 (wrapping-add-i64 (wrapping-add-i64 (masked-at ld byte base 0) (masked-at ld byte base 1))
+                                     (wrapping-add-i64 (masked-at ld byte base 2) (masked-at ld byte base 3)))
+                   (wrapping-add-i64 (wrapping-add-i64 (masked-at ld byte base 4) (masked-at ld byte base 5))
+                                     (wrapping-add-i64 (masked-at ld byte base 6) (masked-at ld byte base 7)))
+
+-- | The first `k` slots of a partial validity byte, from bit `b`.
+#[decreases(k)]
+sum-bits: (I64 -> I64) -> I64 -> I64 -> I64 -> Nat -> I64 -> I64
+sum-bits ld byte base b k acc =
+  if k == 0 then acc
+    else sum-bits ld byte base (wrapping-add-i64 b 1) (k - 1) (wrapping-add-i64 acc (masked-at ld byte base b))
 
 -- | The wrapping sum of `n` little-endian int64 values from `pos`: one bounds
 -- check for the run and, for a mapping, one entry into it, where `rd-i64`

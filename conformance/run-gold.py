@@ -8,8 +8,12 @@ arrow-testing checkout (data/arrow-ipc-stream/integration/<dir>/), it:
   1. VALIDATE: the driver maps generated_<case>.arrow_file, written by an
      Arrow release, and compares it with generated_<case>.json.gz; then the
      same for generated_<case>.stream, the stream format of the same data.
+     SUMS then requires every integer column's sum through the bulk kernel to
+     equal its sum slot by slot. The gold files hold zero under every null
+     slot, so this checks widths and signs, not masking.
   2. Round trip: JSON_TO_ARROW writes our own file from that JSON, then
-     VALIDATE reads it back.
+     VALIDATE reads it back, and SUMS checks the kernel on it: our writer
+     keeps the JSON's values under null slots, which tests the masking.
   3. Cross-check, when pyarrow imports: pyarrow (Arrow C++) reads our file
      and must find it equal to the gold file. This is the one step in which
      another implementation judges what we wrote.
@@ -71,12 +75,18 @@ def run_case(driver, gold_dir, case, work):
         status, out = run(driver, "VALIDATE", json_path, gold_stream)
         if status != 0:
             return "FAIL", f"gold stream VALIDATE: {out}"
+    status, out = run(driver, "SUMS", json_path, gold_arrow)
+    if status != 0:
+        return "FAIL", f"gold SUMS: {out}"
     status, out = run(driver, "JSON_TO_ARROW", json_path, ours)
     if status != 0:
         return "FAIL", f"JSON_TO_ARROW: {out}"
     status, out = run(driver, "VALIDATE", json_path, ours)
     if status != 0:
         return "FAIL", f"round-trip VALIDATE: {out}"
+    status, out = run(driver, "SUMS", json_path, ours)
+    if status != 0:
+        return "FAIL", f"round-trip SUMS: {out}"
     same = pyarrow_equal(ours, gold_arrow)
     if same is False:
         return "FAIL", "pyarrow reads our file as different from the gold file"

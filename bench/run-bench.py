@@ -10,7 +10,9 @@ slot null, written uncompressed by pyarrow. Each side runs as its own process,
 in these modes:
 
   scan   map the file and read its table in place, touching no values
-  sum    scan, then add up every column, reading every slot, nulls as zero
+  sum    scan, then add up every column, nulls as zero (Cinch: column-sum,
+         the bulk kernel)
+  slots  (Cinch) the same through column-sum-slots, slot by slot
   values (Cinch) scan, then add up the values buffers, one checked read per
          value, nulls not masked
   bulk   (Cinch) the same, one loop of raw reads per buffer
@@ -111,15 +113,16 @@ def main():
         print(f"{COLUMNS} int64 columns x {ROWS:,} rows, {ROWS // BATCH} batches, 10% null: {size:.0f} MiB")
         start = measure([cinch, "start", str(path)], inner=False)[0]
         rows = []
-        for mode in ("scan", "sum", "values", "bulk", "bulk64"):
+        for mode in ("scan", "sum", "slots", "values", "bulk", "bulk64"):
             t, mib, out = measure([cinch, mode, str(path)], inner=False)
             rows.append(("cinch", mode, t - start, mib, out))
         for mode in ("scan", "sum"):
             t, mib, out = measure([sys.executable, "-I", __file__, "--pyarrow", mode, str(path)], inner=True)
             rows.append(("pyarrow", mode, t, mib, out))
         sums = {(side, mode): out for side, mode, _, _, out in rows}
-        if sums[("cinch", "sum")] != sums[("pyarrow", "sum")]:
-            sys.exit(f"the sides disagree: cinch {sums[('cinch', 'sum')]}, pyarrow {sums[('pyarrow', 'sum')]}")
+        if not sums[("cinch", "sum")] == sums[("cinch", "slots")] == sums[("pyarrow", "sum")]:
+            sys.exit(f"the sums disagree: cinch {sums[('cinch', 'sum')]}, cinch slots {sums[('cinch', 'slots')]}, "
+                     f"pyarrow {sums[('pyarrow', 'sum')]}")
         print(f"cinch start-up {start * 1e3:.1f} ms; both sums read {sums[('cinch', 'sum')][0]} rows to "
               f"{sums[('cinch', 'sum')][1]}")
         print(f"{'side':8} {'mode':7} {'ms':>9} {'ns/slot':>8} {'peak MiB':>9}  sum")

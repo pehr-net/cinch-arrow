@@ -6,7 +6,8 @@
 --
 -- start: return at once, the process start-up every other mode also pays.
 -- scan: map the file and read its table in place. sum: also add up every
--- integer column through `arr-int`, slot by slot, nulls counting as zero.
+-- integer column with `column-sum`, the bulk kernel, nulls counting as zero.
+-- slots: the same through `column-sum-slots`, `arr-int` slot by slot.
 -- values: add up every int64 values buffer with `rd-i64`, one checked read
 -- per value, nulls not masked. bulk: the same through `buf-sum-i64`, one
 -- check and one entry into the mapping per buffer. bulk64: as bulk, its loop
@@ -32,11 +33,11 @@ import effect/process
 say: String -> [IO r] Unit
 say s = ioWrite (string-to-bytes (string-concat s "\n"))
 
--- | The sum of columns 0 .. k-1, null slots counting as zero.
-sum-columns: Table -> Nat -> I64 -> I64
-sum-columns t k acc =
+-- | The sum of columns 0 .. k-1 by `f`, null slots counting as zero.
+sum-columns: (Table -> Nat -> I64) -> Table -> Nat -> I64 -> I64
+sum-columns f t k acc =
   if k == 0 then acc
-    else sum-columns t (k - 1) (wrapping-add-i64 acc (column-sum t (k - 1)))
+    else sum-columns f t (k - 1) (wrapping-add-i64 acc (f t (k - 1)))
 
 -- | Slots i .. i+k-1 of an int64 values buffer, one `rd-i64` each.
 sum-reads: Buf -> Nat -> I64 -> I64 -> I64
@@ -72,7 +73,8 @@ report mode mapped = case mapped of
   Ok file -> case ipc-read-buf file of
     Err _ -> 2
     Ok t -> do
-      let total = if mode == "sum" then sum-columns t (list-length t.schema) 0
+      let total = if mode == "sum" then sum-columns column-sum t (list-length t.schema) 0
+                  else if mode == "slots" then sum-columns column-sum-slots t (list-length t.schema) 0
                   else if mode == "values" || mode == "bulk" || mode == "bulk64" then sum-buffers mode t.batches 0
                   else 0
       _ <- say (string-concat (i64-text (table-rows t)) (string-concat " " (i64-text total)))

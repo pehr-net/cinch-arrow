@@ -52,7 +52,7 @@ export arr-valid, arr-int, arr-float, arr-bool, arr-fixed, arr-utf8, arr-utf8-ra
 export arr-offset, arr-range, arr-union, arr-run, arr-dict-slot, union-position
 export half-to-f64, f64-to-half
 export arr-from-ints, arr-from-bools, arr-from-strings, arr-build, bitmap
-export table-column, table-rows, column-sum
+export table-column, table-rows, column-sum, column-sum-slots
 export max-depth, too-deep
 export Dicts (..), dict-fields, plain-field, with-dict, with-children, attach, attach-all, add-dict, each-slot, id-lookup
 
@@ -334,13 +334,6 @@ ok-option r = case r of
 
 present: forall x. ArrowArray -> I64 -> Result ArrowError x -> Option x
 present a i r = if arr-valid a i then ok-option r else None
-
--- | Sign-extend a `width`-bit value read as unsigned.
-sign-extend: Bool -> I64 -> I64 -> I64
-sign-extend is-signed width v =
-  let full = wrapping-shl-i64 1 (wrapping-i64-to-u32 width) in
-  let half = wrapping-shr-i64 full 1 in
-  if is-signed && half <= v then wrapping-sub-i64 v full else v
 
 -- | Integer `i` of a `width`-bit buffer. A uint64 above the I64 maximum wraps
 -- negative; callers that need the full range read `values` themselves.
@@ -795,10 +788,25 @@ sum-ints a k i acc =
   if k == 0 then acc
     else sum-ints a (k - 1) (wrapping-add-i64 i 1) (wrapping-add-i64 acc (from-option 0 (arr-int a i)))
 
+-- | The sum of an integer array's non-null values, through `buf-sum-ints`.
+-- A non-integer array, or one whose buffers are too short, sums to 0.
 array-sum: ArrowArray -> I64
-array-sum a = sum-ints a (nat-of a.len) 0 0
+array-sum a = case int-width a.kind of
+  None -> 0
+  Some (width, is-signed) ->
+    case buf-sum-ints a.values a.validity (not (eq-i64 a.nulls 0)) width is-signed a.len of
+      Ok v -> v
+      Err _ -> 0
 
 -- | The sum of the non-null values of integer column `col` across every batch.
 column-sum: Table -> Nat -> I64
-column-sum t col =
-  foldr (\b acc -> wrapping-add-i64 acc (from-option 0 (map-option array-sum (nth col b.columns)))) 0 t.batches
+column-sum t col = sum-batches array-sum t col
+
+-- | `column-sum` read slot by slot through `arr-int`: the reference the
+-- kernel is checked against.
+column-sum-slots: Table -> Nat -> I64
+column-sum-slots t col = sum-batches (\a -> sum-ints a (nat-of a.len) 0 0) t col
+
+sum-batches: (ArrowArray -> I64) -> Table -> Nat -> I64
+sum-batches f t col =
+  foldr (\b acc -> wrapping-add-i64 acc (from-option 0 (map-option f (nth col b.columns)))) 0 t.batches
