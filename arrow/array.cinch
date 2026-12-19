@@ -1,12 +1,21 @@
 -- | Arrow arrays held in Arrow's own memory layout, so a batch writes to IPC
 -- with no conversion: little-endian values, least-significant-bit-first
--- bitmaps, 32-bit offsets for strings. An empty validity buffer means no nulls,
+-- bitmaps, 32-bit or 64-bit offsets. An empty validity buffer means no nulls,
 -- as the format allows.
 --
 -- Supported types: Int (8, 16, 32 or 64 bits, signed or not), FloatingPoint
--- (32 or 64 bits), Bool, Utf8, Binary and FixedSizeBinary. Buffers are `Buf` slices, so an array read
--- from a file, in memory or mapped, points into that file rather than holding
--- a copy. Arrays built here own fresh `Bytes`.
+-- (32 or 64 bits), Bool, Utf8, Binary, FixedSizeBinary, LargeUtf8,
+-- LargeBinary, and the nested List, LargeList, FixedSizeList, Struct and Map.
+-- A nested array holds its child arrays, as Arrow's do: a list's offsets index
+-- its one child, a struct's children are its columns, and a map is a list of
+-- key-value structs. Buffers are `Buf` slices, so an array read from a file,
+-- in memory or mapped, points into that file rather than holding a copy.
+-- Arrays built here own fresh `Bytes`.
+--
+-- Child fields and child arrays are held in their own spine types (`Fields`,
+-- `Arrays`) rather than in `List`, so each recursive type refers to its group
+-- only directly, the form Cinch's checker accepts everywhere; `fields-list`
+-- and `arr-children` give them as lists.
 --
 -- Accessors return `None` for a null slot, an out-of-range index, or a buffer
 -- too short for the slot, so a bad array never reads out of bounds.
@@ -24,14 +33,18 @@ import data/option
 import data/result
 import data/string
 
-export ArrowType (..), Field (..), Array (..), Batch (..), Table (..)
-export arr-valid, arr-int, arr-float, arr-bool, arr-utf8, arr-utf8-raw, arr-binary, array-buffers, has-offsets
-export arr-from-ints, arr-from-bools, arr-from-strings, arr-from-parts, bitmap
+export ArrowType (..), Field (..), Fields (..), Array (..), Arrays (..), Batch (..), Table (..)
+export fields-list, fields-of, arrays-of, arr-children, child-fields, offset-width, has-values
+export arr-valid, arr-int, arr-float, arr-bool, arr-utf8, arr-utf8-raw, arr-binary, arr-offset, arr-range, array-buffers
+export arr-from-ints, arr-from-bools, arr-from-strings, arr-from-parts, bitmap, append
 export table-column, table-rows, column-sum
 
 -- | `TInt` carries its bit width and signedness; `TFloat` its bit width;
 -- `TFixedBinary` its width in bytes. `TBinary` is `TUtf8` without the
--- promise that its bytes are UTF-8.
+-- promise that its bytes are UTF-8; the `Large` forms use 64-bit offsets.
+-- A list type carries its element field, `TFixedList` also its size, a
+-- struct its fields, and a map its entries field (a struct of key and value)
+-- and whether keys are sorted within each entry list.
 data ArrowType
   | TInt I64 Bool
   | TFloat I64
@@ -39,11 +52,84 @@ data ArrowType
   | TUtf8
   | TBinary
   | TFixedBinary I64
+  | TLargeUtf8
+  | TLargeBinary
+  | TList Field
+  | TLargeList Field
+  | TFixedList Field I64
+  | TStruct Fields
+  | TMap Field Bool
 
 data Field = { name: String, nullable: Bool, atype: ArrowType }
 
--- | `offsets` is used by Utf8 only and is empty for every other type.
-data Array = { kind: ArrowType, len: I64, nulls: I64, validity: Buf, offsets: Buf, values: Buf }
+data Fields
+  | FieldsEnd
+  | FieldsCons Field Fields
+
+-- | Buffers the type's layout lacks are empty: `offsets` for a type without
+-- offsets, `values` for a nested type. `children` holds a nested array's
+-- child arrays, one per child field, and is empty for every other type.
+data Array = { kind: ArrowType, len: I64, nulls: I64, validity: Buf, offsets: Buf, values: Buf, children: Arrays }
+
+data Arrays
+  | ArraysEnd
+  | ArraysCons Array Arrays
+
+fields-list: Fields -> List Field
+fields-list fs = case fs of
+  FieldsEnd -> Nil
+  FieldsCons f rest -> Cons f (fields-list rest)
+
+fields-of: List Field -> Fields
+fields-of fs = case fs of
+  Nil -> FieldsEnd
+  Cons f rest -> FieldsCons f (fields-of rest)
+
+arr-children: Array -> List Array
+arr-children a = arrays-list a.children
+
+arrays-list: Arrays -> List Array
+arrays-list xs = case xs of
+  ArraysEnd -> Nil
+  ArraysCons a rest -> Cons a (arrays-list rest)
+
+arrays-of: List Array -> Arrays
+arrays-of xs = case xs of
+  Nil -> ArraysEnd
+  Cons a rest -> ArraysCons a (arrays-of rest)
+
+append: forall a. List a -> List a -> List a
+append xs ys = case xs of
+  Nil -> ys
+  Cons x rest -> Cons x (append rest ys)
+
+-- | The fields of a nested type's children, in IPC order; empty otherwise.
+child-fields: ArrowType -> List Field
+child-fields t = case t of
+  TList f -> [f]
+  TLargeList f -> [f]
+  TFixedList f _ -> [f]
+  TStruct fs -> fields-list fs
+  TMap f _ -> [f]
+  _ -> Nil
+
+-- | Bytes per offset: 4 or 8 for a type with offsets, 0 for one without.
+offset-width: ArrowType -> I64
+offset-width t = case t of
+  TUtf8 -> 4
+  TBinary -> 4
+  TList _ -> 4
+  TMap _ _ -> 4
+  TLargeUtf8 -> 8
+  TLargeBinary -> 8
+  TLargeList _ -> 8
+  _ -> 0
+
+-- | Whether the layout has a values buffer: every type but the nested ones.
+has-values: ArrowType -> Bool
+has-values t = case child-fields t of
+  Nil -> True
+  _ -> False
 
 data Batch = { rows: I64, columns: List Array }
 
@@ -51,14 +137,10 @@ data Table = { schema: List Field, batches: List Batch }
 
 -- | The buffers IPC carries for this array, in the order the format lists them.
 array-buffers: Array -> List Buf
-array-buffers a = if has-offsets a.kind then [a.validity, a.offsets, a.values] else [a.validity, a.values]
-
--- | Whether the type's layout has an offsets buffer between validity and values.
-has-offsets: ArrowType -> Bool
-has-offsets t = case t of
-  TUtf8 -> True
-  TBinary -> True
-  _ -> False
+-- Validity always; offsets for a type with them; values for a non-nested type.
+array-buffers a =
+  let after-offsets = if has-values a.kind then [a.values] else Nil in
+  Cons a.validity (if eq-i64 (offset-width a.kind) 0 then after-offsets else Cons a.offsets after-offsets)
 
 -- Reading -------------------------------------------------------------------
 
@@ -115,11 +197,37 @@ arr-bool a i = case a.kind of
   TBool -> present a i (Ok (bit-at a.values i))
   _ -> None
 
+-- | Offset `i` of an array with offsets, 32-bit or 64-bit as its type says.
+arr-offset: Array -> I64 -> Result ArrowError I64
+arr-offset a i =
+  if eq-i64 (offset-width a.kind) 8 then rd-i64 a.offsets (wrapping-mul-i64 8 i)
+  else rd-i32 a.offsets (wrapping-mul-i64 4 i)
+
+-- | Where slot `i` of a list, map or fixed-size list lies in its child, as
+-- (start, end).
+slot-range: Array -> I64 -> Result ArrowError (I64, I64)
+slot-range a i = case a.kind of
+  TFixedList _ size -> Ok (wrapping-mul-i64 i size, wrapping-mul-i64 (wrapping-add-i64 i 1) size)
+  _ -> do
+    start <-? arr-offset a i
+    stop <-? arr-offset a (wrapping-add-i64 i 1)
+    Ok (start, stop)
+
+-- | The child range of slot `i` of a list, large list, fixed-size list or
+-- map; `None` for a null slot or another type.
+arr-range: Array -> I64 -> Option (I64, I64)
+arr-range a i = case a.kind of
+  TList _ -> present a i (slot-range a i)
+  TLargeList _ -> present a i (slot-range a i)
+  TFixedList _ _ -> present a i (slot-range a i)
+  TMap _ _ -> present a i (slot-range a i)
+  _ -> None
+
 -- | The bytes of string `i`, as a view into the values buffer.
 utf8-raw: Array -> I64 -> Result ArrowError Buf
 utf8-raw a i = do
-  start <-? rd-i32 a.offsets (wrapping-mul-i64 4 i)
-  stop <-? rd-i32 a.offsets (wrapping-mul-i64 4 (wrapping-add-i64 i 1))
+  start <-? arr-offset a i
+  stop <-? arr-offset a (wrapping-add-i64 i 1)
   buf-slice a.values start (wrapping-sub-i64 stop start)
 
 utf8-at: Array -> I64 -> Result ArrowError String
@@ -133,20 +241,24 @@ utf8-at a i = do
 arr-utf8: Array -> I64 -> Option String
 arr-utf8 a i = case a.kind of
   TUtf8 -> present a i (utf8-at a i)
+  TLargeUtf8 -> present a i (utf8-at a i)
   _ -> None
 
 -- | String `i` as a view of its UTF-8 bytes, with no copy and no UTF-8 check.
 arr-utf8-raw: Array -> I64 -> Option Buf
 arr-utf8-raw a i = case a.kind of
   TUtf8 -> present a i (utf8-raw a i)
+  TLargeUtf8 -> present a i (utf8-raw a i)
   _ -> None
 
--- | Value `i` of a Utf8, Binary or FixedSizeBinary array, as a view of its
--- bytes.
+-- | Value `i` of a Utf8, Binary or FixedSizeBinary array or their large
+-- forms, as a view of its bytes.
 arr-binary: Array -> I64 -> Option Buf
 arr-binary a i = case a.kind of
   TUtf8 -> present a i (utf8-raw a i)
   TBinary -> present a i (utf8-raw a i)
+  TLargeUtf8 -> present a i (utf8-raw a i)
+  TLargeBinary -> present a i (utf8-raw a i)
   TFixedBinary width -> present a i (buf-slice a.values (wrapping-mul-i64 i width) width)
   _ -> None
 
@@ -179,12 +291,12 @@ arr-from-ints: List (Option I64) -> Array
 arr-from-ints xs =
   let n = count-i64 xs in
   Array { kind = TInt 64 True, len = n, nulls = null-count xs, validity = validity-of xs,
-          offsets = buf-of (bytes-new 0), values = buf-of (bb-finish (push-ints xs (bb-with-capacity (wrapping-mul-i64 8 n)))) }
+          offsets = buf-of (bytes-new 0), values = buf-of (bb-finish (push-ints xs (bb-with-capacity (wrapping-mul-i64 8 n)))), children = ArraysEnd }
 
 arr-from-bools: List (Option Bool) -> Array
 arr-from-bools xs =
   Array { kind = TBool, len = count-i64 xs, nulls = null-count xs, validity = validity-of xs,
-          offsets = buf-of (bytes-new 0), values = buf-of (bitmap (map (from-option False) xs)) }
+          offsets = buf-of (bytes-new 0), values = buf-of (bitmap (map (from-option False) xs)), children = ArraysEnd }
 
 push-offsets: List Bytes -> I64 -> BytesBuilder %1 -> BytesBuilder
 push-offsets raws at bb = case raws of
@@ -199,16 +311,17 @@ arr-from-strings xs =
   let n = count-i64 xs in
   let first = bb-push-u32-le (bb-with-capacity (wrapping-mul-i64 4 (wrapping-add-i64 n 1))) 0 in
   Array { kind = TUtf8, len = n, nulls = null-count xs, validity = validity-of xs,
-          offsets = buf-of (bb-finish (push-offsets raws 0 first)), values = buf-of (bytes-concat raws) }
+          offsets = buf-of (bb-finish (push-offsets raws 0 first)), values = buf-of (bytes-concat raws), children = ArraysEnd }
 
--- | An array of `kind` from each slot's validity and its offsets and values
--- buffers, already laid out (offsets empty for a type without them).
-arr-from-parts: ArrowType -> List Bool -> Bytes -> Bytes -> Array
-arr-from-parts kind valid offsets values =
+-- | An array of `kind` from each slot's validity, its offsets and values
+-- buffers already laid out (empty where the layout has none), and its child
+-- arrays.
+arr-from-parts: ArrowType -> List Bool -> Bytes -> Bytes -> List Array -> Array
+arr-from-parts kind valid offsets values kids =
   let nulls = count-i64 (filter not valid) in
   Array { kind = kind, len = count-i64 valid, nulls = nulls,
           validity = buf-of (if eq-i64 nulls 0 then bytes-new 0 else bitmap valid),
-          offsets = buf-of offsets, values = buf-of values }
+          offsets = buf-of offsets, values = buf-of values, children = arrays-of kids }
 
 -- Using ---------------------------------------------------------------------
 

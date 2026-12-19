@@ -3,8 +3,10 @@
 --
 -- The reader finds the schema and every record batch through the footer, as
 -- the format's file readers do. It refuses, with `Unsupported`, what this
--- package cannot represent: dictionary-encoded and nested fields, compressed
--- bodies, big-endian data, and every type `arrow/array` lacks.
+-- package cannot represent: dictionary-encoded fields, compressed bodies,
+-- big-endian data, and every type `arrow/array` lacks. Nested fields are read
+-- as the format lays them out: a field's node and buffers, then its
+-- children's, depth first.
 --
 -- The writer lays out: magic, the schema message, one message per record batch
 -- (metadata, then a body of 8-byte-padded buffers), the end-of-stream marker,
@@ -105,19 +107,67 @@ read-fixed-type tb = do
   width <-? fb-i32 tb 0 0
   if width < 0 then Err (Malformed "negative byteWidth") else Ok (TFixedBinary width)
 
+-- | The one child a list-like type needs.
+only-child: String -> List Field -> Result ArrowError Field
+only-child what kids = case kids of
+  Cons c Nil -> Ok c
+  _ -> Err (Malformed (string-concat what " needs exactly one child"))
+
+-- | FixedSizeList: listSize 0.
+read-fixed-list: List Field -> FbTable -> Result ArrowError ArrowType
+read-fixed-list kids tb = do
+  size <-? fb-i32 tb 0 0
+  child <-? only-child "FixedSizeList" kids
+  if size < 0 then Err (Malformed "negative listSize") else Ok (TFixedList child size)
+
+-- | A map's one child is a non-nullable struct of two fields, the key
+-- non-nullable. The names are free; readers go by position.
+entries-ok: Field -> Result ArrowError Field
+entries-ok e = case e.atype of
+  TStruct fs -> case fields-list fs of
+    Cons k (Cons _ Nil) ->
+      if e.nullable || k.nullable then Err (Malformed "map entries or keys nullable") else Ok e
+    _ -> Err (Malformed "map entries need two fields")
+  _ -> Err (Malformed "map child is not a struct")
+
+-- | Map: keysSorted 0.
+read-map: List Field -> FbTable -> Result ArrowError ArrowType
+read-map kids tb = do
+  sorted <-? fb-bool tb 0 False
+  child <-? only-child "Map" kids
+  entries <-? entries-ok child
+  Ok (TMap entries sorted)
+
 -- | Type union tags from Schema.fbs: Int 2, FloatingPoint 3, Binary 4,
--- Utf8 5, Bool 6, FixedSizeBinary 15.
-read-type: I64 -> Option FbTable -> Result ArrowError ArrowType
-read-type tag t =
+-- Utf8 5, Bool 6, List 12, Struct_ 13, FixedSizeBinary 15, FixedSizeList 16,
+-- Map 17, LargeBinary 19, LargeUtf8 20, LargeList 21. `kids` are the field's
+-- children, already read.
+read-type: I64 -> Option FbTable -> List Field -> Result ArrowError ArrowType
+read-type tag t kids =
   if eq-i64 tag 2 then with-table "Int type" t read-int-type
   else if eq-i64 tag 3 then with-table "FloatingPoint type" t read-float-type
   else if eq-i64 tag 4 then Ok TBinary
-  else if eq-i64 tag 15 then with-table "FixedSizeBinary type" t read-fixed-type
   else if eq-i64 tag 5 then Ok TUtf8
   else if eq-i64 tag 6 then Ok TBool
+  else if eq-i64 tag 12 then map-result TList (only-child "List" kids)
+  else if eq-i64 tag 13 then Ok (TStruct (fields-of kids))
+  else if eq-i64 tag 15 then with-table "FixedSizeBinary type" t read-fixed-type
+  else if eq-i64 tag 16 then with-table "FixedSizeList type" t (read-fixed-list kids)
+  else if eq-i64 tag 17 then with-table "Map type" t (read-map kids)
+  else if eq-i64 tag 19 then Ok TLargeBinary
+  else if eq-i64 tag 20 then Ok TLargeUtf8
+  else if eq-i64 tag 21 then map-result TLargeList (only-child "LargeList" kids)
   else Err (Unsupported (string-concat "type id " (i64-text tag)))
 
+-- | A type without children must have none, so a file cannot hide arrays
+-- the reader would skip.
+kids-fit: ArrowType -> List Field -> Result ArrowError Unit
+kids-fit t kids = case (child-fields t, kids) of
+  (Nil, Cons _ _) -> Err (Malformed "children on a type without them")
+  _ -> Ok ()
+
 -- | Field: name 0, nullable 1, type_type 2, type 3, dictionary 4, children 5.
+-- Children are read first, since the type is built from them.
 read-field: FbTable -> Result ArrowError Field
 read-field f = do
   name <-? fb-string f 0
@@ -126,10 +176,11 @@ read-field f = do
   type-table <-? fb-table f 3
   dictionary <-? fb-field f 4
   children <-? fb-vector f 5
-  let (child-count, _) = children
-  flat-a <-? refuse-if (is-some dictionary) (Unsupported "dictionary-encoded field")
-  flat-b <-? refuse-if (ne-i64 child-count 0) (Unsupported "nested field")
-  ty <-? read-type tag type-table
+  let (child-count, child-start) = children
+  plain <-? refuse-if (is-some dictionary) (Unsupported "dictionary-encoded field")
+  kids <-? read-n (to-nat child-count) 0 (field-at f.tbuf child-start) Nil
+  ty <-? read-type tag type-table kids
+  fit <-? kids-fit ty kids
   Ok (Field { name = from-option "" name, nullable = nullable, atype = ty })
 
 field-at: Buf -> I64 -> I64 -> Result ArrowError Field
@@ -156,8 +207,11 @@ read-pair b start i = do
   two <-? rd-i64 b (wrapping-add-i64 e 8)
   Ok (one, two)
 
+-- | Validity, then offsets if the type has them, then values unless nested.
 buffer-count: ArrowType -> Nat
-buffer-count t = if has-offsets t then 3 else 2
+buffer-count t =
+  let with-offsets = if eq-i64 (offset-width t) 0 then 1 else 2 in
+  if has-values t then with-offsets + 1 else with-offsets
 
 -- | Views of the next `k` buffers of the body; also returns the specs left.
 split-buffers: Buf -> Nat -> List (I64, I64) -> List Buf -> Result ArrowError (List Buf, List (I64, I64))
@@ -190,23 +244,42 @@ check-values a = case a.kind of
   TFloat width -> at-least "values" a.values (wrapping-mul-i64 a.len (wrapping-shr-i64 width 3))
   TBool -> at-least "values" a.values (bitmap-bytes a.len)
   TFixedBinary width -> at-least "values" a.values (wrapping-mul-i64 a.len width)
-  _ -> if eq-i64 a.len 0 then Ok () else at-least "offsets" a.offsets (wrapping-mul-i64 4 (wrapping-add-i64 a.len 1))
+  _ ->
+    let w = offset-width a.kind in
+    if eq-i64 w 0 || eq-i64 a.len 0 then Ok ()
+    else at-least "offsets" a.offsets (wrapping-mul-i64 w (wrapping-add-i64 a.len 1))
 
 -- | Offsets `i` onward (k of them) never decrease, start at or above 0, and
--- end within the data buffer.
-offsets-ok: Buf -> Nat -> I64 -> I64 -> I64 -> Result ArrowError Unit
-offsets-ok offs k i prev limit =
+-- end within `limit`.
+offsets-ok: Array -> Nat -> I64 -> I64 -> I64 -> Result ArrowError Unit
+offsets-ok a k i prev limit =
   if k == 0 then (if prev <= limit then Ok () else Err (Malformed "offset past the data"))
-  else case rd-i32 offs (wrapping-mul-i64 4 i) of
+  else case arr-offset a i of
     Err e -> Err e
     Ok o ->
       if o < prev then Err (Malformed "offsets decrease")
-      else offsets-ok offs (k - 1) (wrapping-add-i64 i 1) o limit
+      else offsets-ok a (k - 1) (wrapping-add-i64 i 1) o limit
+
+-- | How far a type's offsets may reach: the values buffer, or the child.
+offset-limit: Array -> I64
+offset-limit a = case arr-children a of
+  Cons child _ -> child.len
+  Nil -> buf-len a.values
 
 check-offsets: Array -> Result ArrowError Unit
 check-offsets a =
-  if not (has-offsets a.kind) || eq-i64 a.len 0 then Ok ()
-  else offsets-ok a.offsets (to-nat (wrapping-add-i64 a.len 1)) 0 0 (buf-len a.values)
+  if eq-i64 (offset-width a.kind) 0 || eq-i64 a.len 0 then Ok ()
+  else offsets-ok a (to-nat (wrapping-add-i64 a.len 1)) 0 0 (offset-limit a)
+
+-- | Children long enough for the parent: a struct's as long as it, a
+-- fixed-size list's `size` times as long. Lists are bounded by their offsets.
+check-children: Array -> Result ArrowError Unit
+check-children a = case a.kind of
+  TStruct _ -> if all (\c -> a.len <= c.len) (arr-children a) then Ok () else Err (Malformed "struct child shorter than the struct")
+  TFixedList _ size -> case arr-children a of
+    Cons c _ -> if wrapping-mul-i64 a.len size <= c.len then Ok () else Err (Malformed "fixed-size list child too short")
+    Nil -> Err (Malformed "fixed-size list without its child")
+  _ -> Ok ()
 
 -- | Refuse an array whose buffers are too short for its length or whose
 -- offsets are out of order, so bad data is reported here rather than read
@@ -216,26 +289,42 @@ check-array a = do
   validity-ok <-? check-validity a
   values-ok <-? check-values a
   offsets-fine <-? check-offsets a
+  children-fine <-? check-children a
   Ok a
 
-make-array: ArrowType -> (I64, I64) -> List Buf -> Result ArrowError Array
-make-array t node bufs = case bufs of
-  Cons v (Cons d Nil) ->
-    check-array (Array { kind = t, len = pair-one node, nulls = pair-two node, validity = v, offsets = buf-of (bytes-new 0), values = d })
-  Cons v (Cons o (Cons d Nil)) ->
-    check-array (Array { kind = t, len = pair-one node, nulls = pair-two node, validity = v, offsets = o, values = d })
-  _ -> Err (Malformed "buffer count")
+-- | The array of type `t` from its node, its buffers in layout order (see
+-- `buffer-count`) and its children.
+make-array: ArrowType -> (I64, I64) -> List Buf -> List Array -> Result ArrowError Array
+make-array t node bufs kids =
+  let none = buf-of (bytes-new 0) in
+  let build = \v o d -> check-array (Array { kind = t, len = pair-one node, nulls = pair-two node, validity = v,
+                                             offsets = o, values = d, children = arrays-of kids }) in
+  case bufs of
+    Cons v Nil -> build v none none
+    Cons v (Cons x Nil) -> if has-values t then build v none x else build v x none
+    Cons v (Cons o (Cons d Nil)) -> build v o d
+    _ -> Err (Malformed "buffer count")
 
--- | One array per field, taking each field's node and buffers in order.
-take-arrays: Buf -> List Field -> List (I64, I64) -> List (I64, I64) -> List Array -> Result ArrowError (List Array)
-take-arrays body fields nodes specs acc = case fields of
-  Nil -> Ok (reverse acc)
-  Cons f rest -> case nodes of
-    Nil -> Err (Malformed "fewer field nodes than fields")
-    Cons node more -> do
-      split <-? split-buffers body (buffer-count f.atype) specs Nil
-      a <-? make-array f.atype node (pair-one split)
-      take-arrays body rest more (pair-two split) (Cons a acc)
+-- | The field nodes and buffer specs not yet taken.
+data Rest = { nodes: List (I64, I64), specs: List (I64, I64) }
+
+-- | One field's array: its node and buffers, then its children's, depth first.
+take-array: Buf -> Field -> Rest -> Result ArrowError (Array, Rest)
+take-array body f r = case r.nodes of
+  Nil -> Err (Malformed "fewer field nodes than fields")
+  Cons node more -> do
+    split <-? split-buffers body (buffer-count f.atype) r.specs Nil
+    kids <-? take-arrays body (child-fields f.atype) (Rest { nodes = more, specs = pair-two split }) Nil
+    a <-? make-array f.atype node (pair-one split) (pair-one kids)
+    Ok (a, pair-two kids)
+
+-- | One array per field, in order.
+take-arrays: Buf -> List Field -> Rest -> List Array -> Result ArrowError (List Array, Rest)
+take-arrays body fields r acc = case fields of
+  Nil -> Ok (reverse acc, r)
+  Cons f rest -> case take-array body f r of
+    Err e -> Err e
+    Ok taken -> take-arrays body rest (pair-two taken) (Cons (pair-one taken) acc)
 
 -- | V4 is 3 in Schema.fbs; older metadata lays buffers out differently.
 check-message: I64 -> I64 -> Result ArrowError Unit
@@ -261,8 +350,8 @@ read-batch meta body fields = do
   buffer-vec <-? fb-vector rb 2
   nodes <-? read-n (to-nat (pair-one node-vec)) 0 (read-pair meta (pair-two node-vec)) Nil
   specs <-? read-n (to-nat (pair-one buffer-vec)) 0 (read-pair meta (pair-two buffer-vec)) Nil
-  cols <-? take-arrays body fields nodes specs Nil
-  Ok (Batch { rows = rows, columns = cols })
+  taken <-? take-arrays body fields (Rest { nodes = nodes, specs = specs }) Nil
+  Ok (Batch { rows = rows, columns = pair-one taken })
 
 -- | One footer Block: the message's file offset, its metadata length (prefix
 -- included) and its body length. Writers before 0.15 omit the 0xFFFFFFFF prefix.
@@ -315,24 +404,35 @@ type-tag t = case t of
   TBinary -> 4
   TUtf8 -> 5
   TBool -> 6
+  TList _ -> 12
+  TStruct _ -> 13
   TFixedBinary _ -> 15
+  TFixedList _ _ -> 16
+  TMap _ _ -> 17
+  TLargeBinary -> 19
+  TLargeUtf8 -> 20
+  TLargeList _ -> 21
 
 -- | Int: bitWidth, is_signed. FloatingPoint: precision. FixedSizeBinary:
--- byteWidth. Utf8, Binary and Bool: no fields.
+-- byteWidth. FixedSizeList: listSize. Map: keysSorted. The rest: no fields.
 type-slots: ArrowType -> List Slot
 type-slots t = case t of
   TInt width signed -> [SInt width, SInt (bool-i64 signed)]
   TFloat width -> [SInt (if eq-i64 width 32 then 1 else 2)]
   TFixedBinary width -> [SInt width]
+  TFixedList _ size -> [SInt size]
+  TMap _ sorted -> [SInt (bool-i64 sorted)]
   _ -> Nil
 
 -- | Field: name, nullable, type_type, type, dictionary (absent), children
--- (present and empty, since some readers require the vector).
+-- (always present, empty for a flat type, since some readers require the
+-- vector). Children are built first: a FlatBuffer is built back to front.
 build-field: FbB -> Field -> (FbB, I64)
 build-field b f =
-  let (b1, name) = fb-string-build b f.name in
+  let (b0, kids) = build-fields b (child-fields f.atype) Nil in
+  let (b1, name) = fb-string-build b0 f.name in
   let (b2, ty) = fb-table-build b1 (type-slots f.atype) in
-  let (b3, children) = fb-vec-refs b2 Nil in
+  let (b3, children) = fb-vec-refs b2 kids in
   fb-table-build b3 [SRef name, SInt (bool-i64 f.nullable), SInt (type-tag f.atype), SRef ty, SNone, SRef children]
 
 build-fields: FbB -> List Field -> List I64 -> (FbB, List I64)
@@ -373,18 +473,18 @@ lay-buffers bufs at = case bufs of
     Laid { parts = Cons b (Cons (zeros pad) laid.parts),
            specs = Cons (bytes-concat [le64 at, le64 len]) laid.specs, total = laid.total }
 
-append: forall a. List a -> List a -> List a
-append xs ys = case xs of
-  Nil -> ys
-  Cons x rest -> Cons x (append rest ys)
+-- | Every array of the batch in IPC order: each column, then its children,
+-- depth first.
+flat-arrays: List Array -> List Array
+flat-arrays arrays = foldr (\a acc -> Cons a (append (flat-arrays (arr-children a)) acc)) Nil arrays
 
 all-buffers: List Array -> List Bytes
-all-buffers arrays = foldr (\a acc -> append (map buf-bytes (array-buffers a)) acc) Nil arrays
+all-buffers arrays = foldr (\a acc -> append (map buf-bytes (array-buffers a)) acc) Nil (flat-arrays arrays)
 
--- | RecordBatch: length, nodes (one FieldNode per column), buffers.
+-- | RecordBatch: length, nodes (one FieldNode per array, depth first), buffers.
 build-record-batch: Batch -> List Bytes -> FbB -> (FbB, I64)
 build-record-batch batch specs b =
-  let nodes = map (\a -> bytes-concat [le64 a.len, le64 a.nulls]) batch.columns in
+  let nodes = map (\a -> bytes-concat [le64 a.len, le64 a.nulls]) (flat-arrays batch.columns) in
   let (b1, node-vec) = fb-vec-structs b nodes in
   let (b2, buffer-vec) = fb-vec-structs b1 specs in
   fb-table-build b2 [SLong batch.rows, SRef node-vec, SRef buffer-vec]

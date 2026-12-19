@@ -15,8 +15,8 @@ implementation; [Conformance](#conformance) says how it will be.
 
 | Area | Covered | Refused or absent |
 | --- | --- | --- |
-| Types | Int 8/16/32/64 signed and unsigned, Float 32/64, Bool, Utf8, Binary, FixedSizeBinary | Everything else, including LargeUtf8, Date, Timestamp, Decimal |
-| Shape | Flat columns, several record batches | Nested types (List, Struct, Map), dictionaries |
+| Types | Int 8/16/32/64 signed and unsigned, Float 32/64, Bool, Utf8, Binary, FixedSizeBinary, LargeUtf8, LargeBinary | Everything else, including Null, Date, Timestamp, Decimal, the view types |
+| Shape | Nested List, LargeList, FixedSizeList, Struct and Map, to any depth; several record batches | Union, run-end encoded, dictionaries |
 | IPC | File format, V5 metadata, reads pre-0.15 unprefixed messages | Stream format, compressed bodies, big-endian data |
 | Memory | Arrow layout; read arrays are views into the file, held in memory or mapped (Linux), the mapping living as long as any view | The C data interface |
 
@@ -38,6 +38,13 @@ Anything refused comes back as `Err (Unsupported ...)`, never as wrong data.
 
 ## Design choices
 
+- **Nested arrays hold their children.** A list holds offsets and one child array, a
+  struct one child per field, a fixed-size list one child `size` times as long, and a
+  map is a list of key-value structs, as in Arrow's own layout. IPC flattens them depth
+  first, a field node and its buffers then its children's, and the reader rebuilds the
+  tree the same way. Child fields and arrays sit in spine types (`Fields`, `Arrays`)
+  rather than `List`, the form Cinch's checker accepts in every recursive data type;
+  the std lib's JSON and gob types are built the same way.
 - **The in-memory form is the IPC form.** An `Array` holds its validity bitmap, offsets
   and values exactly as Arrow lays them out, so writing is serialising buffers, not
   converting. An empty validity buffer means no nulls, as the format allows.
@@ -113,10 +120,15 @@ cinch build json-integration-test.cinch -o build/json-integration-test
 python3 conformance/run-gold.py ../arrow-testing build/json-integration-test
 ```
 
-The cases this package can pass are `primitive`, `primitive_no_batches` and
-`primitive_zerolength` in the 0.14.1, 1.0.0-littleendian and cpp-21.0.0 directories, and
-`binary`, `binary_no_batches` and `binary_zerolength` in cpp-21.0.0: 12 of the 91 gold
-cases. The rest need types or features this package refuses, and report "not covered"
+The cases this package can pass, 26 of the 91:
+
+| Directory | Cases |
+| --- | --- |
+| 0.14.1 | primitive, primitive_no_batches, primitive_zerolength, nested, map |
+| 1.0.0-littleendian | the three primitive cases, primitive_large_offsets, nested, recursive_nested, map, map_non_canonical, nested_large_offsets |
+| cpp-21.0.0 | the three primitive and three binary cases, large_binary, nested, recursive_nested, map, map_non_canonical, nested_large_offsets |
+
+The rest need types or features this package refuses, and report "not covered"
 (driver status 3) rather than failing. The big-endian directory is refused whole, as the
 reader requires little-endian data. The stream files (`.stream`) are not read; archery
 turns them into files with each implementation's own converter, which this package does
