@@ -207,8 +207,10 @@ python3 infra/check.py codecs driver gold
 ```
 
 Those steps build the codecs and the driver on the VM, then run `run-gold.py` there
-against arrow-testing at its pin. pyarrow is not installed on the VM, so the step in which
-Arrow C++ judges our written files is skipped.
+against arrow-testing at its pin. The VM has Ubuntu's `python3-pyarrow` (23.0.1, Arrow C++),
+so every case also has Arrow C++ read the file our writer made and the gold file, and
+requires the two tables to be equal. All 91 pass that too. pyarrow's `Table.equals`
+leaves out schema and field metadata by default.
 
 All 91 cases pass: every case in 0.14.1 (9), 0.17.1 (1),
 1.0.0-littleendian (22), 1.0.0-bigendian (22), cpp-21.0.0 (32), 4.0.0-shareddict (1) and
