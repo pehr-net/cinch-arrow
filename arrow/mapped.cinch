@@ -3,11 +3,16 @@
 -- never touches are never read from disk. Linux only, through the standard
 -- library's raw syscalls.
 --
--- Lifetime is the caller's: every `Buf`, `Array` and `Table` read from a
--- mapping points into it and must not be used after `unmap`. Use them, and
--- finish computing with them, before unmapping, or copy what must outlive the
--- mapping with `buf-bytes`. A file truncated by another process while mapped
--- faults the reader (SIGBUS), as it does for every reader of a mapped file.
+-- The returned `Buf` owns the mapping through a `Managed` handle, and every
+-- slice, array and table read from it shares that handle. The mapping is
+-- unmapped when the last of them is dropped, as Arrow C++ frees a mapped
+-- file when its last buffer goes. A value that must be independent of the
+-- file is copied with `buf-bytes`.
+--
+-- Reading assumes the file does not change while mapped. Another process
+-- that writes the file changes what a private mapping reads, and one that
+-- truncates it faults the reader (SIGBUS), as for every reader of a mapped
+-- file, Arrow's own included.
 
 import arrow/buf
 import data/bool
@@ -18,15 +23,31 @@ import data/nat
 import data/path
 import data/result
 import data/string
+import foreign/managed
 import prim/sys/io/linux
 
-export Mapping, map-file, mapping-buf, unmap
+export map-file
 
--- | A live mapping: its address and its length in bytes.
-data Mapping = { maddr: I64, msize: I64 }
+-- | munmap(addr, len): x86_64 = 11, aarch64 = 215. A `Managed` reclaimer has
+-- the empty effect row, so the syscall is issued here rather than through the
+-- `[IO]` `sys-munmap`. Unmapping a mapping nothing can reach any more is
+-- invisible to the program, as freeing a heap block is.
+prim unmap-now: I64 -> I64 -> I64
+  unsafe llvm {
+    %r = call i64 asm sideeffect "mov x8, #215\0A svc #0", "={x0},{x0},{x1},~{x8},~{memory}"(i64 %0, i64 %1)
+    ret i64 %r
+  } when os linux when arch aarch64
+  unsafe llvm {
+    %r = call i64 asm sideeffect inteldialect "mov rax, 11\0A syscall", "={rax},{rdi},{rsi},~{rcx},~{r11},~{memory}"(i64 %0, i64 %1)
+    ret i64 %r
+  } when os linux when arch x86_64
+  llvm { ret i64 -38 }
 
-mapping-buf: Mapping -> Buf
-mapping-buf m = buf-raw m.maddr m.msize
+-- | The reclaimer: runs once, when the last view of the mapping is dropped.
+-- A failure has nowhere to go and leaves the mapping in place (a leak, never
+-- a fault).
+release: ReclaimFn Mapping
+release m = let r = unmap-now m.maddr m.msize in if eq-i64 r 0 then () else ()
 
 seek-end: I64
 seek-end = 2
@@ -47,31 +68,28 @@ c-path p =
 
 -- | Map `size` bytes of the open descriptor `fd`, then close it either way:
 -- the mapping holds its own reference to the file.
-map-fd: I64 -> I64 -> [IO r] Result ArrowError Mapping
+map-fd: I64 -> I64 -> [IO r] Result ArrowError Buf
 map-fd fd size = do
   addr <- sys-mmap 0 size prot-read map-private fd 0
   closed <- sys-close fd
-  if is-errno addr then Err (OsError "mmap" (wrapping-sub-i64 0 addr)) else Ok (Mapping { maddr = addr, msize = size })
+  if is-errno addr then Err (OsError "mmap" (wrapping-sub-i64 0 addr))
+  else Ok (buf-mapped (managed-new (Mapping { maddr = addr, msize = size }) release) size)
 
-close-with: I64 -> ArrowError -> [IO r] Result ArrowError Mapping
+close-with: I64 -> ArrowError -> [IO r] Result ArrowError Buf
 close-with fd e = do
   closed <- sys-close fd
   Err e
 
 -- | The file's size, read from the descriptor itself, then the mapping. An
 -- empty file has nothing to map and is not an Arrow file.
-size-and-map: I64 -> [IO r] Result ArrowError Mapping
+size-and-map: I64 -> [IO r] Result ArrowError Buf
 size-and-map fd = do
   size <- sys-lseek fd 0 seek-end
   if is-errno size then close-with fd (OsError "lseek" (wrapping-sub-i64 0 size)) else if eq-i64 size 0 then close-with fd (Truncated 0) else map-fd fd size
 
-map-file: Path -> [IO r] Result ArrowError Mapping
+-- | The whole file at `path`, mapped, as one `Buf` that owns the mapping.
+map-file: Path -> [IO r] Result ArrowError Buf
 map-file path = do
   let name = c-path path
   fd <- sys-openat at-fdcwd (bytes-data name) (bit-or-i64 o-rdonly o-cloexec) 0
   if is-errno fd then Err (OsError "open" (wrapping-sub-i64 0 fd)) else size-and-map fd
-
-unmap: Mapping -> [IO r] Result ArrowError Unit
-unmap m = do
-  r <- sys-munmap m.maddr m.msize
-  if is-errno r then Err (OsError "munmap" (wrapping-sub-i64 0 r)) else Ok ()

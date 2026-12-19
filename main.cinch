@@ -72,17 +72,14 @@ check-mapped expected r = case r of
     else if not (eq-i64 (column-sum back 0) 60 && eq-i64 (table-rows back) 4) then 6
     else names-code back
 
--- | Map the file `save` wrote and check it in place. The code is computed
--- before `unmap`, since the table read from the mapping points into it.
+-- | Map the file `save` wrote and check it in place. The table read from the
+-- mapping holds it open; it is unmapped when the table is dropped.
 mapped-code: Bytes -> [IO r] Int
 mapped-code expected = do
   mapped <- map-file (path-from-string "roundtrip.arrow")
   case mapped of
     Err _ -> 4
-    Ok m -> do
-      let code = check-mapped expected (ipc-read-buf (mapping-buf m))
-      closed <- unmap m
-      code
+    Ok file -> check-mapped expected (ipc-read-buf file)
 
 main: [IO r] Int
 main = do

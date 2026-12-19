@@ -99,11 +99,20 @@ with-table what o f = case o of
   None -> Err (Malformed (string-concat "missing " what))
   Some tb -> f tb
 
--- | Type union tags from Schema.fbs: Int 2, FloatingPoint 3, Utf8 5, Bool 6.
+-- | FixedSizeBinary: byteWidth 0. A width of 0 is legal and holds no bytes.
+read-fixed-type: FbTable -> Result ArrowError ArrowType
+read-fixed-type tb = do
+  width <-? fb-i32 tb 0 0
+  if width < 0 then Err (Malformed "negative byteWidth") else Ok (TFixedBinary width)
+
+-- | Type union tags from Schema.fbs: Int 2, FloatingPoint 3, Binary 4,
+-- Utf8 5, Bool 6, FixedSizeBinary 15.
 read-type: I64 -> Option FbTable -> Result ArrowError ArrowType
 read-type tag t =
   if eq-i64 tag 2 then with-table "Int type" t read-int-type
   else if eq-i64 tag 3 then with-table "FloatingPoint type" t read-float-type
+  else if eq-i64 tag 4 then Ok TBinary
+  else if eq-i64 tag 15 then with-table "FixedSizeBinary type" t read-fixed-type
   else if eq-i64 tag 5 then Ok TUtf8
   else if eq-i64 tag 6 then Ok TBool
   else Err (Unsupported (string-concat "type id " (i64-text tag)))
@@ -148,9 +157,7 @@ read-pair b start i = do
   Ok (one, two)
 
 buffer-count: ArrowType -> Nat
-buffer-count t = case t of
-  TUtf8 -> 3
-  _ -> 2
+buffer-count t = if has-offsets t then 3 else 2
 
 -- | Views of the next `k` buffers of the body; also returns the specs left.
 split-buffers: Buf -> Nat -> List (I64, I64) -> List Buf -> Result ArrowError (List Buf, List (I64, I64))
@@ -182,25 +189,24 @@ check-values a = case a.kind of
   TInt width _ -> at-least "values" a.values (wrapping-mul-i64 a.len (wrapping-shr-i64 width 3))
   TFloat width -> at-least "values" a.values (wrapping-mul-i64 a.len (wrapping-shr-i64 width 3))
   TBool -> at-least "values" a.values (bitmap-bytes a.len)
-  TUtf8 -> if eq-i64 a.len 0 then Ok () else at-least "offsets" a.offsets (wrapping-mul-i64 4 (wrapping-add-i64 a.len 1))
+  TFixedBinary width -> at-least "values" a.values (wrapping-mul-i64 a.len width)
+  _ -> if eq-i64 a.len 0 then Ok () else at-least "offsets" a.offsets (wrapping-mul-i64 4 (wrapping-add-i64 a.len 1))
 
 -- | Offsets `i` onward (k of them) never decrease, start at or above 0, and
 -- end within the data buffer.
 offsets-ok: Buf -> Nat -> I64 -> I64 -> I64 -> Result ArrowError Unit
 offsets-ok offs k i prev limit =
-  if k == 0 then (if prev <= limit then Ok () else Err (Malformed "utf8 offset past the data"))
+  if k == 0 then (if prev <= limit then Ok () else Err (Malformed "offset past the data"))
   else case rd-i32 offs (wrapping-mul-i64 4 i) of
     Err e -> Err e
     Ok o ->
-      if o < prev then Err (Malformed "utf8 offsets decrease")
+      if o < prev then Err (Malformed "offsets decrease")
       else offsets-ok offs (k - 1) (wrapping-add-i64 i 1) o limit
 
 check-offsets: Array -> Result ArrowError Unit
-check-offsets a = case a.kind of
-  TUtf8 ->
-    if eq-i64 a.len 0 then Ok ()
-    else offsets-ok a.offsets (to-nat (wrapping-add-i64 a.len 1)) 0 0 (buf-len a.values)
-  _ -> Ok ()
+check-offsets a =
+  if not (has-offsets a.kind) || eq-i64 a.len 0 then Ok ()
+  else offsets-ok a.offsets (to-nat (wrapping-add-i64 a.len 1)) 0 0 (buf-len a.values)
 
 -- | Refuse an array whose buffers are too short for its length or whose
 -- offsets are out of order, so bad data is reported here rather than read
@@ -306,14 +312,18 @@ type-tag: ArrowType -> I64
 type-tag t = case t of
   TInt _ _ -> 2
   TFloat _ -> 3
+  TBinary -> 4
   TUtf8 -> 5
   TBool -> 6
+  TFixedBinary _ -> 15
 
--- | Int: bitWidth, is_signed. FloatingPoint: precision. Utf8 and Bool: no fields.
+-- | Int: bitWidth, is_signed. FloatingPoint: precision. FixedSizeBinary:
+-- byteWidth. Utf8, Binary and Bool: no fields.
 type-slots: ArrowType -> List Slot
 type-slots t = case t of
   TInt width signed -> [SInt width, SInt (bool-i64 signed)]
   TFloat width -> [SInt (if eq-i64 width 32 then 1 else 2)]
+  TFixedBinary width -> [SInt width]
   _ -> Nil
 
 -- | Field: name, nullable, type_type, type, dictionary (absent), children

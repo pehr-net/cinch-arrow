@@ -1,0 +1,141 @@
+-- | The driver Arrow's integration runner (`archery integration`) calls for
+-- every implementation, with the same command line as arrow-rs's
+-- `arrow-json-integration-test`:
+--
+--   json-integration-test --integration --json=PATH --arrow=PATH --mode=MODE
+--
+-- JSON_TO_ARROW reads the integration JSON file and writes the table as an
+-- Arrow IPC file. VALIDATE maps the Arrow file, reads it in place, reads the
+-- JSON file, and requires the two tables to hold the same data. The runner
+-- crosses implementations with these two modes: one writes a file from JSON,
+-- another validates it against the same JSON. Its gold files, written by
+-- Arrow's own releases, are checked with VALIDATE alone.
+--
+-- Exit status: 0 pass; 1 the tables differ; 2 the input is malformed or
+-- cannot be read or written; 3 the case uses something this package does not
+-- support (archery counts every nonzero status as a failure, so a runner
+-- skips such cases by name); 64 a bad command line.
+
+import arrow/array
+import arrow/buf
+import arrow/integration
+import arrow/ipc
+import arrow/mapped
+import data/bool
+import data/bytes
+import data/core
+import data/json
+import data/list
+import data/nat
+import data/option
+import data/path (path-from-string)
+import data/result
+import data/string
+import effect/fs
+import effect/process
+import text/json (parse-json)
+import text/parse (ParseOutcome, Parsed, Failed)
+
+data Args = { json: String, arrow: String, mode: String }
+
+say: String -> [IO r] Unit
+say s = ioWrite (string-to-bytes (string-concat s "\n"))
+
+-- | The text after `prefix` when `s` starts with it.
+after: String -> String -> Option String
+after prefix s =
+  let n = bytes-len (string-to-bytes prefix) in
+  let m = bytes-len (string-to-bytes s) in
+  case string-substring-index s prefix of
+    Some i -> if i == 0 then Some (string-slice-bytes s n m) else None
+    None -> None
+
+-- | Fold one word of the command line into `a`. `--integration` is the
+-- runner's marker and carries nothing.
+take-arg: Args -> String -> Args
+take-arg a w = case after "--json=" w of
+  Some v -> Args { json = v, arrow = a.arrow, mode = a.mode }
+  None -> case after "--arrow=" w of
+    Some v -> Args { json = a.json, arrow = v, mode = a.mode }
+    None -> case after "--mode=" w of
+      Some v -> Args { json = a.json, arrow = a.arrow, mode = v }
+      None -> a
+
+error-text: ArrowError -> String
+error-text e = case e of
+  Truncated at -> string-concat "truncated at byte " (i64-text at)
+  BadMagic -> "not an Arrow file"
+  BadUtf8 -> "invalid UTF-8"
+  Unsupported what -> string-concat "unsupported: " what
+  Malformed what -> string-concat "malformed: " what
+  OsError call errno -> string-concat call (string-concat " failed, errno " (i64-text errno))
+
+-- | Report `e` and choose its exit status.
+fail-with: ArrowError -> [IO r] Int
+fail-with e = do
+  _ <- say (error-text e)
+  case e of
+    Unsupported _ -> 3
+    _ -> 2
+
+read-json: String -> [IO r] Result ArrowError Table
+read-json path = do
+  raw <- fs-read (path-from-string path)
+  case raw of
+    Err _ -> Err (Malformed (string-concat "cannot read " path))
+    Ok src -> case parse-json path src of
+      Failed _ -> Err (Malformed (string-concat "invalid JSON in " path))
+      Parsed j _ -> json-table j
+
+json-to-arrow: Args -> [IO r] Int
+json-to-arrow a = do
+  read <- read-json a.json
+  case read of
+    Err e -> fail-with e
+    Ok t -> do
+      written <- fs-write (path-from-string a.arrow) (ipc-write t)
+      case written of
+        Err _ -> fail-with (Malformed (string-concat "cannot write " a.arrow))
+        Ok _ -> 0
+
+-- | Both tables are read before comparing; the one from the Arrow file reads
+-- the mapping in place and unmaps it when dropped.
+compare-tables: Table -> Table -> [IO r] Int
+compare-tables expected got = case table-diff expected got of
+  None -> 0
+  Some d -> do
+    _ <- say d
+    1
+
+validate: Args -> [IO r] Int
+validate a = do
+  expected <- read-json a.json
+  case expected of
+    Err e -> fail-with e
+    Ok want -> do
+      mapped <- map-file (path-from-string a.arrow)
+      case mapped of
+        Err e -> fail-with e
+        Ok file -> case ipc-read-buf file of
+          Err e -> fail-with e
+          Ok got -> compare-tables want got
+
+run: Args -> [IO r] Int
+run a =
+  if a.mode == "JSON_TO_ARROW" then json-to-arrow a
+  else if a.mode == "VALIDATE" then validate a
+  else do
+    _ <- say (string-concat "unsupported mode: " a.mode)
+    64
+
+main: [IO r] Int
+main = do
+  words <- process-args ()
+  case words of
+    Err _ -> 64
+    Ok ws ->
+      let a = foldl take-arg (Args { json = "", arrow = "", mode = "" }) ws in
+      if a.json == "" || a.arrow == "" then do
+        _ <- say "usage: json-integration-test --json=PATH --arrow=PATH --mode=JSON_TO_ARROW|VALIDATE"
+        64
+      else run a

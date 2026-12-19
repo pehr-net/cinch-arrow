@@ -4,7 +4,7 @@
 -- as the format allows.
 --
 -- Supported types: Int (8, 16, 32 or 64 bits, signed or not), FloatingPoint
--- (32 or 64 bits), Bool and Utf8. Buffers are `Buf` slices, so an array read
+-- (32 or 64 bits), Bool, Utf8, Binary and FixedSizeBinary. Buffers are `Buf` slices, so an array read
 -- from a file, in memory or mapped, points into that file rather than holding
 -- a copy. Arrays built here own fresh `Bytes`.
 --
@@ -25,16 +25,20 @@ import data/result
 import data/string
 
 export ArrowType (..), Field (..), Array (..), Batch (..), Table (..)
-export arr-valid, arr-int, arr-float, arr-bool, arr-utf8, arr-utf8-raw, array-buffers
-export arr-from-ints, arr-from-bools, arr-from-strings
+export arr-valid, arr-int, arr-float, arr-bool, arr-utf8, arr-utf8-raw, arr-binary, array-buffers, has-offsets
+export arr-from-ints, arr-from-bools, arr-from-strings, arr-from-parts, bitmap
 export table-column, table-rows, column-sum
 
--- | `TInt` carries its bit width and signedness; `TFloat` its bit width.
+-- | `TInt` carries its bit width and signedness; `TFloat` its bit width;
+-- `TFixedBinary` its width in bytes. `TBinary` is `TUtf8` without the
+-- promise that its bytes are UTF-8.
 data ArrowType
   | TInt I64 Bool
   | TFloat I64
   | TBool
   | TUtf8
+  | TBinary
+  | TFixedBinary I64
 
 data Field = { name: String, nullable: Bool, atype: ArrowType }
 
@@ -47,9 +51,14 @@ data Table = { schema: List Field, batches: List Batch }
 
 -- | The buffers IPC carries for this array, in the order the format lists them.
 array-buffers: Array -> List Buf
-array-buffers a = case a.kind of
-  TUtf8 -> [a.validity, a.offsets, a.values]
-  _ -> [a.validity, a.values]
+array-buffers a = if has-offsets a.kind then [a.validity, a.offsets, a.values] else [a.validity, a.values]
+
+-- | Whether the type's layout has an offsets buffer between validity and values.
+has-offsets: ArrowType -> Bool
+has-offsets t = case t of
+  TUtf8 -> True
+  TBinary -> True
+  _ -> False
 
 -- Reading -------------------------------------------------------------------
 
@@ -132,6 +141,15 @@ arr-utf8-raw a i = case a.kind of
   TUtf8 -> present a i (utf8-raw a i)
   _ -> None
 
+-- | Value `i` of a Utf8, Binary or FixedSizeBinary array, as a view of its
+-- bytes.
+arr-binary: Array -> I64 -> Option Buf
+arr-binary a i = case a.kind of
+  TUtf8 -> present a i (utf8-raw a i)
+  TBinary -> present a i (utf8-raw a i)
+  TFixedBinary width -> present a i (buf-slice a.values (wrapping-mul-i64 i width) width)
+  _ -> None
+
 -- Building ------------------------------------------------------------------
 
 -- | Pack booleans LSB-first; `acc` holds the byte being filled, `k` its next bit.
@@ -182,6 +200,15 @@ arr-from-strings xs =
   let first = bb-push-u32-le (bb-with-capacity (wrapping-mul-i64 4 (wrapping-add-i64 n 1))) 0 in
   Array { kind = TUtf8, len = n, nulls = null-count xs, validity = validity-of xs,
           offsets = buf-of (bb-finish (push-offsets raws 0 first)), values = buf-of (bytes-concat raws) }
+
+-- | An array of `kind` from each slot's validity and its offsets and values
+-- buffers, already laid out (offsets empty for a type without them).
+arr-from-parts: ArrowType -> List Bool -> Bytes -> Bytes -> Array
+arr-from-parts kind valid offsets values =
+  let nulls = count-i64 (filter not valid) in
+  Array { kind = kind, len = count-i64 valid, nulls = nulls,
+          validity = buf-of (if eq-i64 nulls 0 then bytes-new 0 else bitmap valid),
+          offsets = buf-of offsets, values = buf-of values }
 
 -- Using ---------------------------------------------------------------------
 

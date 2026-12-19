@@ -1,0 +1,334 @@
+-- | Arrow's JSON integration format, the reference every implementation is
+-- checked against: `json-table` turns a file of that format into a `Table`,
+-- and `table-diff` names the first place two tables differ.
+--
+-- The format (Arrow's "Integration testing" page) is an object with `schema`
+-- and `batches`. A field is `name`, `nullable`, `type` and `children`; a
+-- column is `name`, `count`, `VALIDITY` (1 or 0 per slot, present for every
+-- field), `OFFSET` for variable-width types and `DATA`, one entry per slot,
+-- null slots included. In `DATA`, 64-bit integers are strings, other
+-- integers and floats are numbers, booleans are `true` or `false`, Utf8 is
+-- text and Binary and FixedSizeBinary are uppercase hex.
+--
+-- Only the types `arrow/array` holds are read; a nested or dictionary field,
+-- or any other type, is `Unsupported`, which is how a case this package does
+-- not cover is told apart from a failure. `OFFSET` is not read: offsets are
+-- rebuilt from `DATA`, and comparing the tables compares the values they
+-- delimit. Schema and field `metadata` are not read.
+--
+-- Two tables are equal as Arrow's validators judge them: same fields (name,
+-- nullability, type), same batches and row counts, and in every slot the same
+-- validity and, where valid, the same value. Values under a null slot do not
+-- count, and floats compare by their bits.
+
+import arrow/array
+import arrow/buf
+import data/bool
+import data/bytes
+import data/bytes/build
+import data/bytes-builder
+import data/core
+import data/int
+import data/json
+import data/list
+import data/machine
+import data/nat
+import data/option
+import data/result
+import data/string
+import text/hex
+import text/strconv
+
+export json-table, table-diff
+
+-- JSON access ---------------------------------------------------------------
+
+jget: String -> Json -> Option Json
+jget key j = case j of
+  JObj k v rest -> if k == key then Some v else jget key rest
+  _ -> None
+
+-- | An array's elements; anything else is empty.
+jlist: Json -> List Json
+jlist j = case j of
+  JArr x rest -> Cons x (jlist rest)
+  _ -> Nil
+
+bad: forall a. String -> Result ArrowError a
+bad what = Err (Malformed (string-concat "JSON: " what))
+
+need: String -> Json -> Result ArrowError Json
+need key j = case jget key j of
+  None -> bad (string-concat "missing " key)
+  Some v -> Ok v
+
+-- | `f` applied to the value under `key`.
+get-with: forall a. (Json -> Result ArrowError a) -> String -> Json -> Result ArrowError a
+get-with f key j = case need key j of
+  Err e -> Err e
+  Ok v -> f v
+
+-- | `f` over the elements of the array under `key`.
+get-each: forall a. (Json -> Result ArrowError a) -> String -> Json -> Result ArrowError (List a)
+get-each f key j = get-with (\v -> each f (jlist v)) key j
+
+-- | `f` over every element, stopping at the first error.
+each: forall a b. (a -> Result ArrowError b) -> List a -> Result ArrowError (List b)
+each f xs = case xs of
+  Nil -> Ok Nil
+  Cons x rest -> case f x of
+    Err e -> Err e
+    Ok y -> map-result (\ys -> Cons y ys) (each f rest)
+
+as-string: Json -> Result ArrowError String
+as-string j = case j of
+  JStr s -> Ok s
+  _ -> bad "expected a string"
+
+as-bool: Json -> Result ArrowError Bool
+as-bool j = case j of
+  JBool b -> Ok b
+  _ -> bad "expected true or false"
+
+-- | A decimal string as I64: signed first, then unsigned, whose values above
+-- the I64 maximum wrap negative as `arr-int` returns them.
+text-i64: String -> Result ArrowError I64
+text-i64 s = case atoi s of
+  Ok v -> Ok v
+  Err _ -> case parse-uint s 10 64 of
+    Ok u -> Ok (wrapping-u64-to-i64 u)
+    Err _ -> bad (string-concat "not an integer: " s)
+
+-- | An integer written as a number or, for 64-bit values, as a string.
+as-i64: Json -> Result ArrowError I64
+as-i64 j = case j of
+  JNum n -> case checked-int-to-i64 n of
+    Some v -> Ok v
+    None -> bad "integer out of range"
+  JStr s -> text-i64 s
+  _ -> bad "expected an integer"
+
+as-f64: Json -> Result ArrowError F64
+as-f64 j = case j of
+  JFloat f -> Ok f
+  JNum n -> case checked-int-to-i64 n of
+    Some v -> Ok (i64-to-f64 v)
+    None -> bad "number out of range"
+  _ -> bad "expected a number"
+
+-- | A VALIDITY entry: 1 valid, 0 null.
+as-valid: Json -> Result ArrowError Bool
+as-valid j = map-result (\v -> ne-i64 v 0) (as-i64 j)
+
+as-hex: Json -> Result ArrowError Bytes
+as-hex j = case j of
+  JStr s -> case hex-decode s of
+    Ok b -> Ok b
+    Err _ -> bad "bad hex"
+  _ -> bad "expected hex"
+
+-- Schema --------------------------------------------------------------------
+
+int-of: Json -> Result ArrowError ArrowType
+int-of t = do
+  width <-? get-with as-i64 "bitWidth" t
+  signed <-? get-with as-bool "isSigned" t
+  if eq-i64 width 8 || eq-i64 width 16 || eq-i64 width 32 || eq-i64 width 64 then Ok (TInt width signed)
+  else bad "int bitWidth"
+
+float-of: Json -> Result ArrowError ArrowType
+float-of t = do
+  precision <-? get-with as-string "precision" t
+  if precision == "SINGLE" then Ok (TFloat 32)
+  else if precision == "DOUBLE" then Ok (TFloat 64)
+  else Err (Unsupported (string-concat "floatingpoint " precision))
+
+fixed-of: Json -> Result ArrowError ArrowType
+fixed-of t = do
+  width <-? get-with as-i64 "byteWidth" t
+  if width < 0 then bad "negative byteWidth" else Ok (TFixedBinary width)
+
+type-of: Json -> Result ArrowError ArrowType
+type-of t = do
+  name <-? get-with as-string "name" t
+  if name == "int" then int-of t
+  else if name == "floatingpoint" then float-of t
+  else if name == "bool" then Ok TBool
+  else if name == "utf8" then Ok TUtf8
+  else if name == "binary" then Ok TBinary
+  else if name == "fixedsizebinary" then fixed-of t
+  else Err (Unsupported (string-concat "type " name))
+
+-- | `children` absent or empty: this package reads no nested type.
+no-children: Option Json -> Result ArrowError Unit
+no-children c = case c of
+  Some (JArr _ _) -> Err (Unsupported "nested field")
+  _ -> Ok ()
+
+field-of: Json -> Result ArrowError Field
+field-of f = do
+  name <-? get-with as-string "name" f
+  nullable <-? get-with as-bool "nullable" f
+  flat-a <-? (if is-some (jget "dictionary" f) then Err (Unsupported "dictionary-encoded field") else Ok ())
+  flat-b <-? no-children (jget "children" f)
+  ty <-? get-with type-of "type" f
+  Ok (Field { name = name, nullable = nullable, atype = ty })
+
+-- Columns -------------------------------------------------------------------
+
+push-int: I64 -> BytesBuilder %1 -> I64 -> BytesBuilder
+push-int width bb v =
+  if eq-i64 width 8 then bb-push-u8 bb (wrapping-i64-to-u8 v)
+  else if eq-i64 width 16 then bb-push-u16-le bb (wrapping-i64-to-u16 v)
+  else if eq-i64 width 32 then bb-push-u32-le bb (wrapping-i64-to-u32 v)
+  else bb-push-u64-le bb (wrapping-i64-to-u64 v)
+
+push-float: I64 -> BytesBuilder %1 -> F64 -> BytesBuilder
+push-float width bb f =
+  if eq-i64 width 32 then bb-push-u32-le bb (f32-bits (f64-to-f32 f))
+  else bb-push-u64-le bb (f64-bits f)
+
+-- | `xs` pushed onto `bb` by `push`, one slot after another. The builder is
+-- linear, so it is threaded by recursion rather than through a fold.
+push-all: forall a. (BytesBuilder %1 -> a -> BytesBuilder) -> List a -> BytesBuilder %1 -> BytesBuilder
+push-all push xs bb = case xs of
+  Nil -> bb
+  Cons x rest -> push-all push rest (push bb x)
+
+packed: forall a. I64 -> (BytesBuilder %1 -> a -> BytesBuilder) -> List a -> Bytes
+packed size push xs = bb-finish (push-all push xs (bb-with-capacity size))
+
+-- | The running totals of the lengths of `raws`, from `at`.
+push-ends: List Bytes -> I64 -> BytesBuilder %1 -> BytesBuilder
+push-ends raws at bb = case raws of
+  Nil -> bb
+  Cons r rest ->
+    let next = wrapping-add-i64 at (bytes-len-i64 r) in
+    push-ends rest next (bb-push-u32-le bb (wrapping-i64-to-u32 next))
+
+-- | 32-bit offsets for `raws`: 0, then each running total.
+offsets-of: List Bytes -> Bytes
+offsets-of raws = bb-finish (push-ends raws 0 (bb-push-u32-le (bb-with-capacity 64) 0))
+
+all-width: I64 -> List Bytes -> Bool
+all-width w raws = all (\r -> eq-i64 (bytes-len-i64 r) w) raws
+
+-- | The offsets and values buffers of a column of type `t` from its `DATA`.
+lay-out: ArrowType -> List Json -> Result ArrowError (Bytes, Bytes)
+lay-out t vals = case t of
+  TInt width _ -> map-result (\vs -> (bytes-new 0, packed 64 (push-int width) vs)) (each as-i64 vals)
+  TFloat width -> map-result (\vs -> (bytes-new 0, packed 64 (push-float width) vs)) (each as-f64 vals)
+  TBool -> map-result (\vs -> (bytes-new 0, bitmap vs)) (each as-bool vals)
+  TUtf8 -> map-result (\ss -> let raws = map string-to-bytes ss in (offsets-of raws, bytes-concat raws)) (each as-string vals)
+  TBinary -> map-result (\raws -> (offsets-of raws, bytes-concat raws)) (each as-hex vals)
+  TFixedBinary width -> case each as-hex vals of
+    Err e -> Err e
+    Ok raws -> if all-width width raws then Ok (bytes-new 0, bytes-concat raws) else bad "fixedsizebinary value of the wrong width"
+
+column-of: Field -> Json -> Result ArrowError Array
+column-of f c = do
+  name <-? get-with as-string "name" c
+  count <-? get-with as-i64 "count" c
+  valid <-? get-each as-valid "VALIDITY" c
+  vals <-? get-with (\v -> Ok (jlist v)) "DATA" c
+  same-name <-? (if name == f.name then Ok () else bad (string-concat "column out of schema order: " name))
+  sizes <-? (if eq-i64 (count-i64 valid) count && eq-i64 (count-i64 vals) count then Ok () else bad (string-concat "VALIDITY or DATA length differs from count in " name))
+  bufs <-? lay-out f.atype vals
+  Ok (arr-from-parts f.atype valid (pair-one bufs) (pair-two bufs))
+
+columns-of: List Field -> List Json -> Result ArrowError (List Array)
+columns-of fields cols = case (fields, cols) of
+  (Nil, Nil) -> Ok Nil
+  (Cons f fs, Cons c cs) -> case column-of f c of
+    Err e -> Err e
+    Ok a -> map-result (\rest -> Cons a rest) (columns-of fs cs)
+  _ -> bad "column count differs from the schema"
+
+batch-of: List Field -> Json -> Result ArrowError Batch
+batch-of fields b = do
+  rows <-? get-with as-i64 "count" b
+  cols <-? get-with (\v -> Ok (jlist v)) "columns" b
+  arrays <-? columns-of fields cols
+  Ok (Batch { rows = rows, columns = arrays })
+
+-- | A table from a parsed integration JSON file.
+json-table: Json -> Result ArrowError Table
+json-table j = do
+  schema <-? need "schema" j
+  fields <-? get-each field-of "fields" schema
+  batches <-? get-each (batch-of fields) "batches" j
+  Ok (Table { schema = fields, batches = batches })
+
+-- Comparing -----------------------------------------------------------------
+
+type-eq: ArrowType -> ArrowType -> Bool
+type-eq a b = case (a, b) of
+  (TInt w s, TInt v t) -> eq-i64 w v && s == t
+  (TFloat w, TFloat v) -> eq-i64 w v
+  (TBool, TBool) -> True
+  (TUtf8, TUtf8) -> True
+  (TBinary, TBinary) -> True
+  (TFixedBinary w, TFixedBinary v) -> eq-i64 w v
+  _ -> False
+
+opt-eq: forall a. (a -> a -> Bool) -> Option a -> Option a -> Bool
+opt-eq eq x y = case (x, y) of
+  (None, None) -> True
+  (Some p, Some q) -> eq p q
+  _ -> False
+
+-- | Slot `i` of two arrays of the same type: validity, then the value.
+slot-eq: Array -> Array -> I64 -> Bool
+slot-eq a b i =
+  if not (arr-valid a i == arr-valid b i) then False
+  else if not (arr-valid a i) then True
+  else case a.kind of
+    TInt _ _ -> opt-eq eq-i64 (arr-int a i) (arr-int b i)
+    TFloat _ -> opt-eq eq-u64 (map-option f64-bits (arr-float a i)) (map-option f64-bits (arr-float b i))
+    TBool -> opt-eq (\p q -> p == q) (arr-bool a i) (arr-bool b i)
+    _ -> opt-eq (\p q -> buf-bytes p == buf-bytes q) (arr-binary a i) (arr-binary b i)
+
+-- | The first slot from `i` (k slots) where the arrays differ.
+first-diff: Array -> Array -> Nat -> I64 -> Option I64
+first-diff a b k i =
+  if k == 0 then None
+  else if slot-eq a b i then first-diff a b (k - 1) (wrapping-add-i64 i 1)
+  else Some i
+
+place: String -> I64 -> String -> String
+place what i rest = string-concat what (string-concat (i64-text i) rest)
+
+array-diff: String -> Array -> Array -> Option String
+array-diff name a b =
+  if not (eq-i64 a.len b.len) then Some (string-concat "length differs in column " name)
+  else case first-diff a b (if 0 <= a.len then nat-from-i64 a.len else 0) 0 of
+    None -> None
+    Some i -> Some (place "slot " i (string-concat " differs in column " name))
+
+columns-diff: List Field -> List Array -> List Array -> Option String
+columns-diff fields xs ys = case (fields, xs, ys) of
+  (Cons f fs, Cons a xa, Cons b xb) -> case array-diff f.name a b of
+    Some d -> Some d
+    None -> columns-diff fs xa xb
+  (Nil, Nil, Nil) -> None
+  _ -> Some "column count differs"
+
+batches-diff: List Field -> I64 -> List Batch -> List Batch -> Option String
+batches-diff fields k xs ys = case (xs, ys) of
+  (Nil, Nil) -> None
+  (Cons a xa, Cons b xb) ->
+    if not (eq-i64 a.rows b.rows) then Some (place "row count differs in batch " k "")
+    else case columns-diff fields a.columns b.columns of
+      Some d -> Some (string-concat (place "batch " k ": ") d)
+      None -> batches-diff fields (wrapping-add-i64 k 1) xa xb
+  _ -> Some "batch count differs"
+
+field-eq: Field -> Field -> Bool
+field-eq f g = f.name == g.name && f.nullable == g.nullable && type-eq f.atype g.atype
+
+-- | `None` when the tables hold the same data, else where they first differ.
+table-diff: Table -> Table -> Option String
+table-diff x y =
+  if not (eq-i64 (count-i64 x.schema) (count-i64 y.schema)) then Some "field count differs"
+  else if not (all (\p -> field-eq (pair-one p) (pair-two p)) (zip x.schema y.schema)) then Some "schema differs"
+  else batches-diff x.schema 0 x.batches y.batches

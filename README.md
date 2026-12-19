@@ -9,16 +9,16 @@ used.
 never been compiled or run.** Expect compile errors on first contact: the language is
 weeks old, changes daily, and its author's syntax rules were learnt from the tutorial,
 not from running the compiler. Nothing here has been checked against another Arrow
-implementation.
+implementation; [Conformance](#conformance) says how it will be.
 
 ## What it covers
 
 | Area | Covered | Refused or absent |
 | --- | --- | --- |
-| Types | Int 8/16/32/64 signed and unsigned, Float 32/64, Bool, Utf8 | Everything else, including LargeUtf8, Date, Timestamp, Decimal |
+| Types | Int 8/16/32/64 signed and unsigned, Float 32/64, Bool, Utf8, Binary, FixedSizeBinary | Everything else, including LargeUtf8, Date, Timestamp, Decimal |
 | Shape | Flat columns, several record batches | Nested types (List, Struct, Map), dictionaries |
 | IPC | File format, V5 metadata, reads pre-0.15 unprefixed messages | Stream format, compressed bodies, big-endian data |
-| Memory | Arrow layout; read arrays are views into the file, held in memory or mapped (Linux) | Lifetime tied to the views; the C data interface |
+| Memory | Arrow layout; read arrays are views into the file, held in memory or mapped (Linux), the mapping living as long as any view | The C data interface |
 
 Anything refused comes back as `Err (Unsupported ...)`, never as wrong data.
 
@@ -28,10 +28,13 @@ Anything refused comes back as `Err (Unsupported ...)`, never as wrong data.
 | --- | --- |
 | `arrow/buf.cinch` | Error type and `Buf`: bounds-checked, read-only byte ranges over `Bytes` or mapped memory |
 | `arrow/flatbuf.cinch` | A FlatBuffers reader over `Buf` and a back-to-front builder |
-| `arrow/mapped.cinch` | `map-file` and `unmap`: a file mapped read-only and private, through Linux syscalls |
+| `arrow/mapped.cinch` | `map-file`: a file mapped read-only and private, through Linux syscalls, as a `Buf` that owns the mapping |
 | `arrow/array.cinch` | Types, arrays, value accessors, builders from lists, a column sum |
 | `arrow/ipc.cinch` | `ipc-read-buf: Buf -> Result ArrowError Table`, `ipc-read` for `Bytes`, and `ipc-write: Table -> Bytes` |
+| `arrow/integration.cinch` | Arrow's JSON integration format read into a `Table`, and `table-diff`, the comparison Arrow's validators make |
 | `main.cinch` | Round trip: write, read, write again, compare bytes and values; then save `roundtrip.arrow`, map it and check it in place |
+| `json-integration-test.cinch` | The driver Arrow's integration runner calls: `--mode=JSON_TO_ARROW` and `--mode=VALIDATE` |
+| `conformance/run-gold.py` | Runs the driver over every gold file in an arrow-testing checkout and reports pass, not covered or fail |
 
 ## Design choices
 
@@ -52,10 +55,21 @@ Anything refused comes back as `Err (Unsupported ...)`, never as wrong data.
   that no `Bytes` can wrap, so `arrow/buf` reads mapped memory with three `unsafe` inline
   LLVM prims (a byte, a 32-bit and a 64-bit little-endian load). They check nothing;
   every caller has already checked the slice's bounds. The compiler records each as a
-  trust assumption in the build manifest.
-- **The mapping's lifetime is the caller's.** Views read from a mapping must not be used
-  after `unmap`. Every `Buf` holding the mapping in a `Managed` handle, so the last view
-  unmaps it as Arrow C++'s parent buffers do, is the next step.
+  trust assumption in the build manifest, and `cinch verify-prims --audit-unsafe` audits
+  them. The standard library's own `raw-load-*` prims do the same loads but carry the
+  `[MVar]` effect, because they serve shared memory that changes; a private read-only
+  mapping does not change while it is mapped, so these are pure and the reader stays
+  free of effects.
+- **The mapping lives as long as its views.** A mapped `Buf` holds the mapping in a
+  `Managed` handle (Cinch's reference-counted finalizer), and every slice, array and
+  table read from it shares the handle, as Arrow C++'s buffers hold their parent. The
+  last one dropped unmaps the file. A slice keeps an offset, not an address: the address
+  exists only inside `with-managed`, which keeps the handle alive across each load.
+- **The reclaimer issues its own syscall.** A `Managed` reclaimer has the empty effect
+  row, so it cannot call the standard library's `[IO]` `sys-munmap`. `arrow/mapped`
+  declares the munmap syscall as its own `unsafe` prim, as the standard library's
+  `linux-munmap` and the `terminal-ui` package do. Freeing a mapping nothing can reach
+  is invisible to the program, as freeing a heap block is.
 
 ## Checking it, once a toolchain is allowed
 
@@ -67,11 +81,52 @@ cinch run main.cinch          # exit 0 means the round trip held
 python3 -c "import pyarrow as pa; print(pa.ipc.open_file('roundtrip.arrow').read_all())"
 ```
 
-The pyarrow read is the conformance test that matters. Two things only a compiler can
-settle: that the three loads, declared pure, are never moved before their bounds check
-or after `unmap` (the demo computes its result before unmapping for that reason), and
-that `unsafe` prims are accepted outside the standard library. The reverse direction is the
-next one: write a file from pyarrow with the same three columns and read it here.
+Things only a compiler can settle: that a pure load is never moved out of the
+`with-managed` call that keeps its mapping alive; that the reclaimer's munmap, whose
+result only feeds a `()`, is not removed as dead code (`asm sideeffect` stops LLVM, but
+Cinch's own optimiser runs first); and that `Managed`, which the reference still marks
+"coming soon" though the module and its tests are in the tree, works for a payload
+record. The `terminal-ui` package shows `unsafe` prims are accepted outside the
+standard library.
+
+## Conformance
+
+Arrow implementations prove conformance against each other, not against a written test
+list: Arrow's runner, `archery integration` (in apache/arrow, `dev/archery`), describes
+every case in a JSON format that every implementation reads. Each implementation ships a
+driver with two modes. `JSON_TO_ARROW` writes an IPC file from the JSON; `VALIDATE`
+reads an IPC file and requires it to hold the same data as the JSON. The runner crosses
+every producer with every consumer (C++, Java, Rust, Go, JavaScript, C#, nanoarrow), and
+also validates each consumer against **gold files**: IPC files with their JSON, written by
+past Arrow releases and kept in apache/arrow-testing under
+`data/arrow-ipc-stream/integration/`. arrow-rs's driver is `arrow-json-integration-test`
+in its `arrow-integration-testing` crate; `json-integration-test.cinch` takes the same
+command line.
+
+`conformance/run-gold.py` replays the gold half without archery, which has no Cinch
+tester. For each case it validates the gold file, round-trips the JSON through our own
+writer and reader, and, where pyarrow is installed, has Arrow C++ compare our file with
+the gold one, the one step in which another implementation judges what we wrote.
+
+```sh
+cinch build json-integration-test.cinch -o build/json-integration-test
+python3 conformance/run-gold.py ../arrow-testing build/json-integration-test
+```
+
+The cases this package can pass are `primitive`, `primitive_no_batches` and
+`primitive_zerolength` in the 0.14.1, 1.0.0-littleendian and cpp-21.0.0 directories, and
+`binary`, `binary_no_batches` and `binary_zerolength` in cpp-21.0.0: 12 of the 91 gold
+cases. The rest need types or features this package refuses, and report "not covered"
+(driver status 3) rather than failing. The big-endian directory is refused whole, as the
+reader requires little-endian data. The stream files (`.stream`) are not read; archery
+turns them into files with each implementation's own converter, which this package does
+not have.
+
+Two comparison choices follow arrow-rs: values under a null slot are not compared, and
+floats compare by their bits. A float32 is parsed as a double, then rounded to single;
+a decimal that lands on a single-precision tie after the first rounding would round
+differently from a direct parse. The gold values have three decimals and stay below
+10,000, so that should not happen; if a float32 slot fails, that is the first suspect.
 
 ## Licence
 

@@ -6,13 +6,13 @@
 -- Every read checks the slice's bounds and returns `Result`, so a malformed
 -- file is an `Err`, never an out-of-bounds read.
 --
--- A `Raw` slice is an address and a length. Its reads go through the three
--- `unsafe` prims below, which check nothing themselves: `buf-slice` and the
--- `rd-*` checks keep every load inside the range, and `arrow/mapped` creates
--- the only `Raw` values, one per live mapping. A `Raw` slice must not be read
--- after its mapping is closed. Holding the mapping in a `Managed` handle
--- inside each slice, so the last view closes it as Arrow C++'s parent buffers
--- do, is the next step.
+-- A mapped slice holds the mapping in a `Managed` handle, as Arrow C++'s
+-- buffers hold their parent: the mapping stays open while any slice, array or
+-- table viewing it is alive, and the last one dropped unmaps it. The slice
+-- keeps an offset, not an address; the address exists only inside
+-- `with-managed`, which keeps the handle alive across the load. Its loads go
+-- through the three `unsafe` prims below, which check nothing themselves:
+-- `buf-slice` and the `rd-*` checks keep every load inside the range.
 
 import data/bytes
 import data/bytes/build
@@ -25,9 +25,10 @@ import data/nat
 import data/option
 import data/result
 import data/string
+import foreign/managed
 
 export ArrowError (..), count-i64, i64-text, pair-one, pair-two
-export Buf, buf-of, buf-raw, buf-len, buf-slice, buf-bytes, buf-equals
+export Mapping (..), Buf, buf-of, buf-mapped, buf-len, buf-slice, buf-bytes, buf-equals
 export rd-u8, rd-u16, rd-u32, rd-i32, rd-u64, rd-i64
 
 data ArrowError
@@ -85,24 +86,32 @@ prim raw-le64: I64 -> I64 -> U64
 
 -- Slices --------------------------------------------------------------------
 
+-- | A live mapping: its address and length in bytes. Only `arrow/mapped`
+-- makes one, from what the kernel returned, inside the handle that unmaps it.
+data Mapping = { maddr: I64, msize: I64 }
+
 -- | `Heap b start len`: bytes `start` to `start + len` of `b`.
--- `Raw addr len`: `len` bytes of mapped memory at `addr`.
+-- `Raw m off len`: `len` bytes from offset `off` of the mapping `m`.
 data Buf
   | Heap Bytes I64 I64
-  | Raw I64 I64
+  | Raw (Managed Mapping) I64 I64
 
 buf-of: Bytes -> Buf
 buf-of b = Heap b 0 (bytes-len-i64 b)
 
--- | A view of mapped memory. Only `arrow/mapped` calls this, with the address
--- and length the kernel returned.
-buf-raw: I64 -> I64 -> Buf
-buf-raw addr len = Raw addr len
+-- | The whole of a mapping, `len` bytes long.
+buf-mapped: Managed Mapping -> I64 -> Buf
+buf-mapped m len = Raw m 0 len
+
+-- | `f` given the address of offset `off`, run while `m` is borrowed, so the
+-- mapping cannot be unmapped before `f` returns.
+at-mapped: forall b. Managed Mapping -> I64 -> (I64 -> b) -> b
+at-mapped m off f = with-managed m (\r -> let mp = copyOut r in f (wrapping-add-i64 mp.maddr off))
 
 buf-len: Buf -> I64
 buf-len b = case b of
   Heap _ _ n -> n
-  Raw _ n -> n
+  Raw _ _ n -> n
 
 -- | Whether `len` bytes from `pos` lie inside the slice.
 in-range: Buf -> I64 -> I64 -> Bool
@@ -114,7 +123,7 @@ buf-slice b pos len =
   if not (in-range b pos len) then Err (Truncated pos)
   else case b of
     Heap bytes start _ -> Ok (Heap bytes (wrapping-add-i64 start pos) len)
-    Raw addr _ -> Ok (Raw (wrapping-add-i64 addr pos) len)
+    Raw m off _ -> Ok (Raw m (wrapping-add-i64 off pos) len)
 
 -- | Bytes `i` onward (k of them) of a mapped range, pushed onto `bb`.
 push-raw: I64 -> Nat -> I64 -> BytesBuilder %1 -> BytesBuilder
@@ -135,8 +144,8 @@ buf-bytes b = case b of
         out
       else bytes-new 0
     else bytes-new 0
-  Raw addr len ->
-    bb-finish (push-raw addr (if 0 <= len then nat-from-i64 len else 0) 0 (bb-with-capacity len))
+  Raw m off len ->
+    at-mapped m off (\a -> bb-finish (push-raw a (if 0 <= len then nat-from-i64 len else 0) 0 (bb-with-capacity len)))
 
 buf-equals: Buf -> Bytes -> Bool
 buf-equals b expected = buf-bytes b == expected
@@ -170,7 +179,7 @@ rd-u8 b i =
   if not (in-range b i 1) then Err (Truncated i)
   else case b of
     Heap bytes start _ -> heap-u8 bytes (wrapping-add-i64 start i)
-    Raw addr _ -> Ok (raw-u8 addr i)
+    Raw m off _ -> Ok (at-mapped m off (\a -> raw-u8 a i))
 
 rd-u16: Buf -> I64 -> Result ArrowError I64
 rd-u16 b i = do
@@ -183,7 +192,7 @@ rd-u32 b i =
   if not (in-range b i 4) then Err (Truncated i)
   else case b of
     Heap bytes start _ -> heap-u32 bytes (wrapping-add-i64 start i)
-    Raw addr _ -> Ok (raw-le32 addr i)
+    Raw m off _ -> Ok (at-mapped m off (\a -> raw-le32 a i))
 
 rd-i32: Buf -> I64 -> Result ArrowError I64
 rd-i32 b i = map-result (\v -> i32-to-i64 (wrapping-u32-to-i32 v)) (rd-u32 b i)
@@ -193,7 +202,7 @@ rd-u64 b i =
   if not (in-range b i 8) then Err (Truncated i)
   else case b of
     Heap bytes start _ -> heap-u64 bytes (wrapping-add-i64 start i)
-    Raw addr _ -> Ok (raw-le64 addr i)
+    Raw m off _ -> Ok (at-mapped m off (\a -> raw-le64 a i))
 
 rd-i64: Buf -> I64 -> Result ArrowError I64
 rd-i64 b i = map-result wrapping-u64-to-i64 (rd-u64 b i)
