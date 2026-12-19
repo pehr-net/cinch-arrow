@@ -1,0 +1,90 @@
+-- | A timing probe for `infra/check.py bench`: maps the Arrow IPC file named
+-- on the command line and does one thing with it, so a run's wall time, less
+-- a `start` run's, is the cost of that thing.
+--
+--   bench MODE PATH
+--
+-- start: return at once, the process start-up every other mode also pays.
+-- scan: map the file and read its table in place. sum: also add up every
+-- integer column through `arr-int`, slot by slot, nulls counting as zero.
+-- values: add up every int64 values buffer with `rd-i64`, one checked read
+-- per value, nulls not masked. bulk: the same through `buf-sum-i64`, one
+-- check and one entry into the mapping per buffer. bulk64: as bulk, its loop
+-- counted in I64 rather than the Nat a termination proof needs. Prints the
+-- rows read and the sum.
+--
+-- Exit status: 0 done; 2 the file could not be mapped or read; 64 a bad
+-- command line.
+
+import arrow/array
+import arrow/buf
+import arrow/ipc
+import arrow/mapped
+import data/core
+import data/list
+import data/nat
+import data/option
+import data/path (path-from-string)
+import data/result
+import data/string
+import effect/process
+
+say: String -> [IO r] Unit
+say s = ioWrite (string-to-bytes (string-concat s "\n"))
+
+-- | The sum of columns 0 .. k-1, null slots counting as zero.
+sum-columns: Table -> Nat -> I64 -> I64
+sum-columns t k acc =
+  if k == 0 then acc
+    else sum-columns t (k - 1) (wrapping-add-i64 acc (column-sum t (k - 1)))
+
+-- | Slots i .. i+k-1 of an int64 values buffer, one `rd-i64` each.
+sum-reads: Buf -> Nat -> I64 -> I64 -> I64
+sum-reads b k i acc =
+  if k == 0 then acc
+    else sum-reads b (k - 1) (wrapping-add-i64 i 1) (wrapping-add-i64 acc (case rd-i64 b (wrapping-mul-i64 i 8) of
+      Ok v -> v
+      Err _ -> 0))
+
+-- | Every values buffer of every batch, summed by `mode`'s method.
+sum-buffers: String -> List Batch -> I64 -> I64
+sum-buffers mode batches acc = case batches of
+  Nil -> acc
+  Cons b rest -> sum-buffers mode rest (sum-arrays mode b.columns acc)
+
+sum-arrays: String -> List ArrowArray -> I64 -> I64
+sum-arrays mode arrays acc = case arrays of
+  Nil -> acc
+  Cons a rest ->
+    let s = if mode == "bulk" then (case buf-sum-i64 a.values 0 a.len of
+                                      Ok v -> v
+                                      Err _ -> 0)
+            else if mode == "bulk64" then (case buf-sum-i64-unproved a.values 0 a.len of
+                                             Ok v -> v
+                                             Err _ -> 0)
+            else sum-reads a.values (nat-of a.len) 0 0 in
+    sum-arrays mode rest (wrapping-add-i64 acc s)
+
+-- | Read the mapped file and add it up as `mode` says.
+report: String -> Result ArrowError Buf -> [IO r] Int
+report mode mapped = case mapped of
+  Err _ -> 2
+  Ok file -> case ipc-read-buf file of
+    Err _ -> 2
+    Ok t -> do
+      let total = if mode == "sum" then sum-columns t (list-length t.schema) 0
+                  else if mode == "values" || mode == "bulk" || mode == "bulk64" then sum-buffers mode t.batches 0
+                  else 0
+      _ <- say (string-concat (i64-text (table-rows t)) (string-concat " " (i64-text total)))
+      0
+
+main: [IO r] Int
+main = do
+  words <- process-args
+  case words of
+    Ok (Cons mode (Cons path Nil)) ->
+      if mode == "start" then 0
+        else do
+          mapped <- map-file (path-from-string path)
+          report mode mapped
+    _ -> 64
