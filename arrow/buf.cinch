@@ -28,7 +28,7 @@ import data/string
 import foreign/managed
 
 export ArrowError (..), count-i64, i64-text, pair-one, pair-two
-export Mapping (..), Buf, buf-of, buf-mapped, buf-len, buf-slice, buf-bytes, buf-equals
+export Mapping (..), Buf, buf-of, buf-mapped, buf-len, buf-slice, buf-bytes, buf-pinned, buf-equals
 export rd-u8, rd-u16, rd-u32, rd-i32, rd-u64, rd-i64
 
 data ArrowError
@@ -146,6 +146,15 @@ buf-bytes b = case b of
     else bytes-new 0
   Raw m off len ->
     at-mapped m off (\a -> bb-finish (push-raw a (if 0 <= len then nat-from-i64 len else 0) 0 (bb-with-capacity len)))
+
+-- | The slice as the `Bytes` holding it and the offset of its first byte
+-- there, for handing an address (`bytes-data`) to foreign code. A heap slice
+-- is its own storage; a mapped slice is copied, since a mapping's address is
+-- only held inside `at-mapped`.
+buf-pinned: Buf -> (Bytes, I64)
+buf-pinned b = case b of
+  Heap bytes start _ -> (bytes, start)
+  Raw _ _ _ -> (buf-bytes b, 0)
 
 buf-equals: Buf -> Bytes -> Bool
 buf-equals b expected = buf-bytes b == expected

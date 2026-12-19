@@ -1,0 +1,33 @@
+# The decompressors arrow/compress.cinch calls: LZ4 frames and Zstandard, both
+# pure Rust, behind one C-ABI function. Built as a static library for
+# `cinch build --native-object`, and as a shared library for a host that loads
+# it instead.
+[package]
+name = "cinch-arrow-codecs"
+version = "0.1.0"
+edition = "2024"
+rust-version = "1.87"
+publish = false
+
+# Standalone: this crate is not part of any enclosing workspace.
+[workspace]
+
+[lib]
+name = "cinch_arrow_codecs"
+crate-type = ["staticlib", "cdylib", "rlib"]
+
+[dependencies]
+# MIT. Pure Rust LZ4. `frame` reads the LZ4 frame format Arrow writes and brings
+# twox-hash (MIT) for the frame's checksums; `checked-decode` bounds-checks
+# every copy, since the input is a file from anywhere.
+lz4_flex = { version = "0.14.2", default-features = false, features = ["std", "safe-decode", "frame", "checked-decode"] }
+# MIT. Pure Rust Zstandard; its decoder is complete. `hash` computes the
+# content checksum, which lib.rs compares with the frame's.
+ruzstd = { version = "0.9.1", default-features = false, features = ["std", "hash"] }
+
+# A panic must never unwind into Cinch, which cannot take one across the C ABI.
+[profile.dev]
+panic = "abort"
+
+[profile.release]
+panic = "abort"

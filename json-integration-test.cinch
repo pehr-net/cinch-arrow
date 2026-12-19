@@ -5,8 +5,12 @@
 --   json-integration-test --integration --json=PATH --arrow=PATH --mode=MODE
 --
 -- JSON_TO_ARROW reads the integration JSON file and writes the table as an
--- Arrow IPC file. VALIDATE maps the Arrow file, reads it in place, reads the
--- JSON file, and requires the two tables to hold the same data. The runner
+-- Arrow IPC file. VALIDATE maps the Arrow file, reads it in place (decoding
+-- compressed bodies through `arrow/compress`), reads the JSON file, and
+-- requires the two tables to hold the same data. The driver links the codecs:
+--
+--   cinch build json-integration-test.cinch --native-object codecs/target/release/libcinch_arrow_codecs.a -o build/json-integration-test
+-- The runner
 -- crosses implementations with these two modes: one writes a file from JSON,
 -- another validates it against the same JSON. Its gold files, written by
 -- Arrow's own releases, are checked with VALIDATE alone.
@@ -18,6 +22,7 @@
 
 import arrow/array
 import arrow/buf
+import arrow/compress
 import arrow/integration
 import arrow/ipc
 import arrow/mapped
@@ -107,7 +112,7 @@ compare-tables expected got = case table-diff expected got of
     _ <- say d
     1
 
-validate: Args -> [IO r] Int
+validate: Args -> [IO r, Foreign Codec] Int
 validate a = do
   expected <- read-json a.json
   case expected of
@@ -116,11 +121,13 @@ validate a = do
       mapped <- map-file (path-from-string a.arrow)
       case mapped of
         Err e -> fail-with e
-        Ok file -> case ipc-read-buf file of
-          Err e -> fail-with e
-          Ok got -> compare-tables want got
+        Ok file -> do
+          read <- ipc-read-buf-compressed file
+          case read of
+            Err e -> fail-with e
+            Ok got -> compare-tables want got
 
-run: Args -> [IO r] Int
+run: Args -> [IO r, Foreign Codec] Int
 run a =
   if a.mode == "JSON_TO_ARROW" then json-to-arrow a
   else if a.mode == "VALIDATE" then validate a
@@ -128,7 +135,7 @@ run a =
     _ <- say (string-concat "unsupported mode: " a.mode)
     64
 
-main: [IO r] Int
+main: [IO r, Foreign Codec] Int
 main = do
   words <- process-args ()
   case words of

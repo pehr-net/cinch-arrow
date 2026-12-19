@@ -17,7 +17,7 @@ implementation; [Conformance](#conformance) says how it will be.
 | --- | --- | --- |
 | Types | Every type in Schema.fbs: Null, Int, Float 16/32/64, Bool, Decimal 32/64/128/256, Date, Time, Timestamp (with or without a zone), Duration, Interval (year-month, day-time, month-day-nano), Utf8, Binary and their Large and View forms, FixedSizeBinary | None |
 | Shape | List, LargeList, ListView, LargeListView, FixedSizeList, Struct, Map, sparse and dense Union, RunEndEncoded, to any depth; dictionary-encoded fields, nested dictionaries, shared dictionaries and delta dictionaries; field and schema metadata, so extension types round-trip; several record batches | Dictionary replacement, which the file format forbids |
-| IPC | File format; V5 metadata, and V4 from before Arrow 1.0 (unions with a validity bitmap); reads pre-0.15 unprefixed messages; reads big-endian files, swapping to little-endian | Stream format, compressed bodies, writing big-endian |
+| IPC | File format; V5 metadata, and V4 from before Arrow 1.0 (unions with a validity bitmap); reads pre-0.15 unprefixed messages; reads big-endian files, swapping to little-endian; reads LZ4 and Zstandard bodies through Rust codecs | Stream format, writing big-endian, writing compressed bodies |
 | Memory | Arrow layout; read arrays are views into the file, held in memory or mapped (Linux), the mapping living as long as any view | The C data interface |
 
 Anything refused comes back as `Err (Unsupported ...)`, never as wrong data.
@@ -31,7 +31,9 @@ Anything refused comes back as `Err (Unsupported ...)`, never as wrong data.
 | `arrow/mapped.cinch` | `map-file`: a file mapped read-only and private, through Linux syscalls, as a `Buf` that owns the mapping |
 | `arrow/array.cinch` | Types, each type's buffer layout, arrays, value accessors, dictionaries, builders, a column sum |
 | `arrow/endian.cinch` | `to-little`: an array read from a big-endian file rewritten little-endian, buffer by buffer according to its role |
-| `arrow/ipc.cinch` | `ipc-read-buf: Buf -> Result ArrowError Table`, `ipc-read` for `Bytes`, and `ipc-write: Table -> Bytes` |
+| `arrow/ipc.cinch` | `ipc-read-buf: Buf -> Result ArrowError Table` (`ipc-scan` then `ipc-assemble`), `ipc-read` for `Bytes`, and `ipc-write: Table -> Bytes` |
+| `arrow/compress.cinch` | `ipc-read-buf-compressed`: a scan's LZ4 and Zstandard buffers decoded through the codecs library, the one module with foreign code |
+| `codecs/` | The codecs library, Rust: one C-ABI function, `cinch_arrow_decompress`, over lz4_flex and ruzstd |
 | `arrow/integration.cinch` | Arrow's JSON integration format read into a `Table`, and `table-diff`, the comparison Arrow's validators make |
 | `main.cinch` | Round trip: write, read, write again, compare bytes and values; then save `roundtrip.arrow`, map it and check it in place |
 | `json-integration-test.cinch` | The driver Arrow's integration runner calls: `--mode=JSON_TO_ARROW` and `--mode=VALIDATE` |
@@ -98,6 +100,18 @@ Anything refused comes back as `Err (Unsupported ...)`, never as wrong data.
   table read from it shares the handle, as Arrow C++'s buffers hold their parent. The
   last one dropped unmaps the file. A slice keeps an offset, not an address: the address
   exists only inside `with-managed`, which keeps the handle alive across each load.
+- **Foreign code stays in one module.** Reading is a pure scan, which slices each
+  message's buffers as stored, and a pure assembly, which builds the table from a scan
+  whose buffers are plain. `ipc-read-buf` is the two together and refuses a compressed
+  body. `arrow/compress` decodes a scan's buffers between them, so the `Foreign Codec`
+  effect, and the need to link native code, reach only programs that import it, and
+  every check the reader makes runs on decoded data.
+- **Codecs in Rust, through the C ABI, without C.** Cinch has no LZ4 or Zstandard, and
+  writing one is the hand-written general-purpose code we avoid. `codecs/` wraps
+  lz4_flex and ruzstd, both MIT and pure Rust (the usual `zstd` crate compiles the C
+  library), in one `extern "C"` function that decodes into a buffer Cinch allocates at
+  the length the buffer's prefix states, and fails on any other length. It is built
+  with `panic = "abort"`, since an unwind cannot cross into Cinch.
 - **The reclaimer issues its own syscall.** A `Managed` reclaimer has the empty effect
   row, so it cannot call the standard library's `[IO]` `sys-munmap`. `arrow/mapped`
   declares the munmap syscall as its own `unsafe` prim, as the standard library's
@@ -109,12 +123,20 @@ Anything refused comes back as `Err (Unsupported ...)`, never as wrong data.
 Nothing below has been run. Cinch ships prebuilt nightly binaries and needs `clang`.
 
 ```sh
+cargo build --release --manifest-path codecs/Cargo.toml
+cargo test --manifest-path codecs/Cargo.toml
 cinch check main.cinch
 cinch run main.cinch          # exit 0 means the round trip held
 python3 -c "import pyarrow as pa; print(pa.ipc.open_file('roundtrip.arrow').read_all())"
 ```
 
-Things only a compiler can settle: that a pure load is never moved out of the
+Things only a compiler can settle: that Cinch accepts a fresh `Bytes` written by
+foreign code (its docs show C reading one, never writing one; if it does not, the codecs
+must return memory of their own for Cinch to copy); that the decoder's source stays held
+across the call, which it reads after the call for that reason; that a second Rust static
+library links beside Cinch's runtime, itself a Rust static library carrying the standard
+library (if the linker reports duplicate symbols, link `libcinch_arrow_codecs.so`
+instead); that a pure load is never moved out of the
 `with-managed` call that keeps its mapping alive; that the reclaimer's munmap, whose
 result only feeds a `()`, is not removed as dead code (`asm sideeffect` stops LLVM, but
 Cinch's own optimiser runs first); and that `Managed`, which the reference still marks
@@ -142,16 +164,20 @@ writer and reader, and, where pyarrow is installed, has Arrow C++ compare our fi
 the gold one, the one step in which another implementation judges what we wrote.
 
 ```sh
-cinch build json-integration-test.cinch -o build/json-integration-test
+cargo build --release --manifest-path codecs/Cargo.toml
+cinch build json-integration-test.cinch --native-object codecs/target/release/libcinch_arrow_codecs.a -o build/json-integration-test
 python3 conformance/run-gold.py ../arrow-testing build/json-integration-test
 ```
 
-The cases this package can pass, 87 of the 91: every case in 0.14.1 (9), 0.17.1 (1),
-1.0.0-littleendian (22), 1.0.0-bigendian (22), cpp-21.0.0 (32) and 4.0.0-shareddict (1).
-Every type and layout in the gold files is among them.
+The cases this package can pass, all 91: every case in 0.14.1 (9), 0.17.1 (1),
+1.0.0-littleendian (22), 1.0.0-bigendian (22), cpp-21.0.0 (32), 4.0.0-shareddict (1) and
+2.0.0-compression (4). Every type, layout and codec in the gold files is among them.
 
-The other 4, in 2.0.0-compression, need LZ4 or Zstandard bodies, for which Cinch has no
-codec, and report "not covered" (driver status 3) rather than failing. The
+The 2.0.0-compression files bear out the framing `arrow/compress` follows: of their 30
+buffers, 4 are empty, 8 are stored as they are (length -1), and 18 are compressed, each
+decoding to exactly its stated length, and their integer columns then match the JSON
+(a Python check over the files, with the standard library's Zstandard and a small LZ4
+frame decoder; it checks the rules, not the Cinch code). The
 stream files (`.stream`) are not read; archery turns them into files with each
 implementation's own converter, which this package does not have.
 
