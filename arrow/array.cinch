@@ -44,7 +44,7 @@ import data/result
 import data/string
 
 export TimeUnit (..), IntervalUnit (..), UnionMode (..), Meta (..), DictEncoding (..)
-export ArrowType (..), Field (..), Fields (..), Array (..), Arrays (..), DictRef (..), Part (..)
+export ArrowType (..), Field (..), Fields (..), ArrowArray (..), Arrays (..), DictRef (..), Part (..)
 export Batch (..), Table (..)
 export field, fields-list, fields-of, arrays-list, arrays-of, arr-children, child-fields, append
 export layout, layout-type, has-validity, offset-width, fixed-bytes, is-view, int-width, part-buf, array-buffers
@@ -123,7 +123,7 @@ data ArrowType
 
 -- | `atype` is the type of the values; for a dictionary-encoded field the
 -- arrays hold `dict`'s indices and the values live in the dictionary.
-data Field = { name: String, nullable: Bool, atype: ArrowType, dict: Option DictEncoding, meta: List Meta }
+data Field = { name: String, nullable: Bool, atype: ArrowType, dict: Option DictEncoding, metadata: List Meta }
 
 data Fields
   | FieldsEnd
@@ -135,7 +135,7 @@ data Fields
 -- dense union's offsets too; `sizes` a list view's sizes; `variadic` a view
 -- type's data buffers. `children` holds a nested array's child arrays, one per
 -- child field; `dict` a dictionary-encoded array's dictionary.
-data Array = {
+data ArrowArray = {
   kind: ArrowType, len: I64, nulls: I64,
   validity: Buf, offsets: Buf, values: Buf, sizes: Buf, variadic: List Buf,
   children: Arrays, dict: DictRef
@@ -143,7 +143,7 @@ data Array = {
 
 data Arrays
   | ArraysEnd
-  | ArraysCons Array Arrays
+  | ArraysCons ArrowArray Arrays
 
 -- | A dictionary: absent, or its chunks in order, which together are one
 -- array of values.
@@ -151,14 +151,14 @@ data DictRef
   | NoDict
   | DictChunks Arrays
 
-data Batch = { rows: I64, columns: List Array }
+data Batch = { rows: I64, columns: List ArrowArray }
 
 -- | `meta` is the schema's custom metadata.
-data Table = { schema: List Field, meta: List Meta, batches: List Batch }
+data Table = { schema: List Field, metadata: List Meta, batches: List Batch }
 
 -- | A plain field: not dictionary-encoded, no metadata.
 field: String -> Bool -> ArrowType -> Field
-field name nullable t = Field { name = name, nullable = nullable, atype = t, dict = None, meta = Nil }
+field name nullable t = Field { name = name, nullable = nullable, atype = t, dict = None, metadata = Nil }
 
 fields-list: Fields -> List Field
 fields-list fs = case fs of
@@ -170,15 +170,15 @@ fields-of fs = case fs of
   Nil -> FieldsEnd
   Cons f rest -> FieldsCons f (fields-of rest)
 
-arr-children: Array -> List Array
+arr-children: ArrowArray -> List ArrowArray
 arr-children a = arrays-list a.children
 
-arrays-list: Arrays -> List Array
+arrays-list: Arrays -> List ArrowArray
 arrays-list xs = case xs of
   ArraysEnd -> Nil
   ArraysCons a rest -> Cons a (arrays-list rest)
 
-arrays-of: List Array -> Arrays
+arrays-of: List ArrowArray -> Arrays
 arrays-of xs = case xs of
   Nil -> ArraysEnd
   Cons a rest -> ArraysCons a (arrays-of rest)
@@ -292,7 +292,7 @@ int-width t = case t of
   TInterval YearMonth -> Some (32, True)
   _ -> None
 
-part-buf: Array -> Part -> Buf
+part-buf: ArrowArray -> Part -> Buf
 part-buf a p = case p of
   PValidity -> a.validity
   POffsets -> a.offsets
@@ -300,7 +300,7 @@ part-buf a p = case p of
   PSizes -> a.sizes
 
 -- | The buffers IPC carries for this array, in the order the format lists them.
-array-buffers: Array -> List Buf
+array-buffers: ArrowArray -> List Buf
 array-buffers a = append (map (part-buf a) (layout a.kind)) a.variadic
 
 -- Reading -------------------------------------------------------------------
@@ -319,43 +319,43 @@ has-validity t = case layout t of
 
 -- | A union or run-end-encoded slot is valid here; its value's validity is
 -- its child's. A Null slot never is.
-arr-valid: Array -> I64 -> Bool
+arr-valid: ArrowArray -> I64 -> Bool
 arr-valid a i =
   if i < 0 || a.len <= i then False
-  else case a.kind of
-    TNull -> False
-    _ -> if eq-i64 a.nulls 0 || not (has-validity a.kind) then True else bit-at a.validity i
+    else case a.kind of
+      TNull -> False
+      _ -> if eq-i64 a.nulls 0 || not (has-validity a.kind) then True else bit-at a.validity i
 
 ok-option: forall e x. Result e x -> Option x
 ok-option r = case r of
   Err _ -> None
   Ok v -> Some v
 
-present: forall x. Array -> I64 -> Result ArrowError x -> Option x
+present: forall x. ArrowArray -> I64 -> Result ArrowError x -> Option x
 present a i r = if arr-valid a i then ok-option r else None
 
 -- | Sign-extend a `width`-bit value read as unsigned.
-extend: Bool -> I64 -> I64 -> I64
-extend signed width v =
+sign-extend: Bool -> I64 -> I64 -> I64
+sign-extend is-signed width v =
   let full = wrapping-shl-i64 1 (wrapping-i64-to-u32 width) in
   let half = wrapping-shr-i64 full 1 in
-  if signed && half <= v then wrapping-sub-i64 v full else v
+  if is-signed && half <= v then wrapping-sub-i64 v full else v
 
 -- | Integer `i` of a `width`-bit buffer. A uint64 above the I64 maximum wraps
 -- negative; callers that need the full range read `values` themselves.
 int-at: Buf -> I64 -> I64 -> Bool -> Result ArrowError I64
-int-at b i width signed =
+int-at b i width is-signed =
   let p = wrapping-mul-i64 i (wrapping-shr-i64 width 3) in
-  if eq-i64 width 8 then map-result (\v -> extend signed 8 (u8-to-i64 v)) (rd-u8 b p)
-  else if eq-i64 width 16 then map-result (\v -> extend signed 16 v) (rd-u16 b p)
-  else if eq-i64 width 32 then map-result (\v -> extend signed 32 (u32-to-i64 v)) (rd-u32 b p)
-  else rd-i64 b p
+  if eq-i64 width 8 then map-result (\v -> sign-extend is-signed 8 (u8-to-i64 v)) (rd-u8 b p)
+    else if eq-i64 width 16 then map-result (\v -> sign-extend is-signed 16 v) (rd-u16 b p)
+    else if eq-i64 width 32 then map-result (\v -> sign-extend is-signed 32 (u32-to-i64 v)) (rd-u32 b p)
+    else rd-i64 b p
 
 -- | Slot `i` of an integer-valued array: Int, Date, Time, Timestamp, Duration
 -- or a year-month Interval, in the type's own unit.
-arr-int: Array -> I64 -> Option I64
+arr-int: ArrowArray -> I64 -> Option I64
 arr-int a i = case int-width a.kind of
-  Some (width, signed) -> present a i (int-at a.values i width signed)
+  Some (width, is-signed) -> present a i (int-at a.values i width is-signed)
   None -> None
 
 -- | A binary16 value as a double: exact, as every half is a double.
@@ -366,12 +366,12 @@ half-to-f64 h =
   let m = bit-and-i64 h 1023 in
   let top = wrapping-shl-i64 sign 63 in
   if eq-i64 e 0 then
-    let mag = mul-f64 (i64-to-f64 m) (f64-from-bits 0x3E70000000000000) in
-    if eq-i64 sign 0 then mag else neg-f64 mag
-  else if eq-i64 e 31 then
-    f64-from-bits (wrapping-i64-to-u64 (bit-or-i64 top (bit-or-i64 (wrapping-shl-i64 2047 52) (wrapping-shl-i64 m 42))))
-  else
-    f64-from-bits (wrapping-i64-to-u64 (bit-or-i64 top (bit-or-i64 (wrapping-shl-i64 (wrapping-add-i64 e 1008) 52) (wrapping-shl-i64 m 42))))
+      let mag = mul-f64 (i64-to-f64 m) (f64-from-bits 0x3E70000000000000) in
+      if eq-i64 sign 0 then mag else neg-f64 mag
+    else if eq-i64 e 31 then
+      f64-from-bits (wrapping-i64-to-u64 (bit-or-i64 top (bit-or-i64 (wrapping-shl-i64 2047 52) (wrapping-shl-i64 m 42))))
+    else
+      f64-from-bits (wrapping-i64-to-u64 (bit-or-i64 top (bit-or-i64 (wrapping-shl-i64 (wrapping-add-i64 e 1008) 52) (wrapping-shl-i64 m 42))))
 
 -- | `x` shifted right by `shift`, rounded to nearest, ties to even.
 round-shift: I64 -> I64 -> I64
@@ -392,24 +392,24 @@ f64-to-half f =
   let m = bit-and-i64 b 0xFFFFFFFFFFFFF in
   let unbiased = wrapping-sub-i64 e 1023 in
   if eq-i64 e 2047 then bit-or-i64 sign (if eq-i64 m 0 then 0x7C00 else 0x7E00)
-  else if 15 < unbiased then bit-or-i64 sign 0x7C00
-  else if -14 <= unbiased then
-    let r = wrapping-add-i64 (wrapping-shl-i64 (wrapping-add-i64 unbiased 15) 10) (round-shift m 42) in
-    bit-or-i64 sign (if 0x7C00 <= r then 0x7C00 else r)
-  else
-    let shift = wrapping-add-i64 42 (wrapping-sub-i64 -14 unbiased) in
-    if 53 < shift then sign
-    else bit-or-i64 sign (round-shift (bit-or-i64 m 0x10000000000000) shift)
+    else if 15 < unbiased then bit-or-i64 sign 0x7C00
+    else if -14 <= unbiased then
+      let r = wrapping-add-i64 (wrapping-shl-i64 (wrapping-add-i64 unbiased 15) 10) (round-shift m 42) in
+      bit-or-i64 sign (if 0x7C00 <= r then 0x7C00 else r)
+    else
+      let shift = wrapping-add-i64 42 (wrapping-sub-i64 -14 unbiased) in
+      if 53 < shift then sign
+        else bit-or-i64 sign (round-shift (bit-or-i64 m 0x10000000000000) shift)
 
-arr-float: Array -> I64 -> Option F64
+arr-float: ArrowArray -> I64 -> Option F64
 arr-float a i = case a.kind of
   TFloat width ->
     if eq-i64 width 64 then present a i (map-result f64-from-bits (rd-u64 a.values (wrapping-mul-i64 8 i)))
-    else if eq-i64 width 32 then present a i (map-result (\v -> f32-to-f64 (f32-from-bits v)) (rd-u32 a.values (wrapping-mul-i64 4 i)))
-    else present a i (map-result half-to-f64 (rd-u16 a.values (wrapping-mul-i64 2 i)))
+      else if eq-i64 width 32 then present a i (map-result (\v -> f32-to-f64 (f32-from-bits v)) (rd-u32 a.values (wrapping-mul-i64 4 i)))
+      else present a i (map-result half-to-f64 (rd-u16 a.values (wrapping-mul-i64 2 i)))
   _ -> None
 
-arr-bool: Array -> I64 -> Option Bool
+arr-bool: ArrowArray -> I64 -> Option Bool
 arr-bool a i = case a.kind of
   TBool -> present a i (Ok (bit-at a.values i))
   _ -> None
@@ -417,25 +417,25 @@ arr-bool a i = case a.kind of
 -- | Slot `i` of a fixed-width array as a view of its bytes: how a decimal
 -- (a little-endian two's-complement integer of `scale` decimal places) or an
 -- interval is read.
-arr-fixed: Array -> I64 -> Option Buf
+arr-fixed: ArrowArray -> I64 -> Option Buf
 arr-fixed a i =
   let w = fixed-bytes a.kind in
   if eq-i64 w 0 then None else present a i (buf-slice a.values (wrapping-mul-i64 i w) w)
 
 -- | Offset `i` of an array with offsets, 32-bit or 64-bit as its type says.
-arr-offset: Array -> I64 -> Result ArrowError I64
+arr-offset: ArrowArray -> I64 -> Result ArrowError I64
 arr-offset a i =
   if eq-i64 (offset-width a.kind) 8 then rd-i64 a.offsets (wrapping-mul-i64 8 i)
-  else rd-i32 a.offsets (wrapping-mul-i64 4 i)
+    else rd-i32 a.offsets (wrapping-mul-i64 4 i)
 
 -- | Size `i` of a list view.
-view-size: Array -> I64 -> Result ArrowError I64
+view-size: ArrowArray -> I64 -> Result ArrowError I64
 view-size a i =
   if eq-i64 (offset-width a.kind) 8 then rd-i64 a.sizes (wrapping-mul-i64 8 i)
-  else rd-i32 a.sizes (wrapping-mul-i64 4 i)
+    else rd-i32 a.sizes (wrapping-mul-i64 4 i)
 
 -- | Where slot `i` of a list-like array lies in its child, as (start, end).
-slot-range: Array -> I64 -> Result ArrowError (I64, I64)
+slot-range: ArrowArray -> I64 -> Result ArrowError (I64, I64)
 slot-range a i = case a.kind of
   TFixedList _ size -> Ok (wrapping-mul-i64 i size, wrapping-mul-i64 (wrapping-add-i64 i 1) size)
   TListView _ -> view-range a i
@@ -445,7 +445,7 @@ slot-range a i = case a.kind of
     stop <-? arr-offset a (wrapping-add-i64 i 1)
     Ok (start, stop)
 
-view-range: Array -> I64 -> Result ArrowError (I64, I64)
+view-range: ArrowArray -> I64 -> Result ArrowError (I64, I64)
 view-range a i = do
   start <-? arr-offset a i
   size <-? view-size a i
@@ -453,7 +453,7 @@ view-range a i = do
 
 -- | The child range of slot `i` of a list, large list, list view, fixed-size
 -- list or map; `None` for a null slot or another type.
-arr-range: Array -> I64 -> Option (I64, I64)
+arr-range: ArrowArray -> I64 -> Option (I64, I64)
 arr-range a i = case a.kind of
   TList _ -> present a i (slot-range a i)
   TLargeList _ -> present a i (slot-range a i)
@@ -464,15 +464,15 @@ arr-range a i = case a.kind of
   _ -> None
 
 -- | Variadic buffer `k`.
-variadic-at: Array -> I64 -> Result ArrowError Buf
+variadic-at: ArrowArray -> I64 -> Result ArrowError Buf
 variadic-at a k =
   if k < 0 then Err (Malformed "negative view buffer index")
-  else case nth (nat-from-i64 k) a.variadic of
-    None -> Err (Malformed "view buffer index past the variadic buffers")
-    Some b -> Ok b
+    else case nth (nat-of k) a.variadic of
+      None -> Err (Malformed "view buffer index past the variadic buffers")
+      Some b -> Ok b
 
 -- | The bytes view `at` points to out of line: buffer index at +8, offset at +12.
-view-out: Array -> I64 -> I64 -> Result ArrowError Buf
+view-out: ArrowArray -> I64 -> I64 -> Result ArrowError Buf
 view-out a at n = do
   k <-? rd-i32 a.values (wrapping-add-i64 at 8)
   off <-? rd-i32 a.values (wrapping-add-i64 at 12)
@@ -482,22 +482,22 @@ view-out a at n = do
 -- | Value `i` of a view type. A 16-byte view starts with the length; up to 12
 -- bytes are inline after it, longer values are a 4-byte prefix, a buffer
 -- index and an offset.
-view-raw: Array -> I64 -> Result ArrowError Buf
+view-raw: ArrowArray -> I64 -> Result ArrowError Buf
 view-raw a i = do
   let at = wrapping-mul-i64 16 i
   n <-? rd-i32 a.values at
   if n <= 12 then buf-slice a.values (wrapping-add-i64 at 4) n else view-out a at n
 
 -- | The bytes of string or binary value `i`, as a view into the array.
-utf8-raw: Array -> I64 -> Result ArrowError Buf
+utf8-raw: ArrowArray -> I64 -> Result ArrowError Buf
 utf8-raw a i =
   if is-view a.kind then view-raw a i
-  else do
-    start <-? arr-offset a i
-    stop <-? arr-offset a (wrapping-add-i64 i 1)
-    buf-slice a.values start (wrapping-sub-i64 stop start)
+    else do
+      start <-? arr-offset a i
+      stop <-? arr-offset a (wrapping-add-i64 i 1)
+      buf-slice a.values start (wrapping-sub-i64 stop start)
 
-utf8-at: Array -> I64 -> Result ArrowError String
+utf8-at: ArrowArray -> I64 -> Result ArrowError String
 utf8-at a i = do
   raw <-? utf8-raw a i
   case string-from-bytes (buf-bytes raw) of
@@ -512,15 +512,15 @@ is-text t = case t of
   _ -> False
 
 -- | String `i` as a `String`, which copies its bytes out.
-arr-utf8: Array -> I64 -> Option String
+arr-utf8: ArrowArray -> I64 -> Option String
 arr-utf8 a i = if is-text a.kind then present a i (utf8-at a i) else None
 
 -- | String `i` as a view of its UTF-8 bytes, with no copy and no UTF-8 check.
-arr-utf8-raw: Array -> I64 -> Option Buf
+arr-utf8-raw: ArrowArray -> I64 -> Option Buf
 arr-utf8-raw a i = if is-text a.kind then present a i (utf8-raw a i) else None
 
 -- | Value `i` of any string or binary type, as a view of its bytes.
-arr-binary: Array -> I64 -> Option Buf
+arr-binary: ArrowArray -> I64 -> Option Buf
 arr-binary a i = case a.kind of
   TFixedBinary width -> present a i (buf-slice a.values (wrapping-mul-i64 i width) width)
   TBinary -> present a i (utf8-raw a i)
@@ -542,45 +542,45 @@ id-position ids tid k = case ids of
 
 -- | Slot `i` of a union as (child position, slot in that child): a sparse
 -- union's children are as long as it, a dense union's offsets say where.
-arr-union: Array -> I64 -> Option (I64, I64)
+arr-union: ArrowArray -> I64 -> Option (I64, I64)
 arr-union a i = case a.kind of
   TUnion mode ids _ ->
     if i < 0 || a.len <= i then None
-    else case (rd-u8 a.values i, mode) of
-      (Ok tid, Sparse) -> map-option (\p -> (p, i)) (union-position ids (extend True 8 (u8-to-i64 tid)))
-      (Ok tid, Dense) -> case (union-position ids (extend True 8 (u8-to-i64 tid)), rd-i32 a.offsets (wrapping-mul-i64 4 i)) of
-        (Some p, Ok off) -> Some (p, off)
+      else case (rd-u8 a.values i, mode) of
+        (Ok tid, Sparse) -> map-option (\p -> (p, i)) (union-position ids (sign-extend True 8 (u8-to-i64 tid)))
+        (Ok tid, Dense) -> case (union-position ids (sign-extend True 8 (u8-to-i64 tid)), rd-i32 a.offsets (wrapping-mul-i64 4 i)) of
+          (Some p, Ok off) -> Some (p, off)
+          _ -> None
         _ -> None
-      _ -> None
   _ -> None
 
 -- | The first run whose end passes `i`, searched in [lo, hi) of `ends`.
-run-search: Array -> I64 -> I64 -> I64 -> Nat -> Option I64
+run-search: ArrowArray -> I64 -> I64 -> I64 -> Nat -> Option I64
 run-search ends i lo hi fuel =
   if fuel == 0 || hi <= lo then (if lo < ends.len then Some lo else None)
-  else
-    let mid = wrapping-add-i64 lo (wrapping-shr-i64 (wrapping-sub-i64 hi lo) 1) in
-    case arr-int ends mid of
-      None -> None
-      Some e -> if i < e then run-search ends i lo mid (fuel - 1) else run-search ends i (wrapping-add-i64 mid 1) hi (fuel - 1)
+    else
+      let mid = wrapping-add-i64 lo (wrapping-shr-i64 (wrapping-sub-i64 hi lo) 1) in
+      case arr-int ends mid of
+        None -> None
+        Some e -> if i < e then run-search ends i lo mid (fuel - 1) else run-search ends i (wrapping-add-i64 mid 1) hi (fuel - 1)
 
 -- | Slot `i` of a run-end-encoded array as the index of its run, which is
 -- the slot of the values child holding it.
-arr-run: Array -> I64 -> Option I64
+arr-run: ArrowArray -> I64 -> Option I64
 arr-run a i = case (a.kind, arr-children a) of
   (TRunEnd _ _, Cons ends _) ->
     if i < 0 || a.len <= i then None else run-search ends i 0 ends.len 64
   _ -> None
 
 -- | Entry `k` of a dictionary held as chunks.
-chunk-slot: Arrays -> I64 -> Option (Array, I64)
+chunk-slot: Arrays -> I64 -> Option (ArrowArray, I64)
 chunk-slot cs k = case cs of
   ArraysEnd -> None
   ArraysCons c rest -> if k < c.len then Some (c, k) else chunk-slot rest (wrapping-sub-i64 k c.len)
 
 -- | Slot `i` of a dictionary-encoded array as the dictionary chunk and slot
 -- holding its value; `None` for a null slot or a bad index.
-arr-dict-slot: Array -> I64 -> Option (Array, I64)
+arr-dict-slot: ArrowArray -> I64 -> Option (ArrowArray, I64)
 arr-dict-slot a i = case a.dict of
   NoDict -> None
   DictChunks cs -> case arr-int a i of
@@ -590,11 +590,13 @@ arr-dict-slot a i = case a.dict of
 -- Dictionaries --------------------------------------------------------------
 
 plain-field: Field -> Field
-plain-field f = Field { name = f.name, nullable = f.nullable, atype = f.atype, dict = None, meta = f.meta }
+plain-field f = Field { name = f.name, nullable = f.nullable, atype = f.atype, dict = None, metadata = f.metadata }
 
 -- | Every dictionary-encoded field as (id, the field of its values), each
 -- field's after those within its values, so a dictionary comes after any it
--- depends on.
+-- depends on. It descends the type tree through `child-fields`, whose list the
+-- termination checker cannot follow, so it is marked as possibly diverging.
+#[diverges]
 dict-fields: List Field -> List (I64, Field)
 dict-fields fs = foldr (\f acc ->
     let inner = dict-fields (child-fields f.atype) in
@@ -603,26 +605,28 @@ dict-fields fs = foldr (\f acc ->
       None -> append inner acc) Nil fs
 
 -- | Each dictionary read so far: its id and its chunks in order.
-data Dicts = { known: List (I64, List Array) }
+data Dicts = { known: List (I64, List ArrowArray) }
 
-with-dict: Array -> DictRef -> Array
-with-dict a d = Array { kind = a.kind, len = a.len, nulls = a.nulls, validity = a.validity, offsets = a.offsets,
+with-dict: ArrowArray -> DictRef -> ArrowArray
+with-dict a d = ArrowArray { kind = a.kind, len = a.len, nulls = a.nulls, validity = a.validity, offsets = a.offsets,
                         values = a.values, sizes = a.sizes, variadic = a.variadic, children = a.children, dict = d }
 
-with-children: Array -> List Array -> Array
-with-children a kids = Array { kind = a.kind, len = a.len, nulls = a.nulls, validity = a.validity, offsets = a.offsets,
+with-children: ArrowArray -> List ArrowArray -> ArrowArray
+with-children a kids = ArrowArray { kind = a.kind, len = a.len, nulls = a.nulls, validity = a.validity, offsets = a.offsets,
                                values = a.values, sizes = a.sizes, variadic = a.variadic, children = arrays-of kids, dict = a.dict }
 
 -- | Every valid index lies within a dictionary of `size` entries.
-check-indices: Array -> I64 -> Result ArrowError Unit
+check-indices: ArrowArray -> I64 -> Result ArrowError Unit
 check-indices a size = each-slot a.len (\i ->
   if not (arr-valid a i) then Ok ()
-  else case arr-int a i of
-    Some k -> if 0 <= k && k < size then Ok () else Err (Malformed "dictionary index out of range")
-    None -> Err (Malformed "dictionary index unreadable"))
+    else case arr-int a i of
+      Some k -> if 0 <= k && k < size then Ok () else Err (Malformed "dictionary index out of range")
+      None -> Err (Malformed "dictionary index unreadable"))
 
 -- | Give each dictionary-encoded array within `a` its dictionary.
-attach: Dicts -> Field -> Array -> Result ArrowError Array
+-- Recursion over the nested tree, which the termination checker cannot follow.
+#[diverges]
+attach: Dicts -> Field -> ArrowArray -> Result ArrowError ArrowArray
 attach ds f a = case f.dict of
   Some d -> case id-lookup d.dict-id ds.known of
     None -> Err (Malformed (string-concat "no dictionary with id " (i64-text d.dict-id)))
@@ -635,7 +639,9 @@ attach ds f a = case f.dict of
       attached <-? attach-all ds kids (arr-children a) Nil
       Ok (with-children a attached)
 
-attach-all: Dicts -> List Field -> List Array -> List Array -> Result ArrowError (List Array)
+-- Recursion over the nested tree, which the termination checker cannot follow.
+#[diverges]
+attach-all: Dicts -> List Field -> List ArrowArray -> List ArrowArray -> Result ArrowError (List ArrowArray)
 attach-all ds fields arrays acc = case (fields, arrays) of
   (Cons f fs, Cons a as-rest) -> case attach ds f a of
     Err e -> Err e
@@ -643,7 +649,7 @@ attach-all ds fields arrays acc = case (fields, arrays) of
   _ -> Ok (reverse acc)
 
 -- | Add a dictionary batch: a first batch for its id, or a delta to one.
-add-dict: Dicts -> I64 -> Bool -> Array -> Result ArrowError Dicts
+add-dict: Dicts -> I64 -> Bool -> ArrowArray -> Result ArrowError Dicts
 add-dict ds did delta a = case (id-lookup did ds.known, delta) of
   (None, False) -> Ok (Dicts { known = append ds.known [(did, [a])] })
   (None, True) -> Err (Malformed "delta for a dictionary not yet read")
@@ -652,14 +658,14 @@ add-dict ds did delta a = case (id-lookup did ds.known, delta) of
 
 -- | `f i` for each slot i of [0, n), stopping at the first error.
 each-slot: I64 -> (I64 -> Result ArrowError Unit) -> Result ArrowError Unit
-each-slot n f = slots-from (if 0 <= n then nat-from-i64 n else 0) 0 f
+each-slot n f = slots-from (nat-of n) 0 f
 
 slots-from: Nat -> I64 -> (I64 -> Result ArrowError Unit) -> Result ArrowError Unit
 slots-from k i f =
   if k == 0 then Ok ()
-  else case f i of
-    Err e -> Err e
-    Ok _ -> slots-from (k - 1) (wrapping-add-i64 i 1) f
+    else case f i of
+      Err e -> Err e
+      Ok _ -> slots-from (k - 1) (wrapping-add-i64 i 1) f
 
 id-lookup: forall v. I64 -> List (I64, v) -> Option v
 id-lookup k xs = case xs of
@@ -675,7 +681,7 @@ pack-bits xs bb acc k = case xs of
   Cons x rest ->
     let acc2 = if x then bit-or-u32 acc (wrapping-shl-u32 1 k) else acc in
     if eq-u32 k 7 then pack-bits rest (bb-push-u8 bb (wrapping-u32-to-u8 acc2)) 0 0
-    else pack-bits rest bb acc2 (wrapping-add-u32 k 1)
+      else pack-bits rest bb acc2 (wrapping-add-u32 k 1)
 
 bitmap: List Bool -> Bytes
 bitmap bs = pack-bits bs (bb-with-capacity 8) 0 0
@@ -686,7 +692,7 @@ none = buf-of (bytes-new 0)
 -- | An array from its parts. `valid` gives each slot's validity, or is
 -- `None` for a layout without a bitmap (Null, Union, RunEndEncoded); a Null
 -- array's slots are all null.
-arr-build: ArrowType -> I64 -> Option (List Bool) -> Bytes -> Bytes -> Bytes -> List Bytes -> List Array -> DictRef -> Array
+arr-build: ArrowType -> I64 -> Option (List Bool) -> Bytes -> Bytes -> Bytes -> List Bytes -> List ArrowArray -> DictRef -> ArrowArray
 arr-build kind len valid offsets values sizes variadic kids dict =
   let nulls = case (kind, valid) of
         (TNull, _) -> len
@@ -697,7 +703,7 @@ arr-build kind len valid offsets values sizes variadic kids dict =
         Some vs -> if eq-i64 nulls 0 then none else buf-of (bitmap vs)
         None -> none
   in
-  Array { kind = kind, len = len, nulls = nulls, validity = vbuf,
+  ArrowArray { kind = kind, len = len, nulls = nulls, validity = vbuf,
           offsets = buf-of offsets, values = buf-of values, sizes = buf-of sizes,
           variadic = map buf-of variadic, children = arrays-of kids, dict = dict }
 
@@ -709,13 +715,13 @@ push-ints xs bb = case xs of
   Nil -> bb
   Cons x rest -> push-ints rest (bb-push-u64-le bb (wrapping-i64-to-u64 (from-option 0 x)))
 
-arr-from-ints: List (Option I64) -> Array
+arr-from-ints: List (Option I64) -> ArrowArray
 arr-from-ints xs =
   let n = count-i64 xs in
   arr-build (TInt 64 True) n (slots-valid xs) (bytes-new 0) (bb-finish (push-ints xs (bb-with-capacity (wrapping-mul-i64 8 n))))
     (bytes-new 0) Nil Nil NoDict
 
-arr-from-bools: List (Option Bool) -> Array
+arr-from-bools: List (Option Bool) -> ArrowArray
 arr-from-bools xs =
   arr-build TBool (count-i64 xs) (slots-valid xs) (bytes-new 0) (bitmap (map (from-option False) xs)) (bytes-new 0) Nil Nil NoDict
 
@@ -726,7 +732,7 @@ push-offsets raws at bb = case raws of
     let next = wrapping-add-i64 at (bytes-len-i64 r) in
     push-offsets rest next (bb-push-u32-le bb (wrapping-i64-to-u32 next))
 
-arr-from-strings: List (Option String) -> Array
+arr-from-strings: List (Option String) -> ArrowArray
 arr-from-strings xs =
   let raws = map (\x -> string-to-bytes (from-option "" x)) xs in
   let n = count-i64 xs in
@@ -735,7 +741,7 @@ arr-from-strings xs =
 
 -- Using ---------------------------------------------------------------------
 
-table-column: Table -> Nat -> Nat -> Option Array
+table-column: Table -> Nat -> Nat -> Option ArrowArray
 table-column t batch col = case nth batch t.batches of
   None -> None
   Some b -> nth col b.columns
@@ -744,13 +750,13 @@ table-rows: Table -> I64
 table-rows t = foldr (\b acc -> wrapping-add-i64 b.rows acc) 0 t.batches
 
 -- | Add slots i, i+1, ... (k of them) to `acc`, counting a null as zero.
-sum-ints: Array -> Nat -> I64 -> I64 -> I64
+sum-ints: ArrowArray -> Nat -> I64 -> I64 -> I64
 sum-ints a k i acc =
   if k == 0 then acc
-  else sum-ints a (k - 1) (wrapping-add-i64 i 1) (wrapping-add-i64 acc (from-option 0 (arr-int a i)))
+    else sum-ints a (k - 1) (wrapping-add-i64 i 1) (wrapping-add-i64 acc (from-option 0 (arr-int a i)))
 
-array-sum: Array -> I64
-array-sum a = sum-ints a (if 0 <= a.len then nat-from-i64 a.len else 0) 0 0
+array-sum: ArrowArray -> I64
+array-sum a = sum-ints a (nat-of a.len) 0 0
 
 -- | The sum of the non-null values of integer column `col` across every batch.
 column-sum: Table -> Nat -> I64

@@ -31,7 +31,7 @@ sample =
       names = arr-from-strings [Some "alpha", None, Some "gamma", Some "δelta"]
       flags = arr-from-bools [Some True, Some False, Some True, None]
       batch = Batch { rows = 4, columns = [ids, names, flags] }
-  in Table { schema = [id-field, name-field, flag-field], meta = Nil, batches = [batch] }
+  in Table { schema = [id-field, name-field, flag-field], metadata = Nil, batches = [batch] }
 
 -- | 0 when the names column holds what `sample` put in.
 names-code: Table -> Int
@@ -39,9 +39,9 @@ names-code t = case table-column t 0 1 of
   None -> 3
   Some names ->
     if from-option "" (arr-utf8 names 0) == "alpha"
-       && is-none (arr-utf8 names 1)
-       && from-option "" (arr-utf8 names 3) == "δelta"
-    then 0 else 3
+         && is-none (arr-utf8 names 1)
+         && from-option "" (arr-utf8 names 3) == "δelta"
+      then 0 else 3
 
 round-trip-code: Int
 round-trip-code =
@@ -50,8 +50,8 @@ round-trip-code =
     Err _ -> 1
     Ok back ->
       if not (ipc-write back == first) then 2
-      else if not (eq-i64 (column-sum back 0) 60 && eq-i64 (table-rows back) 4) then 3
-      else names-code back
+        else if not (eq-i64 (column-sum back 0) 60 && eq-i64 (table-rows back) 4) then 3
+        else names-code back
 
 save: Bytes -> [IO r] Int
 save bytes = do
@@ -69,8 +69,8 @@ check-mapped expected r = case r of
   Err _ -> 4
   Ok back ->
     if not (ipc-write back == expected) then 5
-    else if not (eq-i64 (column-sum back 0) 60 && eq-i64 (table-rows back) 4) then 6
-    else names-code back
+      else if not (eq-i64 (column-sum back 0) 60 && eq-i64 (table-rows back) 4) then 6
+      else names-code back
 
 -- | Map the file `save` wrote and check it in place. The table read from the
 -- mapping holds it open; it is unmapped when the table is dropped.

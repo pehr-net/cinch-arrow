@@ -73,7 +73,7 @@ map-fd fd size = do
   addr <- sys-mmap 0 size prot-read map-private fd 0
   closed <- sys-close fd
   if is-errno addr then Err (OsError "mmap" (wrapping-sub-i64 0 addr))
-  else Ok (buf-mapped (managed-new (Mapping { maddr = addr, msize = size }) release) size)
+    else Ok (buf-mapped (managed-new (Mapping { maddr = addr, msize = size }) release) size)
 
 close-with: I64 -> ArrowError -> [IO r] Result ArrowError Buf
 close-with fd e = do

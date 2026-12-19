@@ -69,8 +69,8 @@ fb-field t k = do
 vt-entry: FbTable -> I64 -> I64 -> I64 -> Result ArrowError (Option I64)
 vt-entry t vt entry vlen =
   if vlen < wrapping-add-i64 entry 2 then Ok None
-  else map-result (\o -> if eq-i64 o 0 then None else Some (wrapping-add-i64 t.tpos o))
-         (rd-u16 t.tbuf (wrapping-add-i64 vt entry))
+    else map-result (\o -> if eq-i64 o 0 then None else Some (wrapping-add-i64 t.tpos o))
+           (rd-u16 t.tbuf (wrapping-add-i64 vt entry))
 
 fb-scalar: FbTable -> I64 -> I64 -> (Buf -> I64 -> Result ArrowError I64) -> Result ArrowError I64
 fb-scalar t k d rd = do

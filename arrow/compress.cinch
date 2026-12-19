@@ -39,7 +39,6 @@ export decode-scan, ipc-read-compressed, ipc-read-buf-compressed
 -- | cinch_arrow_decompress(codec, src, src_len, dst, dst_len): decode
 -- `src_len` bytes at `src` into exactly `dst_len` bytes at `dst`. Codec 0 is an
 -- LZ4 frame, 1 Zstandard. Returns 0, or a negative code (`codec-error`).
-#[diverges]
 foreign import ccall "cinch_arrow_decompress" raw-decompress: U32 -> I64 -> I64 -> I64 -> I64 -> [Foreign Codec] I64
 
 codec-code: Codec -> U32
@@ -51,10 +50,10 @@ codec-code c = case c of
 codec-error: I64 -> ArrowError
 codec-error r =
   if eq-i64 r (wrapping-sub-i64 0 1) then Unsupported "compression codec unknown to the codecs library"
-  else if eq-i64 r (wrapping-sub-i64 0 2) then Malformed "bad argument to the codecs library"
-  else if eq-i64 r (wrapping-sub-i64 0 4) then Malformed "compressed buffer shorter than its stated length"
-  else if eq-i64 r (wrapping-sub-i64 0 5) then Malformed "compressed buffer longer than its stated length"
-  else Malformed "compressed buffer does not decode"
+    else if eq-i64 r (wrapping-sub-i64 0 2) then Malformed "bad argument to the codecs library"
+    else if eq-i64 r (wrapping-sub-i64 0 4) then Malformed "compressed buffer shorter than its stated length"
+    else if eq-i64 r (wrapping-sub-i64 0 5) then Malformed "compressed buffer longer than its stated length"
+    else Malformed "compressed buffer does not decode"
 
 -- | The uncompressed-length prefix that marks a buffer stored as it is.
 stored-as-is: I64
@@ -67,7 +66,7 @@ decompress: Codec -> Buf -> I64 -> [Foreign Codec] Result ArrowError Buf
 decompress codec src n = do
   let held = buf-pinned src
   let (owner, start) = held
-  let out = bytes-new (nat-from-i64 n)
+  let out = bytes-new (nat-of n)
   r <- raw-decompress (codec-code codec) (wrapping-add-i64 (bytes-data owner) start) (buf-len src) (bytes-data out) n
   if eq-i64 r 0 && 0 <= bytes-len-i64 owner then Ok (buf-of out) else Err (codec-error r)
 
@@ -76,14 +75,14 @@ decompress codec src n = do
 decode-buf: Codec -> Buf -> [Foreign Codec] Result ArrowError Buf
 decode-buf codec b =
   if eq-i64 (buf-len b) 0 then Ok b
-  else case rd-i64 b 0 of
-    Err e -> Err e
-    Ok n -> case buf-slice b 8 (wrapping-sub-i64 (buf-len b) 8) of
+    else case rd-i64 b 0 of
       Err e -> Err e
-      Ok rest ->
-        if eq-i64 n stored-as-is then Ok rest
-        else if n < 0 then Err (Malformed "negative uncompressed buffer length")
-        else decompress codec rest n
+      Ok n -> case buf-slice b 8 (wrapping-sub-i64 (buf-len b) 8) of
+        Err e -> Err e
+        Ok rest ->
+          if eq-i64 n stored-as-is then Ok rest
+            else if n < 0 then Err (Malformed "negative uncompressed buffer length")
+            else decompress codec rest n
 
 decode-bufs: Codec -> List Buf -> List Buf -> [Foreign Codec] Result ArrowError (List Buf)
 decode-bufs codec bufs acc = case bufs of

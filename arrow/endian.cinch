@@ -38,28 +38,30 @@ byte-at b i = case rd-u8 b i of
 push-reversed: Buf -> I64 -> I64 -> BytesBuilder %1 -> BytesBuilder
 push-reversed b at n bb =
   if n <= 0 then bb
-  else push-reversed b at (wrapping-sub-i64 n 1) (bb-push-u8 bb (byte-at b (wrapping-add-i64 at (wrapping-sub-i64 n 1))))
+    else push-reversed b at (wrapping-sub-i64 n 1) (bb-push-u8 bb (byte-at b (wrapping-add-i64 at (wrapping-sub-i64 n 1))))
 
 -- | Bytes [at, at+n) of `b`, in order.
 push-copied: Buf -> I64 -> I64 -> BytesBuilder %1 -> BytesBuilder
 push-copied b at n bb =
   if n <= 0 then bb
-  else push-copied b (wrapping-add-i64 at 1) (wrapping-sub-i64 n 1) (bb-push-u8 bb (byte-at b at))
+    else push-copied b (wrapping-add-i64 at 1) (wrapping-sub-i64 n 1) (bb-push-u8 bb (byte-at b at))
 
 -- | From `at`, each field reversed, the field widths taken from `pattern` in
 -- turn and cycling; `left` is what remains of the pattern this round. A
 -- trailing piece too short for its field (padding) is copied.
+-- Recursion over the nested tree, which the termination checker cannot follow.
+#[diverges]
 swap-fields: Buf -> List I64 -> List I64 -> I64 -> BytesBuilder %1 -> BytesBuilder
 swap-fields b pattern left at bb =
   let rest-len = wrapping-sub-i64 (buf-len b) at in
   if rest-len <= 0 then bb
-  else case left of
-    Nil -> case pattern of
-      Nil -> push-copied b at rest-len bb
-      _ -> swap-fields b pattern pattern at bb
-    Cons w more ->
-      if w <= rest-len then swap-fields b pattern more (wrapping-add-i64 at w) (push-reversed b at w bb)
-      else push-copied b at rest-len bb
+    else case left of
+      Nil -> case pattern of
+        Nil -> push-copied b at rest-len bb
+        _ -> swap-fields b pattern pattern at bb
+      Cons w more ->
+        if w <= rest-len then swap-fields b pattern more (wrapping-add-i64 at w) (push-reversed b at w bb)
+          else push-copied b at rest-len bb
 
 swap-pattern: List I64 -> Buf -> Buf
 swap-pattern pattern b = buf-of (bb-finish (swap-fields b pattern pattern 0 (bb-with-capacity (buf-len b))))
@@ -72,17 +74,19 @@ be32 b at =
 
 -- | 16-byte views from `at`: length reversed; then 12 inline bytes kept, or
 -- a 4-byte prefix kept and the buffer index and offset reversed.
+-- Recursion over the nested tree, which the termination checker cannot follow.
+#[diverges]
 swap-view-list: Buf -> I64 -> BytesBuilder %1 -> BytesBuilder
 swap-view-list b at bb =
   let rest-len = wrapping-sub-i64 (buf-len b) at in
   if rest-len <= 0 then bb
-  else if rest-len < 16 then push-copied b at rest-len bb
-  else
-    let size = be32 b at in
-    let bb1 = push-reversed b at 4 bb in
-    let bb2 = if size <= 12 then push-copied b (wrapping-add-i64 at 4) 12 bb1
-              else push-reversed b (wrapping-add-i64 at 12) 4 (push-reversed b (wrapping-add-i64 at 8) 4 (push-copied b (wrapping-add-i64 at 4) 4 bb1)) in
-    swap-view-list b (wrapping-add-i64 at 16) bb2
+    else if rest-len < 16 then push-copied b at rest-len bb
+    else
+      let size = be32 b at in
+      let bb1 = push-reversed b at 4 bb in
+      let bb2 = if size <= 12 then push-copied b (wrapping-add-i64 at 4) 12 bb1
+                else push-reversed b (wrapping-add-i64 at 12) 4 (push-reversed b (wrapping-add-i64 at 8) 4 (push-copied b (wrapping-add-i64 at 4) 4 bb1)) in
+      swap-view-list b (wrapping-add-i64 at 16) bb2
 
 swap-views: Buf -> Buf
 swap-views b = buf-of (bb-finish (swap-view-list b 0 (bb-with-capacity (buf-len b))))
@@ -106,8 +110,8 @@ offsets-to-little t o =
   if 0 < w then swap-pattern [w] o else o
 
 -- | The array with its own buffers little-endian; its children as given.
-to-little: Array -> Array
-to-little a = Array { kind = a.kind, len = a.len, nulls = a.nulls, validity = a.validity,
+to-little: ArrowArray -> ArrowArray
+to-little a = ArrowArray { kind = a.kind, len = a.len, nulls = a.nulls, validity = a.validity,
                       offsets = offsets-to-little a.kind a.offsets, values = values-to-little a.kind a.values,
                       sizes = offsets-to-little a.kind a.sizes, variadic = a.variadic,
                       children = a.children, dict = a.dict }

@@ -51,7 +51,7 @@ after: String -> String -> Option String
 after prefix s =
   let n = bytes-len (string-to-bytes prefix) in
   let m = bytes-len (string-to-bytes s) in
-  case string-substring-index s prefix of
+  case string-substring-index prefix s of
     Some i -> if i == 0 then Some (string-slice-bytes s n m) else None
     None -> None
 
@@ -130,19 +130,19 @@ validate a = do
 run: Args -> [IO r, Foreign Codec] Int
 run a =
   if a.mode == "JSON_TO_ARROW" then json-to-arrow a
-  else if a.mode == "VALIDATE" then validate a
-  else do
-    _ <- say (string-concat "unsupported mode: " a.mode)
-    64
+    else if a.mode == "VALIDATE" then validate a
+    else do
+      _ <- say (string-concat "unsupported mode: " a.mode)
+      64
 
-main: [IO r, Foreign Codec] Int
+main: [Foreign Codec, IO] Int
 main = do
-  words <- process-args ()
+  words <- process-args
   case words of
     Err _ -> 64
     Ok ws ->
       let a = foldl take-arg (Args { json = "", arrow = "", mode = "" }) ws in
       if a.json == "" || a.arrow == "" then do
-        _ <- say "usage: json-integration-test --json=PATH --arrow=PATH --mode=JSON_TO_ARROW|VALIDATE"
-        64
-      else run a
+          _ <- say "usage: json-integration-test --json=PATH --arrow=PATH --mode=JSON_TO_ARROW|VALIDATE"
+          64
+        else run a

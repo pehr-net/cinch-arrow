@@ -94,15 +94,15 @@ refuse-if: Bool -> ArrowError -> Result ArrowError Unit
 refuse-if bad e = if bad then Err e else Ok ()
 
 to-nat: I64 -> Nat
-to-nat x = if 0 <= x then nat-from-i64 x else 0
+to-nat x = nat-of x
 
 -- | `f i, f (i+1), ...`, k calls, stopping at the first error.
 read-n: forall a. Nat -> I64 -> (I64 -> Result ArrowError a) -> List a -> Result ArrowError (List a)
 read-n k i f acc =
   if k == 0 then Ok (reverse acc)
-  else case f i of
-    Err e -> Err e
-    Ok x -> read-n (k - 1) (wrapping-add-i64 i 1) f (Cons x acc)
+    else case f i of
+      Err e -> Err e
+      Ok x -> read-n (k - 1) (wrapping-add-i64 i 1) f (Cons x acc)
 
 -- | A vector of 32-bit integers in table `t` at field `k`.
 read-i32s: FbTable -> I64 -> Result ArrowError (List I64)
@@ -119,25 +119,25 @@ read-i64s t k = do
 -- Reading the schema --------------------------------------------------------
 
 int-type: I64 -> Bool -> Result ArrowError ArrowType
-int-type width signed =
-  if eq-i64 width 8 || eq-i64 width 16 || eq-i64 width 32 || eq-i64 width 64 then Ok (TInt width signed)
-  else Err (Malformed (string-concat "int width " (i64-text width)))
+int-type width is-signed =
+  if eq-i64 width 8 || eq-i64 width 16 || eq-i64 width 32 || eq-i64 width 64 then Ok (TInt width is-signed)
+    else Err (Malformed (string-concat "int width " (i64-text width)))
 
 -- | Int: bitWidth 0, is_signed 1.
 read-int-type: FbTable -> Result ArrowError ArrowType
 read-int-type tb = do
   width <-? fb-i32 tb 0 0
-  signed <-? fb-bool tb 1 False
-  int-type width signed
+  is-signed <-? fb-bool tb 1 False
+  int-type width is-signed
 
 -- | FloatingPoint: precision 0, HALF 0 (the default), SINGLE 1, DOUBLE 2.
 read-float-type: FbTable -> Result ArrowError ArrowType
 read-float-type tb = do
   precision <-? fb-u16 tb 0 0
   if eq-i64 precision 0 then Ok (TFloat 16)
-  else if eq-i64 precision 1 then Ok (TFloat 32)
-  else if eq-i64 precision 2 then Ok (TFloat 64)
-  else Err (Malformed "float precision")
+    else if eq-i64 precision 1 then Ok (TFloat 32)
+    else if eq-i64 precision 2 then Ok (TFloat 64)
+    else Err (Malformed "float precision")
 
 with-table: forall a. String -> Option FbTable -> (FbTable -> Result ArrowError a) -> Result ArrowError a
 with-table what o f = case o of
@@ -148,10 +148,10 @@ with-table what o f = case o of
 time-unit: I64 -> Result ArrowError TimeUnit
 time-unit u =
   if eq-i64 u 0 then Ok Second
-  else if eq-i64 u 1 then Ok Milli
-  else if eq-i64 u 2 then Ok Micro
-  else if eq-i64 u 3 then Ok Nano
-  else Err (Malformed "time unit")
+    else if eq-i64 u 1 then Ok Milli
+    else if eq-i64 u 2 then Ok Micro
+    else if eq-i64 u 3 then Ok Nano
+    else Err (Malformed "time unit")
 
 -- | Decimal: precision 0, scale 1, bitWidth 2 (default 128).
 read-decimal: FbTable -> Result ArrowError ArrowType
@@ -160,7 +160,7 @@ read-decimal tb = do
   scale <-? fb-i32 tb 1 0
   width <-? fb-i32 tb 2 128
   if eq-i64 width 32 || eq-i64 width 64 || eq-i64 width 128 || eq-i64 width 256 then Ok (TDecimal width precision scale)
-  else Err (Malformed "decimal width")
+    else Err (Malformed "decimal width")
 
 -- | Date: unit 0, DAY 0 (32-bit) or MILLISECOND 1 (64-bit, the default).
 read-date: FbTable -> Result ArrowError ArrowType
@@ -191,9 +191,9 @@ read-interval: FbTable -> Result ArrowError ArrowType
 read-interval tb = do
   code <-? fb-u16 tb 0 0
   if eq-i64 code 0 then Ok (TInterval YearMonth)
-  else if eq-i64 code 1 then Ok (TInterval DayTime)
-  else if eq-i64 code 2 then Ok (TInterval MonthDayNano)
-  else Err (Malformed "interval unit")
+    else if eq-i64 code 1 then Ok (TInterval DayTime)
+    else if eq-i64 code 2 then Ok (TInterval MonthDayNano)
+    else Err (Malformed "interval unit")
 
 -- | Duration: unit 0 (default MILLISECOND).
 read-duration: FbTable -> Result ArrowError ArrowType
@@ -266,8 +266,8 @@ read-run-end kids = case kids of
   Cons ends (Cons vals Nil) -> case ends.atype of
     TInt w True ->
       if ends.nullable || eq-i64 w 8 then Err (Malformed "run ends must be non-nullable 16, 32 or 64-bit")
-      else Ok (TRunEnd ends vals)
-    _ -> Err (Malformed "run ends must be signed integers")
+        else Ok (TRunEnd ends vals)
+    _ -> Err (Malformed "run ends must be is-signed integers")
   _ -> Err (Malformed "RunEndEncoded needs two children")
 
 -- | Type union tags from Schema.fbs: Null 1, Int 2, FloatingPoint 3, Binary 4,
@@ -279,32 +279,32 @@ read-run-end kids = case kids of
 read-type: I64 -> Option FbTable -> List Field -> Result ArrowError ArrowType
 read-type tag t kids =
   if eq-i64 tag 1 then Ok TNull
-  else if eq-i64 tag 2 then with-table "Int type" t read-int-type
-  else if eq-i64 tag 3 then with-table "FloatingPoint type" t read-float-type
-  else if eq-i64 tag 4 then Ok TBinary
-  else if eq-i64 tag 5 then Ok TUtf8
-  else if eq-i64 tag 6 then Ok TBool
-  else if eq-i64 tag 7 then with-table "Decimal type" t read-decimal
-  else if eq-i64 tag 8 then with-table "Date type" t read-date
-  else if eq-i64 tag 9 then with-table "Time type" t read-time
-  else if eq-i64 tag 10 then with-table "Timestamp type" t read-timestamp
-  else if eq-i64 tag 11 then with-table "Interval type" t read-interval
-  else if eq-i64 tag 12 then map-result TList (only-child "List" kids)
-  else if eq-i64 tag 13 then Ok (TStruct (fields-of kids))
-  else if eq-i64 tag 14 then with-table "Union type" t (read-union kids)
-  else if eq-i64 tag 15 then with-table "FixedSizeBinary type" t read-fixed-type
-  else if eq-i64 tag 16 then with-table "FixedSizeList type" t (read-fixed-list kids)
-  else if eq-i64 tag 17 then with-table "Map type" t (read-map kids)
-  else if eq-i64 tag 18 then with-table "Duration type" t read-duration
-  else if eq-i64 tag 19 then Ok TLargeBinary
-  else if eq-i64 tag 20 then Ok TLargeUtf8
-  else if eq-i64 tag 21 then map-result TLargeList (only-child "LargeList" kids)
-  else if eq-i64 tag 22 then read-run-end kids
-  else if eq-i64 tag 23 then Ok TBinaryView
-  else if eq-i64 tag 24 then Ok TUtf8View
-  else if eq-i64 tag 25 then map-result TListView (only-child "ListView" kids)
-  else if eq-i64 tag 26 then map-result TLargeListView (only-child "LargeListView" kids)
-  else Err (Unsupported (string-concat "type id " (i64-text tag)))
+    else if eq-i64 tag 2 then with-table "Int type" t read-int-type
+    else if eq-i64 tag 3 then with-table "FloatingPoint type" t read-float-type
+    else if eq-i64 tag 4 then Ok TBinary
+    else if eq-i64 tag 5 then Ok TUtf8
+    else if eq-i64 tag 6 then Ok TBool
+    else if eq-i64 tag 7 then with-table "Decimal type" t read-decimal
+    else if eq-i64 tag 8 then with-table "Date type" t read-date
+    else if eq-i64 tag 9 then with-table "Time type" t read-time
+    else if eq-i64 tag 10 then with-table "Timestamp type" t read-timestamp
+    else if eq-i64 tag 11 then with-table "Interval type" t read-interval
+    else if eq-i64 tag 12 then map-result TList (only-child "List" kids)
+    else if eq-i64 tag 13 then Ok (TStruct (fields-of kids))
+    else if eq-i64 tag 14 then with-table "Union type" t (read-union kids)
+    else if eq-i64 tag 15 then with-table "FixedSizeBinary type" t read-fixed-type
+    else if eq-i64 tag 16 then with-table "FixedSizeList type" t (read-fixed-list kids)
+    else if eq-i64 tag 17 then with-table "Map type" t (read-map kids)
+    else if eq-i64 tag 18 then with-table "Duration type" t read-duration
+    else if eq-i64 tag 19 then Ok TLargeBinary
+    else if eq-i64 tag 20 then Ok TLargeUtf8
+    else if eq-i64 tag 21 then map-result TLargeList (only-child "LargeList" kids)
+    else if eq-i64 tag 22 then read-run-end kids
+    else if eq-i64 tag 23 then Ok TBinaryView
+    else if eq-i64 tag 24 then Ok TUtf8View
+    else if eq-i64 tag 25 then map-result TListView (only-child "ListView" kids)
+    else if eq-i64 tag 26 then map-result TLargeListView (only-child "LargeListView" kids)
+    else Err (Unsupported (string-concat "type id " (i64-text tag)))
 
 -- | A type without children must have none, so a file cannot hide arrays
 -- the reader would skip.
@@ -361,9 +361,11 @@ read-field f = do
   ty <-? read-type tag type-table kids
   fit <-? kids-fit ty kids
   dict <-? read-dict-encoding dictionary
-  meta <-? read-meta f 6
-  Ok (Field { name = from-option "" name, nullable = nullable, atype = ty, dict = dict, meta = meta })
+  metadata <-? read-meta f 6
+  Ok (Field { name = from-option "" name, nullable = nullable, atype = ty, dict = dict, metadata = metadata })
 
+-- Recursion over the nested tree, which the termination checker cannot follow.
+#[diverges]
 field-at: Buf -> I64 -> I64 -> Result ArrowError Field
 field-at b start i = do
   ft <-? fb-vec-table b start i
@@ -378,8 +380,8 @@ read-schema s = do
   fields <-? fb-vector s 1
   let (count, start) = fields
   fs <-? read-n (to-nat count) 0 (field-at s.tbuf start) Nil
-  meta <-? read-meta s 2
-  Ok (fs, meta, eq-i64 endianness 1)
+  metadata <-? read-meta s 2
+  Ok (fs, metadata, eq-i64 endianness 1)
 
 -- Reading arrays ------------------------------------------------------------
 
@@ -400,19 +402,19 @@ is-union t = case t of
 slice-buffers: Buf -> List (I64, I64) -> List Buf -> Result ArrowError (List Buf)
 slice-buffers body specs acc = case specs of
   Nil -> Ok (reverse acc)
-  Cons spec rest ->
-    if not (aligned8 (pair-one spec)) then Err (Malformed "buffer offset not a multiple of 8")
-    else case buf-slice body (pair-one spec) (pair-two spec) of
-      Err e -> Err e
-      Ok bytes -> slice-buffers body rest (Cons bytes acc)
+  Cons one-spec rest ->
+    if not (aligned8 (pair-one one-spec)) then Err (Malformed "buffer offset not a multiple of 8")
+      else case buf-slice body (pair-one one-spec) (pair-two one-spec) of
+        Err e -> Err e
+        Ok bytes -> slice-buffers body rest (Cons bytes acc)
 
 -- | The next `k` buffers; also returns the buffers left.
 take-bufs: Nat -> List Buf -> List Buf -> Result ArrowError (List Buf, List Buf)
 take-bufs k bufs acc =
   if k == 0 then Ok (reverse acc, bufs)
-  else case bufs of
-    Nil -> Err (Malformed "fewer buffers than the schema needs")
-    Cons b rest -> take-bufs (k - 1) rest (Cons b acc)
+    else case bufs of
+      Nil -> Err (Malformed "fewer buffers than the schema needs")
+      Cons b rest -> take-bufs (k - 1) rest (Cons b acc)
 
 aligned8: I64 -> Bool
 aligned8 x = eq-i64 (bit-and-i64 x 7) 0
@@ -441,32 +443,34 @@ data Rest = { nodes: List (I64, I64), bufs: List Buf, counts: List I64, legacy: 
 
 -- | One field's array: its node and buffers (its own, then any variadic
 -- ones), then its children's, depth first.
-take-array: Field -> Rest -> Result ArrowError (Array, Rest)
+-- Recursion over the nested tree, which the termination checker cannot follow.
+#[diverges]
+take-array: Field -> Rest -> Result ArrowError (ArrowArray, Rest)
 take-array f r = case r.nodes of
   Nil -> Err (Malformed "fewer field nodes than fields")
   Cons node more -> do
     let t = layout-type f
     let parts = layout t
     let skip = if r.legacy && is-union t then 1 else 0
-    let own = list-length parts
+    let n-own = list-length parts
     counted <-? (if is-view t then (case r.counts of
                                       Nil -> Err (Malformed "missing variadic buffer count")
                                       Cons c cs -> if c < 0 then Err (Malformed "negative variadic buffer count") else Ok (c, cs))
                  else Ok (0, r.counts))
     let (n-variadic, counts-left) = counted
-    split <-? take-bufs (skip + own + to-nat n-variadic) r.bufs Nil
+    split <-? take-bufs (skip + n-own + to-nat n-variadic) r.bufs Nil
     let bufs = drop skip (pair-one split)
     let next = Rest { nodes = more, bufs = pair-two split, counts = counts-left, legacy = r.legacy, big = r.big }
     kids <-? take-arrays (child-fields t) next Nil
-    let raw = Array { kind = t, len = pair-one node, nulls = pair-two node,
+    let raw = ArrowArray { kind = t, len = pair-one node, nulls = pair-two node,
                     validity = part-of parts bufs PValidity, offsets = part-of parts bufs POffsets,
                     values = part-of parts bufs PValues, sizes = part-of parts bufs PSizes,
-                    variadic = drop own bufs, children = arrays-of (pair-one kids), dict = NoDict }
+                    variadic = drop n-own bufs, children = arrays-of (pair-one kids), dict = NoDict }
     checked <-? check-array (if r.big then to-little raw else raw)
     Ok (checked, pair-two kids)
 
 -- | One array per field, in order.
-take-arrays: List Field -> Rest -> List Array -> Result ArrowError (List Array, Rest)
+take-arrays: List Field -> Rest -> List ArrowArray -> Result ArrowError (List ArrowArray, Rest)
 take-arrays fields r acc = case fields of
   Nil -> Ok (reverse acc, r)
   Cons f rest -> case take-array f r of
@@ -485,10 +489,10 @@ at-least what b n =
 bitmap-bytes: I64 -> I64
 bitmap-bytes n = wrapping-shr-i64 (wrapping-add-i64 n 7) 3
 
-check-validity: Array -> Result ArrowError Unit
+check-validity: ArrowArray -> Result ArrowError Unit
 check-validity a =
   if eq-i64 a.nulls 0 || not (has-validity a.kind) then Ok ()
-  else at-least "validity" a.validity (bitmap-bytes a.len)
+    else at-least "validity" a.validity (bitmap-bytes a.len)
 
 -- | Types whose offsets delimit slots, n+1 of them.
 delimited: ArrowType -> Bool
@@ -510,36 +514,36 @@ is-list-view t = case t of
 
 -- | Offsets `i` onward (k of them) never decrease, start at or above 0, and
 -- end within `limit`.
-offsets-ok: Array -> Nat -> I64 -> I64 -> I64 -> Result ArrowError Unit
+offsets-ok: ArrowArray -> Nat -> I64 -> I64 -> I64 -> Result ArrowError Unit
 offsets-ok a k i prev limit =
   if k == 0 then (if prev <= limit then Ok () else bad "offset past the data")
-  else case arr-offset a i of
-    Err e -> Err e
-    Ok o ->
-      if o < prev then bad "offsets decrease"
-      else offsets-ok a (k - 1) (wrapping-add-i64 i 1) o limit
+    else case arr-offset a i of
+      Err e -> Err e
+      Ok o ->
+        if o < prev then bad "offsets decrease"
+          else offsets-ok a (k - 1) (wrapping-add-i64 i 1) o limit
 
-first-child: Array -> Result ArrowError Array
+first-child: ArrowArray -> Result ArrowError ArrowArray
 first-child a = case arr-children a of
   Cons c _ -> Ok c
   Nil -> bad "nested array without its child"
 
 -- | How far offsets may reach: the child, or the values buffer.
-offset-limit: Array -> I64
+offset-limit: ArrowArray -> I64
 offset-limit a = case arr-children a of
   Cons child _ -> child.len
   Nil -> buf-len a.values
 
-check-delimited: Array -> Result ArrowError Unit
+check-delimited: ArrowArray -> Result ArrowError Unit
 check-delimited a =
   let w = offset-width a.kind in
   if eq-i64 a.len 0 then Ok ()
-  else do
-    long-enough <-? at-least "offsets" a.offsets (wrapping-mul-i64 w (wrapping-add-i64 a.len 1))
-    offsets-ok a (to-nat (wrapping-add-i64 a.len 1)) 0 0 (offset-limit a)
+    else do
+      long-enough <-? at-least "offsets" a.offsets (wrapping-mul-i64 w (wrapping-add-i64 a.len 1))
+      offsets-ok a (to-nat (wrapping-add-i64 a.len 1)) 0 0 (offset-limit a)
 
 -- | Each valid slot of a list view lies within its child.
-check-list-view: Array -> Result ArrowError Unit
+check-list-view: ArrowArray -> Result ArrowError Unit
 check-list-view a = do
   let w = offset-width a.kind
   offsets-long <-? at-least "offsets" a.offsets (wrapping-mul-i64 w a.len)
@@ -547,22 +551,22 @@ check-list-view a = do
   child <-? first-child a
   each-slot a.len (\i ->
     if not (arr-valid a i) then Ok ()
-    else case arr-range a i of
-      Some (start, stop) -> if 0 <= start && start <= stop && stop <= child.len then Ok () else bad "list view slot outside its child"
-      None -> bad "list view slot unreadable")
+      else case arr-range a i of
+        Some (start, stop) -> if 0 <= start && start <= stop && stop <= child.len then Ok () else bad "list view slot outside its child"
+        None -> bad "list view slot unreadable")
 
 -- | Each view of an out-of-line value names a variadic buffer and lies in it.
-check-views: Array -> Result ArrowError Unit
+check-views: ArrowArray -> Result ArrowError Unit
 check-views a = do
   views-long <-? at-least "views" a.values (wrapping-mul-i64 16 a.len)
   each-slot a.len (\i ->
     if not (arr-valid a i) then Ok ()
-    else case arr-binary a i of
-      Some _ -> Ok ()
-      None -> bad "view outside its data")
+      else case arr-binary a i of
+        Some _ -> Ok ()
+        None -> bad "view outside its data")
 
 -- | Every type id names a child, and each slot lies within that child.
-check-union: Array -> Result ArrowError Unit
+check-union: ArrowArray -> Result ArrowError Unit
 check-union a = case a.kind of
   TUnion mode _ _ -> do
     ids-long <-? at-least "type ids" a.values a.len
@@ -579,7 +583,7 @@ check-union a = case a.kind of
 
 -- | Run ends have no nulls, rise strictly from above 0, cover the array, and
 -- each run has a value.
-check-run-end: Array -> Result ArrowError Unit
+check-run-end: ArrowArray -> Result ArrowError Unit
 check-run-end a = case arr-children a of
   Cons ends (Cons vals Nil) -> do
     no-nulls <-? refuse-if (ne-i64 ends.nulls 0) (Malformed "null run end")
@@ -588,31 +592,31 @@ check-run-end a = case arr-children a of
       (Some e, Some p) -> if p < e then Ok () else bad "run ends do not rise"
       _ -> bad "run end unreadable")
     if eq-i64 a.len 0 then Ok ()
-    else case arr-int ends (wrapping-sub-i64 ends.len 1) of
-      Some last -> if a.len <= last then Ok () else bad "runs end before the array"
-      None -> bad "no runs for a non-empty array"
+      else case arr-int ends (wrapping-sub-i64 ends.len 1) of
+        Some last -> if a.len <= last then Ok () else bad "runs end before the array"
+        None -> bad "no runs for a non-empty array"
   _ -> bad "run-end-encoded array needs two children"
 
-check-values: Array -> Result ArrowError Unit
+check-values: ArrowArray -> Result ArrowError Unit
 check-values a =
   let w = fixed-bytes a.kind in
   if 0 < w then at-least "values" a.values (wrapping-mul-i64 a.len w)
-  else case a.kind of
-    TBool -> at-least "values" a.values (bitmap-bytes a.len)
-    TUtf8View -> check-views a
-    TBinaryView -> check-views a
-    TUnion _ _ _ -> check-union a
-    TRunEnd _ _ -> check-run-end a
-    TStruct _ -> if all (\c -> a.len <= c.len) (arr-children a) then Ok () else bad "struct child shorter than the struct"
-    TFixedList _ size -> do
-      c <-? first-child a
-      if wrapping-mul-i64 a.len size <= c.len then Ok () else bad "fixed-size list child too short"
-    t -> if delimited t then check-delimited a else if is-list-view t then check-list-view a else Ok ()
+    else case a.kind of
+      TBool -> at-least "values" a.values (bitmap-bytes a.len)
+      TUtf8View -> check-views a
+      TBinaryView -> check-views a
+      TUnion _ _ _ -> check-union a
+      TRunEnd _ _ -> check-run-end a
+      TStruct _ -> if all (\c -> a.len <= c.len) (arr-children a) then Ok () else bad "struct child shorter than the struct"
+      TFixedList _ size -> do
+        c <-? first-child a
+        if wrapping-mul-i64 a.len size <= c.len then Ok () else bad "fixed-size list child too short"
+      t -> if delimited t then check-delimited a else if is-list-view t then check-list-view a else Ok ()
 
 -- | Refuse an array whose buffers are too short for its length or whose
 -- offsets, views, type ids or run ends point outside it, so bad data is
 -- reported here rather than read later as nulls.
-check-array: Array -> Result ArrowError Array
+check-array: ArrowArray -> Result ArrowError ArrowArray
 check-array a = do
   negative <-? refuse-if (a.len < 0 || a.nulls < 0 || a.len < a.nulls) (Malformed "field node counts")
   validity-ok <-? check-validity a
@@ -624,8 +628,8 @@ check-array a = do
 -- | A message's metadata version and header table, which must have tag `want`.
 -- Message: version 0, header_type 1, header 2.
 read-message: Buf -> I64 -> Result ArrowError (I64, FbTable)
-read-message meta want = do
-  msg <-? fb-root meta
+read-message metadata want = do
+  msg <-? fb-root metadata
   version <-? fb-u16 msg 0 0
   tag <-? fb-u8 msg 1 0
   old <-? refuse-if (version < metadata-v4) (Unsupported "metadata older than V4")
@@ -655,8 +659,8 @@ codec-of c = do
   method <-? fb-u8 c 1 0
   method-ok <-? refuse-if (ne-i64 method 0) (Unsupported "body compression method other than BUFFER")
   if eq-i64 codec 0 then Ok Lz4Frame
-  else if eq-i64 codec 1 then Ok Zstd
-  else Err (Unsupported (string-concat "compression codec " (i64-text codec)))
+    else if eq-i64 codec 1 then Ok Zstd
+    else Err (Unsupported (string-concat "compression codec " (i64-text codec)))
 
 -- | A record batch's metadata and its body's buffers as stored: the message's
 -- metadata version, its RecordBatch table, its codec, and its buffers in
@@ -687,7 +691,7 @@ read-body version rb body = do
 
 -- | A record batch's length and one array per field, from a body whose
 -- buffers are stored plain.
-read-arrays: Bool -> Body -> List Field -> Result ArrowError (I64, List Array)
+read-arrays: Bool -> Body -> List Field -> Result ArrowError (I64, List ArrowArray)
 read-arrays big b fields = do
   plain <-? refuse-if (is-compressed b.bcodec) (Unsupported "compressed body (read it with arrow/compress)")
   let rb = b.btable
@@ -712,9 +716,9 @@ read-block file footer e = do
   marker <-? rd-u32 file offset
   let len-at = if eq-u32 marker 0xFFFFFFFF then wrapping-add-i64 offset 4 else offset
   fb-len <-? rd-i32 file len-at
-  meta <-? buf-slice file (wrapping-add-i64 len-at 4) fb-len
+  metadata <-? buf-slice file (wrapping-add-i64 len-at 4) fb-len
   body <-? buf-slice file (wrapping-add-i64 offset meta-len) body-len
-  Ok (meta, body)
+  Ok (metadata, body)
 
 -- | Block `i` of a footer vector given as (count, start).
 block-at: (I64, I64) -> I64 -> I64
@@ -724,8 +728,8 @@ block-at v i = wrapping-add-i64 (pair-two v) (wrapping-mul-i64 24 i)
 scan-dictionary: Buf -> Buf -> I64 -> Result ArrowError DictBody
 scan-dictionary file footer e = do
   block <-? read-block file footer e
-  let (meta, body) = block
-  message <-? read-message meta header-dictionary
+  let (metadata, body) = block
+  message <-? read-message metadata header-dictionary
   let (version, db) = message
   did <-? fb-i64 db 0 0
   data-table <-? fb-table db 1
@@ -737,8 +741,8 @@ scan-dictionary file footer e = do
 scan-batch: Buf -> Buf -> I64 -> Result ArrowError Body
 scan-batch file footer e = do
   block <-? read-block file footer e
-  let (meta, body) = block
-  message <-? read-message meta header-record-batch
+  let (metadata, body) = block
+  message <-? read-message metadata header-record-batch
   let (version, rb) = message
   read-body version rb body
 
@@ -756,12 +760,12 @@ ipc-scan file = do
   schema-table <-? fb-table root 1
   st <-? need "footer schema" schema-table
   schema <-? read-schema st
-  let (fields, meta, big) = schema
+  let (fields, metadata, big) = schema
   dict-blocks <-? fb-vector root 2
   dicts <-? read-n (to-nat (pair-one dict-blocks)) 0 (\i -> scan-dictionary file footer (block-at dict-blocks i)) Nil
   blocks <-? fb-vector root 3
   batches <-? read-n (to-nat (pair-one blocks)) 0 (\i -> scan-batch file footer (block-at blocks i)) Nil
-  Ok (Scan { sfields = fields, smeta = meta, sbig = big, sdicts = dicts, sbatches = batches })
+  Ok (Scan { sfields = fields, smeta = metadata, sbig = big, sdicts = dicts, sbatches = batches })
 
 -- | One dictionary batch applied to the dictionaries read before it.
 apply-dictionary: Bool -> List (I64, Field) -> Dicts -> DictBody -> Result ArrowError Dicts
@@ -800,7 +804,7 @@ ipc-assemble: Scan -> Result ArrowError Table
 ipc-assemble s = do
   ds <-? apply-dictionaries s.sbig (dict-fields s.sfields) s.sdicts (Dicts { known = Nil })
   batches <-? assemble-batches s.sbig s.sfields ds s.sbatches Nil
-  Ok (Table { schema = s.sfields, meta = s.smeta, batches = batches })
+  Ok (Table { schema = s.sfields, metadata = s.smeta, batches = batches })
 
 -- | Read a file held in any `Buf` whose bodies are stored plain.
 ipc-read-buf: Buf -> Result ArrowError Table
@@ -872,7 +876,7 @@ fb-vec-i32 b xs = fb-vec-structs b (map le32 xs)
 -- written even where it equals the default.
 build-type: FbB -> ArrowType -> (FbB, I64)
 build-type b t = case t of
-  TInt width signed -> fb-table-build b [SInt width, SInt (bool-i64 signed)]
+  TInt width is-signed -> fb-table-build b [SInt width, SInt (bool-i64 is-signed)]
   TFloat width -> fb-table-build b [SInt (if eq-i64 width 16 then 0 else if eq-i64 width 32 then 1 else 2)]
   TDecimal width precision scale -> fb-table-build b [SInt precision, SInt scale, SInt width]
   TDate width -> fb-table-build b [SInt (if eq-i64 width 32 then 0 else 1)]
@@ -897,15 +901,15 @@ build-type b t = case t of
 
 -- | A vector of KeyValue tables, or no field at all when there is no metadata.
 build-meta: FbB -> List Meta -> (FbB, Slot)
-build-meta b meta = case meta of
+build-meta b metadata = case metadata of
   Nil -> (b, SNone)
   _ ->
-    let (b1, refs) = build-pairs b meta Nil in
+    let (b1, refs) = build-pairs b metadata Nil in
     let (b2, v) = fb-vec-refs b1 refs in
     (b2, SRef v)
 
 build-pairs: FbB -> List Meta -> List I64 -> (FbB, List I64)
-build-pairs b meta acc = case meta of
+build-pairs b metadata acc = case metadata of
   Nil -> (b, reverse acc)
   Cons m rest ->
     let (b1, k) = fb-string-build b m.key in
@@ -926,6 +930,8 @@ build-dict b o = case o of
 -- present, empty for a flat type, since some readers require the vector),
 -- custom_metadata. Children are built first: a FlatBuffer is built back to
 -- front.
+-- Recursion over the nested tree, which the termination checker cannot follow.
+#[diverges]
 build-field: FbB -> Field -> (FbB, I64)
 build-field b f =
   let (b0, kids) = build-fields b (child-fields f.atype) Nil in
@@ -933,9 +939,11 @@ build-field b f =
   let (b2, ty) = build-type b1 f.atype in
   let (b3, children) = fb-vec-refs b2 kids in
   let (b4, dict) = build-dict b3 f.dict in
-  let (b5, meta) = build-meta b4 f.meta in
-  fb-table-build b5 [SRef name, SInt (bool-i64 f.nullable), SInt (type-tag f.atype), SRef ty, dict, SRef children, meta]
+  let (b5, metadata) = build-meta b4 f.metadata in
+  fb-table-build b5 [SRef name, SInt (bool-i64 f.nullable), SInt (type-tag f.atype), SRef ty, dict, SRef children, metadata]
 
+-- Recursion over the nested tree, which the termination checker cannot follow.
+#[diverges]
 build-fields: FbB -> List Field -> List I64 -> (FbB, List I64)
 build-fields b fields acc = case fields of
   Nil -> (b, reverse acc)
@@ -945,10 +953,10 @@ build-fields b fields acc = case fields of
 
 -- | Schema: endianness (absent, so Little), fields, custom_metadata.
 build-schema: FbB -> List Field -> List Meta -> (FbB, I64)
-build-schema b fields meta =
+build-schema b fields metadata =
   let (b1, refs) = build-fields b fields Nil in
   let (b2, vec) = fb-vec-refs b1 refs in
-  let (b3, m) = build-meta b2 meta in
+  let (b3, m) = build-meta b2 metadata in
   fb-table-build b3 [SNone, SRef vec, m]
 
 -- Writing batches -----------------------------------------------------------
@@ -960,8 +968,8 @@ message: I64 -> (FbB -> (FbB, I64)) -> I64 -> Bytes
 message tag header body-len =
   let (b1, h) = header fb-new in
   let (b2, m) = fb-table-build b1 [SInt metadata-v5, SInt tag, SRef h, SLong body-len] in
-  let meta = fb-finish b2 m in
-  bytes-concat [le32 continuation, le32 (bytes-len-i64 meta), meta]
+  let metadata = fb-finish b2 m in
+  bytes-concat [le32 continuation, le32 (bytes-len-i64 metadata), metadata]
 
 -- | A body being laid out: its pieces, one Buffer struct per buffer, and its length.
 data Laid = { parts: List Bytes, specs: List Bytes, total: I64 }
@@ -980,20 +988,22 @@ lay-buffers bufs at = case bufs of
 -- | Every array of a body in IPC order: each column, then its children,
 -- depth first. A dictionary-encoded array has no children here; its
 -- dictionary is written in its own messages.
-flat-arrays: List Array -> List Array
+-- Recursion over the nested tree, which the termination checker cannot follow.
+#[diverges]
+flat-arrays: List ArrowArray -> List ArrowArray
 flat-arrays arrays = foldr (\a acc -> Cons a (append (flat-arrays (arr-children a)) acc)) Nil arrays
 
-all-buffers: List Array -> List Bytes
+all-buffers: List ArrowArray -> List Bytes
 all-buffers arrays = foldr (\a acc -> append (map buf-bytes (array-buffers a)) acc) Nil (flat-arrays arrays)
 
 -- | One entry per view-typed array: how many data buffers it has.
-variadic-counts: List Array -> List I64
+variadic-counts: List ArrowArray -> List I64
 variadic-counts arrays = map (\a -> count-i64 a.variadic) (filter (\a -> is-view a.kind) (flat-arrays arrays))
 
 -- | RecordBatch: length, nodes (one FieldNode per array, depth first),
 -- buffers, compression (absent), variadicBufferCounts (absent when no array
 -- has variadic buffers).
-build-record-batch: I64 -> List Array -> List Bytes -> FbB -> (FbB, I64)
+build-record-batch: I64 -> List ArrowArray -> List Bytes -> FbB -> (FbB, I64)
 build-record-batch rows arrays specs b =
   let nodes = map (\a -> bytes-concat [le64 a.len, le64 a.nulls]) (flat-arrays arrays) in
   let (b1, node-vec) = fb-vec-structs b nodes in
@@ -1006,10 +1016,10 @@ build-record-batch rows arrays specs b =
 -- | One message to write: a dictionary chunk (id, whether it is a delta, its
 -- values) or a record batch.
 data Msg
-  | DictMsg I64 Bool Array
+  | DictMsg I64 Bool ArrowArray
   | BatchMsg Batch
 
-msg-arrays: Msg -> List Array
+msg-arrays: Msg -> List ArrowArray
 msg-arrays m = case m of
   DictMsg _ _ a -> [a]
   BatchMsg b -> b.columns
@@ -1033,28 +1043,30 @@ write-msgs msgs pos pieces blocks = case msgs of
   Cons m rest ->
     let laid = lay-buffers (all-buffers (msg-arrays m)) 0 in
     let (tag, header) = msg-header m laid.specs in
-    let meta = message tag header laid.total in
-    let block = bytes-concat [le64 pos, le32 (bytes-len-i64 meta), zeros 4, le64 laid.total] in
-    let whole = bytes-concat (Cons meta laid.parts) in
+    let metadata = message tag header laid.total in
+    let block = bytes-concat [le64 pos, le32 (bytes-len-i64 metadata), zeros 4, le64 laid.total] in
+    let whole = bytes-concat (Cons metadata laid.parts) in
     write-msgs rest (wrapping-add-i64 pos (bytes-len-i64 whole)) (Cons whole pieces) (Cons block blocks)
 
 -- | The chunks of dictionary `id` held within arrays of `fields`, searching
 -- dictionary values too.
-find-dict: I64 -> List Field -> List Array -> Option (List Array)
+find-dict: I64 -> List Field -> List ArrowArray -> Option (List ArrowArray)
 find-dict did fields arrays = case (fields, arrays) of
   (Cons f fs, Cons a rest) -> case find-in did f a of
     Some cs -> Some cs
     None -> find-dict did fs rest
   _ -> None
 
-find-in: I64 -> Field -> Array -> Option (List Array)
+find-in: I64 -> Field -> ArrowArray -> Option (List ArrowArray)
 find-in did f a = case (f.dict, a.dict) of
   (Some d, DictChunks cs) ->
     if eq-i64 d.dict-id did then Some (arrays-list cs)
-    else find-chunks did (plain-field f) (arrays-list cs)
+      else find-chunks did (plain-field f) (arrays-list cs)
   _ -> find-dict did (child-fields f.atype) (arr-children a)
 
-find-chunks: I64 -> Field -> List Array -> Option (List Array)
+-- Recursion over the nested tree, which the termination checker cannot follow.
+#[diverges]
+find-chunks: I64 -> Field -> List ArrowArray -> Option (List ArrowArray)
 find-chunks did vf chunks = case chunks of
   Nil -> None
   Cons c rest -> case find-in did vf c of
@@ -1079,7 +1091,7 @@ dict-msgs t =
            None -> acc
            Some cs -> append (chunk-msgs did cs True) acc) Nil (unique-ids (dict-fields t.schema) Nil)
 
-chunk-msgs: I64 -> List Array -> Bool -> List Msg
+chunk-msgs: I64 -> List ArrowArray -> Bool -> List Msg
 chunk-msgs did cs first = case cs of
   Nil -> Nil
   Cons c rest -> Cons (DictMsg did (not first) c) (chunk-msgs did rest False)
@@ -1087,7 +1099,7 @@ chunk-msgs did cs first = case cs of
 -- | Footer: version, schema, dictionaries, recordBatches.
 footer-bytes: Table -> List Bytes -> List Bytes -> Bytes
 footer-bytes t dict-blocks batch-blocks =
-  let (b1, schema) = build-schema fb-new t.schema t.meta in
+  let (b1, schema) = build-schema fb-new t.schema t.metadata in
   let (b2, dictionaries) = fb-vec-structs b1 dict-blocks in
   let (b3, record-batches) = fb-vec-structs b2 batch-blocks in
   let (b4, root) = fb-table-build b3 [SInt metadata-v5, SRef schema, SRef dictionaries, SRef record-batches] in
@@ -1096,7 +1108,7 @@ footer-bytes t dict-blocks batch-blocks =
 ipc-write: Table -> Bytes
 ipc-write t =
   let opening = bytes-concat [magic, zeros 2] in
-  let schema-msg = message header-schema (\b -> build-schema b t.schema t.meta) 0 in
+  let schema-msg = message header-schema (\b -> build-schema b t.schema t.metadata) 0 in
   let dicts = write-msgs (dict-msgs t) (wrapping-add-i64 8 (bytes-len-i64 schema-msg)) Nil Nil in
   let batches = write-msgs (map BatchMsg t.batches) dicts.pos Nil Nil in
   let end-of-stream = bytes-concat [le32 continuation, le32 0] in

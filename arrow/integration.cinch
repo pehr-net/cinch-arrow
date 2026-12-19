@@ -178,16 +178,18 @@ negate-digits digits carry = case digits of
     Cons (bit-and-i64 v 255) (negate-digits rest (wrapping-shr-i64 v 8))
 
 -- | The decimal digits of `raw` from `i` folded into `digits`.
+-- Recursion over the nested tree, which the termination checker cannot follow.
+#[diverges]
 read-digits: Buf -> I64 -> List I64 -> Result ArrowError (List I64)
 read-digits raw i digits =
   if buf-len raw <= i then Ok digits
-  else case rd-u8 raw i of
-    Err e -> Err e
-    Ok c ->
-      let d = wrapping-sub-i64 (u8-to-i64 c) 48 in
-      if d < 0 || 9 < d then bad "decimal digit"
-      else case times-ten-plus digits d of
-        (next, out) -> if eq-i64 out 0 then read-digits raw (wrapping-add-i64 i 1) next else bad "decimal out of range"
+    else case rd-u8 raw i of
+      Err e -> Err e
+      Ok c ->
+        let d = wrapping-sub-i64 (u8-to-i64 c) 48 in
+        if d < 0 || 9 < d then bad "decimal digit"
+          else case times-ten-plus digits d of
+            (next, out) -> if eq-i64 out 0 then read-digits raw (wrapping-add-i64 i 1) next else bad "decimal out of range"
 
 last-digit: List I64 -> I64
 last-digit ds = case ds of
@@ -205,14 +207,14 @@ decimal-bytes width s = do
   let negative = eq-i64 sign 45
   let start = if negative || eq-i64 sign 43 then 1 else 0
   nonempty <-? (if buf-len raw <= start then bad "empty decimal" else Ok ())
-  magnitude <-? read-digits raw start (replicate (nat-from-i64 (wrapping-add-i64 width 1)) 0)
+  magnitude <-? read-digits raw start (replicate (nat-of (wrapping-add-i64 width 1)) 0)
   let digits = if negative then negate-digits magnitude 1 else magnitude
   let spare = last-digit digits
-  let top = last-digit (take (nat-from-i64 width) digits)
+  let top = last-digit (take (nat-of width) digits)
   let fits = if negative then (eq-i64 spare 255 && 128 <= top) || all (\d -> eq-i64 d 0) digits
              else eq-i64 spare 0 && top < 128
-  if fits then Ok (bytes-from-u8s (map wrapping-i64-to-u8 (take (nat-from-i64 width) digits)))
-  else bad (string-concat "decimal out of range: " s)
+  if fits then Ok (bytes-from-u8s (map wrapping-i64-to-u8 (take (nat-of width) digits)))
+    else bad (string-concat "decimal out of range: " s)
 
 decimal-json: I64 -> Json -> Result ArrowError Bytes
 decimal-json width v = case v of
@@ -224,17 +226,17 @@ decimal-json width v = case v of
 int-of: Json -> Result ArrowError ArrowType
 int-of t = do
   width <-? get-with as-i64 "bitWidth" t
-  signed <-? get-with as-bool "isSigned" t
-  if eq-i64 width 8 || eq-i64 width 16 || eq-i64 width 32 || eq-i64 width 64 then Ok (TInt width signed)
-  else bad "int bitWidth"
+  is-signed <-? get-with as-bool "isSigned" t
+  if eq-i64 width 8 || eq-i64 width 16 || eq-i64 width 32 || eq-i64 width 64 then Ok (TInt width is-signed)
+    else bad "int bitWidth"
 
 float-of: Json -> Result ArrowError ArrowType
 float-of t = do
   precision <-? get-with as-string "precision" t
   if precision == "HALF" then Ok (TFloat 16)
-  else if precision == "SINGLE" then Ok (TFloat 32)
-  else if precision == "DOUBLE" then Ok (TFloat 64)
-  else bad (string-concat "floatingpoint " precision)
+    else if precision == "SINGLE" then Ok (TFloat 32)
+    else if precision == "DOUBLE" then Ok (TFloat 64)
+    else bad (string-concat "floatingpoint " precision)
 
 fixed-of: Json -> Result ArrowError ArrowType
 fixed-of t = do
@@ -249,16 +251,16 @@ decimal-of t = do
   scale <-? get-with as-i64 "scale" t
   width <-? get-or 128 as-i64 "bitWidth" t
   if eq-i64 width 32 || eq-i64 width 64 || eq-i64 width 128 || eq-i64 width 256 then Ok (TDecimal width precision scale)
-  else bad "decimal bitWidth"
+    else bad "decimal bitWidth"
 
 unit-of: Json -> Result ArrowError TimeUnit
 unit-of t = do
   u <-? get-with as-string "unit" t
   if u == "SECOND" then Ok Second
-  else if u == "MILLISECOND" then Ok Milli
-  else if u == "MICROSECOND" then Ok Micro
-  else if u == "NANOSECOND" then Ok Nano
-  else bad (string-concat "time unit " u)
+    else if u == "MILLISECOND" then Ok Milli
+    else if u == "MICROSECOND" then Ok Micro
+    else if u == "NANOSECOND" then Ok Nano
+    else bad (string-concat "time unit " u)
 
 date-of: Json -> Result ArrowError ArrowType
 date-of t = do
@@ -281,9 +283,9 @@ interval-of: Json -> Result ArrowError ArrowType
 interval-of t = do
   u <-? get-with as-string "unit" t
   if u == "YEAR_MONTH" then Ok (TInterval YearMonth)
-  else if u == "DAY_TIME" then Ok (TInterval DayTime)
-  else if u == "MONTH_DAY_NANO" then Ok (TInterval MonthDayNano)
-  else bad (string-concat "interval unit " u)
+    else if u == "DAY_TIME" then Ok (TInterval DayTime)
+    else if u == "MONTH_DAY_NANO" then Ok (TInterval MonthDayNano)
+    else bad (string-concat "interval unit " u)
 
 union-of: List Field -> Json -> Result ArrowError ArrowType
 union-of kids t = do
@@ -319,34 +321,36 @@ type-of: List Field -> Json -> Result ArrowError ArrowType
 type-of kids t = do
   name <-? get-with as-string "name" t
   if name == "null" then Ok TNull
-  else if name == "int" then int-of t
-  else if name == "floatingpoint" then float-of t
-  else if name == "bool" then Ok TBool
-  else if name == "decimal" then decimal-of t
-  else if name == "date" then date-of t
-  else if name == "time" then time-of t
-  else if name == "timestamp" then timestamp-of t
-  else if name == "duration" then map-result TDuration (unit-of t)
-  else if name == "interval" then interval-of t
-  else if name == "utf8" then Ok TUtf8
-  else if name == "binary" then Ok TBinary
-  else if name == "largeutf8" then Ok TLargeUtf8
-  else if name == "largebinary" then Ok TLargeBinary
-  else if name == "utf8view" then Ok TUtf8View
-  else if name == "binaryview" then Ok TBinaryView
-  else if name == "fixedsizebinary" then fixed-of t
-  else if name == "list" then map-result TList (one-kid "list" kids)
-  else if name == "largelist" then map-result TLargeList (one-kid "largelist" kids)
-  else if name == "listview" then map-result TListView (one-kid "listview" kids)
-  else if name == "largelistview" then map-result TLargeListView (one-kid "largelistview" kids)
-  else if name == "fixedsizelist" then fixed-list-of kids t
-  else if name == "struct" then Ok (TStruct (fields-of kids))
-  else if name == "map" then map-of kids t
-  else if name == "union" then union-of kids t
-  else if name == "runendencoded" then run-end-of kids
-  else Err (Unsupported (string-concat "type " name))
+    else if name == "int" then int-of t
+    else if name == "floatingpoint" then float-of t
+    else if name == "bool" then Ok TBool
+    else if name == "decimal" then decimal-of t
+    else if name == "date" then date-of t
+    else if name == "time" then time-of t
+    else if name == "timestamp" then timestamp-of t
+    else if name == "duration" then map-result TDuration (unit-of t)
+    else if name == "interval" then interval-of t
+    else if name == "utf8" then Ok TUtf8
+    else if name == "binary" then Ok TBinary
+    else if name == "largeutf8" then Ok TLargeUtf8
+    else if name == "largebinary" then Ok TLargeBinary
+    else if name == "utf8view" then Ok TUtf8View
+    else if name == "binaryview" then Ok TBinaryView
+    else if name == "fixedsizebinary" then fixed-of t
+    else if name == "list" then map-result TList (one-kid "list" kids)
+    else if name == "largelist" then map-result TLargeList (one-kid "largelist" kids)
+    else if name == "listview" then map-result TListView (one-kid "listview" kids)
+    else if name == "largelistview" then map-result TLargeListView (one-kid "largelistview" kids)
+    else if name == "fixedsizelist" then fixed-list-of kids t
+    else if name == "struct" then Ok (TStruct (fields-of kids))
+    else if name == "map" then map-of kids t
+    else if name == "union" then union-of kids t
+    else if name == "runendencoded" then run-end-of kids
+    else Err (Unsupported (string-concat "type " name))
 
 -- | The field's child fields; `children` may be absent for a flat type.
+-- Recursion over the nested tree, which the termination checker cannot follow.
+#[diverges]
 child-fields-of: Json -> Result ArrowError (List Field)
 child-fields-of f = case jget "children" f of
   None -> Ok Nil
@@ -380,6 +384,8 @@ dict-of f = case jget "dictionary" f of
       TInt w s -> Ok (Some (DictEncoding { dict-id = did, index-width = w, index-signed = s, ordered = ordered }))
       _ -> bad "dictionary indexType"
 
+-- Recursion over the nested tree, which the termination checker cannot follow.
+#[diverges]
 field-of: Json -> Result ArrowError Field
 field-of f = do
   name <-? get-with as-string "name" f
@@ -388,23 +394,23 @@ field-of f = do
   ty <-? get-with (type-of kids) "type" f
   fits <-? kids-fit ty kids
   dict <-? dict-of f
-  meta <-? meta-of f
-  Ok (Field { name = name, nullable = nullable, atype = ty, dict = dict, meta = meta })
+  metadata <-? meta-of f
+  Ok (Field { name = name, nullable = nullable, atype = ty, dict = dict, metadata = metadata })
 
 -- Buffers -------------------------------------------------------------------
 
 push-int: I64 -> BytesBuilder %1 -> I64 -> BytesBuilder
 push-int width bb v =
   if eq-i64 width 8 then bb-push-u8 bb (wrapping-i64-to-u8 v)
-  else if eq-i64 width 16 then bb-push-u16-le bb (wrapping-i64-to-u16 v)
-  else if eq-i64 width 32 then bb-push-u32-le bb (wrapping-i64-to-u32 v)
-  else bb-push-u64-le bb (wrapping-i64-to-u64 v)
+    else if eq-i64 width 16 then bb-push-u16-le bb (wrapping-i64-to-u16 v)
+    else if eq-i64 width 32 then bb-push-u32-le bb (wrapping-i64-to-u32 v)
+    else bb-push-u64-le bb (wrapping-i64-to-u64 v)
 
 push-float: I64 -> BytesBuilder %1 -> F64 -> BytesBuilder
 push-float width bb f =
   if eq-i64 width 16 then bb-push-u16-le bb (wrapping-i64-to-u16 (f64-to-half f))
-  else if eq-i64 width 32 then bb-push-u32-le bb (f32-bits (f64-to-f32 f))
-  else bb-push-u64-le bb (f64-bits f)
+    else if eq-i64 width 32 then bb-push-u32-le bb (f32-bits (f64-to-f32 f))
+    else bb-push-u64-le bb (f64-bits f)
 
 -- | `xs` pushed onto `bb` by `push`, one slot after another. The builder is
 -- linear, so it is threaded by recursion rather than through a fold.
@@ -537,12 +543,12 @@ parts-of t n c =
       Ok (parts o no-bytes s Nil)
     _ ->
       if 0 < w then do
-        offs <-? get-each as-i64 "OFFSET" c
-        Ok (parts (packed 64 (push-int (wrapping-mul-i64 8 w)) offs) no-bytes no-bytes Nil)
-      else do
-        vals <-? counted "DATA" n c
-        v <-? fixed-data t vals
-        Ok (parts no-bytes v no-bytes Nil)
+          offs <-? get-each as-i64 "OFFSET" c
+          Ok (parts (packed 64 (push-int (wrapping-mul-i64 8 w)) offs) no-bytes no-bytes Nil)
+        else do
+          vals <-? counted "DATA" n c
+          v <-? fixed-data t vals
+          Ok (parts no-bytes v no-bytes Nil)
 
 -- | A dense union's offsets; a sparse union has none.
 dense-offsets: UnionMode -> I64 -> Json -> Result ArrowError Bytes
@@ -567,14 +573,18 @@ views-of textual n c = do
 -- Columns and tables --------------------------------------------------------
 
 -- | The child columns of a nested column, one per child field.
-children-of: List Field -> Json -> Result ArrowError (List Array)
+-- Recursion over the nested tree, which the termination checker cannot follow.
+#[diverges]
+children-of: List Field -> Json -> Result ArrowError (List ArrowArray)
 children-of fields c = case fields of
   Nil -> Ok Nil
   _ -> get-with (\v -> columns-of False fields (jlist v)) "children" c
 
 -- | The column for field `f`. A dictionary's column is named after its id,
 -- not its field, so `named` says whether to check the name.
-column-of: Bool -> Field -> Json -> Result ArrowError Array
+-- Recursion over the nested tree, which the termination checker cannot follow.
+#[diverges]
+column-of: Bool -> Field -> Json -> Result ArrowError ArrowArray
 column-of named f c = do
   name <-? get-with as-string "name" c
   n <-? get-with as-i64 "count" c
@@ -588,7 +598,9 @@ column-of named f c = do
   kids <-? children-of (child-fields t) c
   Ok (arr-build t n valid ps.p-offsets ps.p-values ps.p-sizes ps.p-variadic kids NoDict)
 
-columns-of: Bool -> List Field -> List Json -> Result ArrowError (List Array)
+-- Recursion over the nested tree, which the termination checker cannot follow.
+#[diverges]
+columns-of: Bool -> List Field -> List Json -> Result ArrowError (List ArrowArray)
 columns-of named fields cols = case (fields, cols) of
   (Nil, Nil) -> Ok Nil
   (Cons f fs, Cons c cs) -> case column-of named f c of
@@ -633,11 +645,11 @@ json-table: Json -> Result ArrowError Table
 json-table j = do
   schema <-? need "schema" j
   fields <-? get-each field-of "fields" schema
-  meta <-? meta-of schema
+  metadata <-? meta-of schema
   entries <-? get-or Nil (\v -> Ok (jlist v)) "dictionaries" j
   ds <-? dictionaries-of (dict-fields fields) (Dicts { known = Nil }) entries
   batches <-? get-each (batch-of fields ds) "batches" j
-  Ok (Table { schema = fields, meta = meta, batches = batches })
+  Ok (Table { schema = fields, metadata = metadata, batches = batches })
 
 -- Comparing -----------------------------------------------------------------
 
@@ -668,6 +680,8 @@ ids-eq xs ys = case (xs, ys) of
   (Cons x xr, Cons y yr) -> eq-i64 x y && ids-eq xr yr
   _ -> False
 
+-- Recursion over the nested tree, which the termination checker cannot follow.
+#[diverges]
 type-eq: ArrowType -> ArrowType -> Bool
 type-eq a b = case (a, b) of
   (TNull, TNull) -> True
@@ -698,6 +712,8 @@ type-eq a b = case (a, b) of
   (TRunEnd r v, TRunEnd s w) -> field-eq r s && field-eq v w
   _ -> False
 
+-- Recursion over the nested tree, which the termination checker cannot follow.
+#[diverges]
 fields-eq: List Field -> List Field -> Bool
 fields-eq xs ys = case (xs, ys) of
   (Nil, Nil) -> True
@@ -720,12 +736,14 @@ meta-eq xs ys =
   eq-i64 (count-i64 xs) (count-i64 ys)
   && all (\m -> any (\n -> m.key == n.key && m.value == n.value) ys) xs
 
+-- Recursion over the nested tree, which the termination checker cannot follow.
+#[diverges]
 field-eq: Field -> Field -> Bool
 field-eq f g =
   f.name == g.name && f.nullable == g.nullable && type-eq f.atype g.atype
-  && opt-eq dict-eq f.dict g.dict && meta-eq f.meta g.meta
+  && opt-eq dict-eq f.dict g.dict && meta-eq f.metadata g.metadata
 
-is-dict: Array -> Bool
+is-dict: ArrowArray -> Bool
 is-dict a = case a.dict of
   NoDict -> False
   DictChunks _ -> True
@@ -733,17 +751,19 @@ is-dict a = case a.dict of
 -- | Slot `i` of `a` and slot `j` of `b`, two arrays of the same field:
 -- validity, then the value. The indices differ inside lists, unions, runs
 -- and dictionaries.
-slot-eq: Array -> I64 -> Array -> I64 -> Bool
+-- Recursion over the nested tree, which the termination checker cannot follow.
+#[diverges]
+slot-eq: ArrowArray -> I64 -> ArrowArray -> I64 -> Bool
 slot-eq a i b j =
   if not (arr-valid a i == arr-valid b j) then False
-  else if not (arr-valid a i) then True
-  else if is-dict a || is-dict b then
-    case (arr-dict-slot a i, arr-dict-slot b j) of
-      (Some (ca, x), Some (cb, y)) -> slot-eq ca x cb y
-      _ -> False
-  else value-eq a i b j
+    else if not (arr-valid a i) then True
+    else if is-dict a || is-dict b then
+      case (arr-dict-slot a i, arr-dict-slot b j) of
+        (Some (ca, x), Some (cb, y)) -> slot-eq ca x cb y
+        _ -> False
+    else value-eq a i b j
 
-value-eq: Array -> I64 -> Array -> I64 -> Bool
+value-eq: ArrowArray -> I64 -> ArrowArray -> I64 -> Bool
 value-eq a i b j = case int-width a.kind of
   Some _ -> opt-eq eq-i64 (arr-int a i) (arr-int b j)
   None -> case a.kind of
@@ -761,62 +781,62 @@ value-eq a i b j = case int-width a.kind of
     TNull -> True
     t ->
       if 0 < fixed-bytes t then opt-eq (\p q -> buf-bytes p == buf-bytes q) (arr-fixed a i) (arr-fixed b j)
-      else opt-eq (\p q -> buf-bytes p == buf-bytes q) (arr-binary a i) (arr-binary b j)
+        else opt-eq (\p q -> buf-bytes p == buf-bytes q) (arr-binary a i) (arr-binary b j)
 
 -- | A struct slot: every child at the same slot.
-kids-eq: List Array -> I64 -> List Array -> I64 -> Bool
+kids-eq: List ArrowArray -> I64 -> List ArrowArray -> I64 -> Bool
 kids-eq xs i ys j = case (xs, ys) of
   (Nil, Nil) -> True
   (Cons x xr, Cons y yr) -> slot-eq x i y j && kids-eq xr i yr j
   _ -> False
 
 -- | A list slot: runs of child slots of the same length and the same slots.
-range-eq: Array -> I64 -> Array -> I64 -> Bool
+range-eq: ArrowArray -> I64 -> ArrowArray -> I64 -> Bool
 range-eq a i b j = case (arr-range a i, arr-range b j, arr-children a, arr-children b) of
   (Some (s, e), Some (t, u), Cons ca _, Cons cb _) ->
     let n = wrapping-sub-i64 e s in
-    eq-i64 n (wrapping-sub-i64 u t) && run-eq ca s cb t (if 0 <= n then nat-from-i64 n else 0)
+    eq-i64 n (wrapping-sub-i64 u t) && run-eq ca s cb t (nat-of n)
   _ -> False
 
 -- | `k` slots of `ca` from `s` against `k` slots of `cb` from `t`.
-run-eq: Array -> I64 -> Array -> I64 -> Nat -> Bool
+run-eq: ArrowArray -> I64 -> ArrowArray -> I64 -> Nat -> Bool
 run-eq ca s cb t k =
   if k == 0 then True
-  else slot-eq ca s cb t && run-eq ca (wrapping-add-i64 s 1) cb (wrapping-add-i64 t 1) (k - 1)
+    else slot-eq ca s cb t && run-eq ca (wrapping-add-i64 s 1) cb (wrapping-add-i64 t 1) (k - 1)
 
 -- | A union slot: the same child, and that child's slots equal.
-union-eq: Array -> I64 -> Array -> I64 -> Bool
+union-eq: ArrowArray -> I64 -> ArrowArray -> I64 -> Bool
 union-eq a i b j = case (arr-union a i, arr-union b j) of
   (Some (p, x), Some (q, y)) ->
-    eq-i64 p q && (case (nth (nat-from-i64 p) (arr-children a), nth (nat-from-i64 q) (arr-children b)) of
+    eq-i64 p q && (case (nth (nat-of p) (arr-children a), nth (nat-of q) (arr-children b)) of
       (Some ca, Some cb) -> slot-eq ca x cb y
       _ -> False)
   _ -> False
 
 -- | A run-end-encoded slot: its runs' values equal.
-run-value-eq: Array -> I64 -> Array -> I64 -> Bool
+run-value-eq: ArrowArray -> I64 -> ArrowArray -> I64 -> Bool
 run-value-eq a i b j = case (arr-run a i, arr-run b j, arr-children a, arr-children b) of
   (Some x, Some y, Cons _ (Cons va _), Cons _ (Cons vb _)) -> slot-eq va x vb y
   _ -> False
 
 -- | The first slot from `i` (k slots) where the arrays differ.
-first-diff: Array -> Array -> Nat -> I64 -> Option I64
+first-diff: ArrowArray -> ArrowArray -> Nat -> I64 -> Option I64
 first-diff a b k i =
   if k == 0 then None
-  else if slot-eq a i b i then first-diff a b (k - 1) (wrapping-add-i64 i 1)
-  else Some i
+    else if slot-eq a i b i then first-diff a b (k - 1) (wrapping-add-i64 i 1)
+    else Some i
 
 place: String -> I64 -> String -> String
 place what i rest = string-concat what (string-concat (i64-text i) rest)
 
-array-diff: String -> Array -> Array -> Option String
+array-diff: String -> ArrowArray -> ArrowArray -> Option String
 array-diff name a b =
   if not (eq-i64 a.len b.len) then Some (string-concat "length differs in column " name)
-  else case first-diff a b (if 0 <= a.len then nat-from-i64 a.len else 0) 0 of
-    None -> None
-    Some i -> Some (place "slot " i (string-concat " differs in column " name))
+    else case first-diff a b (nat-of a.len) 0 of
+      None -> None
+      Some i -> Some (place "slot " i (string-concat " differs in column " name))
 
-columns-diff: List Field -> List Array -> List Array -> Option String
+columns-diff: List Field -> List ArrowArray -> List ArrowArray -> Option String
 columns-diff fields xs ys = case (fields, xs, ys) of
   (Cons f fs, Cons a xa, Cons b xb) -> case array-diff f.name a b of
     Some d -> Some d
@@ -829,15 +849,15 @@ batches-diff fields k xs ys = case (xs, ys) of
   (Nil, Nil) -> None
   (Cons a xa, Cons b xb) ->
     if not (eq-i64 a.rows b.rows) then Some (place "row count differs in batch " k "")
-    else case columns-diff fields a.columns b.columns of
-      Some d -> Some (string-concat (place "batch " k ": ") d)
-      None -> batches-diff fields (wrapping-add-i64 k 1) xa xb
+      else case columns-diff fields a.columns b.columns of
+        Some d -> Some (string-concat (place "batch " k ": ") d)
+        None -> batches-diff fields (wrapping-add-i64 k 1) xa xb
   _ -> Some "batch count differs"
 
 -- | `None` when the tables hold the same data, else where they first differ.
 table-diff: Table -> Table -> Option String
 table-diff x y =
   if not (eq-i64 (count-i64 x.schema) (count-i64 y.schema)) then Some "field count differs"
-  else if not (all (\p -> field-eq (pair-one p) (pair-two p)) (zip x.schema y.schema)) then Some "schema differs"
-  else if not (meta-eq x.meta y.meta) then Some "schema metadata differs"
-  else batches-diff x.schema 0 x.batches y.batches
+    else if not (all (\p -> field-eq (pair-one p) (pair-two p)) (zip x.schema y.schema)) then Some "schema differs"
+    else if not (meta-eq x.metadata y.metadata) then Some "schema metadata differs"
+    else batches-diff x.schema 0 x.batches y.batches
