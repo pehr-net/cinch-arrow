@@ -416,9 +416,13 @@ commit `19f6497a8f86`; "reference 02" is `reference/02-lexical-structure.md`, an
       `a.children`) and a match on a recursive type, but not through a list a helper
       function returns, so a tree walk recurses on a spine type, not on `child-fields f`.
     - A `#[decreases]` measure is arithmetic over parameters: `buf-len b - at` is
-      refused ("must be an integer arithmetic expression or structural parameter"),
-      and over `I64` it is "not a decidable arithmetic expression". In practice it is a
-      `Nat`, counted down; the standard library's measures all are.
+      refused ("must be an integer arithmetic expression or structural parameter").
+      An `I64` measure such as `n - at` is accepted when each step is
+      `wrapping-add-i64` and provably exact: a literal step passes, a step by a
+      parameter is refused until a guard proves the addition cannot overflow ("a
+      truncating step whose exactness ... is not proved"), and `+` on `I64` is "not a
+      decidable arithmetic expression". A `Nat` counted down avoids all three; the
+      standard library's measures all are.
     - Every recursive call in a mutually recursive group must decrease the measure, so
       a field-and-children pair with a depth that drops on one edge only is refused.
       Merging the pair into one function with a lexicographic measure,
@@ -432,7 +436,8 @@ commit `19f6497a8f86`; "reference 02" is `reference/02-lexical-structure.md`, an
     function. *Here:* spine-typed walks, `Nat` counters and a depth limit of 64.
 13. **`#[diverges]` is refused on a foreign import, though the docs use it there.**
     Reference 23 lists `#[diverges]` for a "Function or `foreign` declaration", and
-    reference 15 puts it on foreign imports in three examples. The compiler says ``#[diverges]
+    reference 15 puts it on foreign imports in four examples, two marked `cinch:run
+    exit=0`, which the compiler refuses verbatim. The compiler says ``#[diverges]
     is not admitted at this position (attribute annotations specification section 1.1)``,
     with or without a doc comment before it. *Change:* admit it, or remove it from the
     table and the three examples. *Here:* the import carries no attribute.
@@ -487,9 +492,12 @@ commit `19f6497a8f86`; "reference 02" is `reference/02-lexical-structure.md`, an
     reader the file magic, a `Bytes` constant, read as 6 bytes once and as a length of
     139582880356952 the second time, and the scan then crashed. Nothing in reference 01
     or 23 warns of it; the default level for `build` is 0, so a first reader meets it
-    only on asking for speed. *Change:* fix it; until then, a known-issues note in
-    reference 01 beside `--opt-level`. *Here:* every heap value is a function of `Unit`,
-    and `infra/check.py --opt-level 2` runs the suite optimised.
+    only on asking for speed. *Cause:* inferring `j`'s LLVM attributes, `classify_units`
+    skips a callee the module does not define (`string-concat`, in the base artifact),
+    so `j` is marked `memory(none) speculatable` and LLVM merges the two calls and frees
+    the one result twice. *Change:* `upstream/compiler/0002-*`, which takes such a callee
+    as the worst case; the program then exits 0 at every level. *Here:* every heap value
+    is a function of `Unit`, and `infra/check.py --opt-level 2` runs the suite optimised.
 19. **A second definition of a name is reported as an arity error.** Adding a helper
     named `with-table`, which already existed with another arity, gave "all equations
     of a definition must take the same number of parameters", pointing at the new
@@ -500,10 +508,15 @@ commit `19f6497a8f86`; "reference 02" is `reference/02-lexical-structure.md`, an
     optimising levels run "inlining" in the Core simplifier, yet the summing loop in
     `arrow/buf` calls `prim/machine.wrapping-add-i64`, `wrapping-u64-to-i64` and
     `data/machine.Ord_I64.<=` out of line for every value (seen in `objdump -d` of the
-    built program), so the loop runs at 5 ns a value where C++ runs at 0.5. *Change:*
-    emit the machine primitives inline, or mark them `alwaysinline` in the LLVM they
-    emit; and say in reference 01 what is inlined across modules. *Here:* measured,
-    not worked around ([Speed](#speed)).
+    built program), so the loop runs at 5 ns a value where C++ runs at 0.5. *Cause:*
+    the standard library is a prebuilt base artifact, and its prims reach the program
+    as `declare`s; an object build copies them, an executable did not. Instance
+    methods such as `Ord_I64.<` are carried as unfoldings, read only under
+    `--interface-optimisations`. *Change:* `upstream/compiler/0001-*` copies the prims;
+    reading the standard library's unfoldings at `--opt-level 2` by default is upstream's
+    choice, and that path has a bug of its own. Say in reference 01 what is inlined
+    across modules. *Here:* [docs/performance-path.md](docs/performance-path.md) has the
+    measurements and the path.
 
 ## Licence
 
