@@ -15,9 +15,9 @@ implementation; [Conformance](#conformance) says how it will be.
 
 | Area | Covered | Refused or absent |
 | --- | --- | --- |
-| Types | Int 8/16/32/64 signed and unsigned, Float 32/64, Bool, Utf8, Binary, FixedSizeBinary, LargeUtf8, LargeBinary | Everything else, including Null, Date, Timestamp, Decimal, the view types |
-| Shape | Nested List, LargeList, FixedSizeList, Struct and Map, to any depth; several record batches | Union, run-end encoded, dictionaries |
-| IPC | File format, V5 metadata, reads pre-0.15 unprefixed messages | Stream format, compressed bodies, big-endian data |
+| Types | Every type in Schema.fbs: Null, Int, Float 16/32/64, Bool, Decimal 32/64/128/256, Date, Time, Timestamp (with or without a zone), Duration, Interval (year-month, day-time, month-day-nano), Utf8, Binary and their Large and View forms, FixedSizeBinary | None |
+| Shape | List, LargeList, ListView, LargeListView, FixedSizeList, Struct, Map, sparse and dense Union, RunEndEncoded, to any depth; dictionary-encoded fields, nested dictionaries, shared dictionaries and delta dictionaries; field and schema metadata, so extension types round-trip; several record batches | Dictionary replacement, which the file format forbids |
+| IPC | File format; V5 metadata, and V4 from before Arrow 1.0 (unions with a validity bitmap); reads pre-0.15 unprefixed messages | Stream format, compressed bodies, big-endian data |
 | Memory | Arrow layout; read arrays are views into the file, held in memory or mapped (Linux), the mapping living as long as any view | The C data interface |
 
 Anything refused comes back as `Err (Unsupported ...)`, never as wrong data.
@@ -29,7 +29,7 @@ Anything refused comes back as `Err (Unsupported ...)`, never as wrong data.
 | `arrow/buf.cinch` | Error type and `Buf`: bounds-checked, read-only byte ranges over `Bytes` or mapped memory |
 | `arrow/flatbuf.cinch` | A FlatBuffers reader over `Buf` and a back-to-front builder |
 | `arrow/mapped.cinch` | `map-file`: a file mapped read-only and private, through Linux syscalls, as a `Buf` that owns the mapping |
-| `arrow/array.cinch` | Types, arrays, value accessors, builders from lists, a column sum |
+| `arrow/array.cinch` | Types, each type's buffer layout, arrays, value accessors, dictionaries, builders, a column sum |
 | `arrow/ipc.cinch` | `ipc-read-buf: Buf -> Result ArrowError Table`, `ipc-read` for `Bytes`, and `ipc-write: Table -> Bytes` |
 | `arrow/integration.cinch` | Arrow's JSON integration format read into a `Table`, and `table-diff`, the comparison Arrow's validators make |
 | `main.cinch` | Round trip: write, read, write again, compare bytes and values; then save `roundtrip.arrow`, map it and check it in place |
@@ -38,6 +38,22 @@ Anything refused comes back as `Err (Unsupported ...)`, never as wrong data.
 
 ## Design choices
 
+- **Each type names its buffers once.** `layout` gives the buffers IPC carries for a
+  type, in order (validity, offsets, values, sizes), and the reader and writer place
+  buffers by that list rather than by a case per type. A view type's data buffers
+  follow its own, their number given per array by the batch's `variadicBufferCounts`.
+- **A dictionary-encoded array is its indices plus its dictionary.** The field's type
+  is the type of its values; its arrays have its index type's layout and carry the
+  dictionary as the chunks it arrived in, a first batch and then its deltas, so a delta
+  appends rather than copies. Dictionaries are read in footer order and a dictionary of
+  dictionaries takes the inner one as it stands when it is read. The writer writes each
+  dictionary once, inner ones first, as a first batch and deltas.
+- **Accessors follow the indirection.** `arr-union` gives a union slot's child and the
+  slot within it, `arr-run` a run-end-encoded slot's run (by binary search on the run
+  ends), `arr-dict-slot` a dictionary-encoded slot's entry, `arr-range` a list or list
+  view's run of child slots. Decimals and intervals are read as their bytes
+  (`arr-fixed`); dates, times, timestamps, durations and year-month intervals as
+  integers in their unit (`arr-int`); half floats as doubles, exactly.
 - **Nested arrays hold their children.** A list holds offsets and one child array, a
   struct one child per field, a fixed-size list one child `size` times as long, and a
   map is a list of key-value structs, as in Arrow's own layout. IPC flattens them depth
@@ -49,8 +65,11 @@ Anything refused comes back as `Err (Unsupported ...)`, never as wrong data.
   and values exactly as Arrow lays them out, so writing is serialising buffers, not
   converting. An empty validity buffer means no nulls, as the format allows.
 - **Every read is checked.** Each byte access proves its bounds or returns `Err`. A
-  reader also refuses any buffer too short for its array's length, so a malformed file
-  fails at read time rather than showing up later as nulls.
+  reader also refuses any buffer too short for its array's length, offsets that fall
+  or overrun, a view outside its data buffer, a list view or union slot outside its
+  child, run ends that do not rise or do not cover the array, and a dictionary index
+  outside its dictionary, so a malformed file fails at read time rather than showing up
+  later as nulls.
 - **FlatBuffers by hand, for Arrow's tables only.** Cinch has no FlatBuffers package.
   The builder works back to front as the reference builders do, and gives each table
   field its own 8-byte slot. That costs a few padding bytes per table and keeps every
@@ -120,22 +139,24 @@ cinch build json-integration-test.cinch -o build/json-integration-test
 python3 conformance/run-gold.py ../arrow-testing build/json-integration-test
 ```
 
-The cases this package can pass, 26 of the 91:
+The cases this package can pass, 65 of the 91: every case in 0.14.1 (9), 0.17.1 (1),
+1.0.0-littleendian (22), cpp-21.0.0 (32) and 4.0.0-shareddict (1). Every type and
+layout in the gold files is among them.
 
-| Directory | Cases |
-| --- | --- |
-| 0.14.1 | primitive, primitive_no_batches, primitive_zerolength, nested, map |
-| 1.0.0-littleendian | the three primitive cases, primitive_large_offsets, nested, recursive_nested, map, map_non_canonical, nested_large_offsets |
-| cpp-21.0.0 | the three primitive and three binary cases, large_binary, nested, recursive_nested, map, map_non_canonical, nested_large_offsets |
+The other 26 are not about types, and report "not covered" (driver status 3) rather
+than failing: 1.0.0-bigendian (22) needs big-endian data, which the reader refuses, and
+2.0.0-compression (4) needs LZ4 or Zstandard bodies, for which Cinch has no codec. The
+stream files (`.stream`) are not read; archery turns them into files with each
+implementation's own converter, which this package does not have.
 
-The rest need types or features this package refuses, and report "not covered"
-(driver status 3) rather than failing. The big-endian directory is refused whole, as the
-reader requires little-endian data. The stream files (`.stream`) are not read; archery
-turns them into files with each implementation's own converter, which this package does
-not have.
+The 0.17.1 union case is the one file with V4 metadata and a union; its unions carry
+the validity bitmap V5 dropped, which the reader skips. The file bears this out: its
+batch lists 28 buffers for a schema whose V5 layout has 24, one more per union.
 
 Two comparison choices follow arrow-rs: values under a null slot are not compared, and
-floats compare by their bits. A float32 is parsed as a double, then rounded to single;
+floats compare by their bits. Dictionary-encoded slots compare by the entry they
+name, not by index, and dictionary ids are not compared, since a writer may renumber
+them. A float32 is parsed as a double, then rounded to single;
 a decimal that lands on a single-precision tie after the first rounding would round
 differently from a direct parse. The gold values have three decimals and stay below
 10,000, so that should not happen; if a float32 slot fails, that is the first suspect.

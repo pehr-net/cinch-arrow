@@ -24,14 +24,14 @@ import effect/file
 
 sample: Table
 sample =
-  let id-field = Field { name = "id", nullable = True, atype = TInt 64 True }
-      name-field = Field { name = "name", nullable = True, atype = TUtf8 }
-      flag-field = Field { name = "flag", nullable = True, atype = TBool }
+  let id-field = field "id" True (TInt 64 True)
+      name-field = field "name" True TUtf8
+      flag-field = field "flag" True TBool
       ids = arr-from-ints [Some 10, Some 20, None, Some 30]
       names = arr-from-strings [Some "alpha", None, Some "gamma", Some "δelta"]
       flags = arr-from-bools [Some True, Some False, Some True, None]
       batch = Batch { rows = 4, columns = [ids, names, flags] }
-  in Table { schema = [id-field, name-field, flag-field], batches = [batch] }
+  in Table { schema = [id-field, name-field, flag-field], meta = Nil, batches = [batch] }
 
 -- | 0 when the names column holds what `sample` put in.
 names-code: Table -> Int

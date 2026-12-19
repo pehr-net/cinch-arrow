@@ -2,32 +2,48 @@
 -- checked against: `json-table` turns a file of that format into a `Table`,
 -- and `table-diff` names the first place two tables differ.
 --
--- The format (Arrow's "Integration testing" page) is an object with `schema`
--- and `batches`. A field is `name`, `nullable`, `type` and `children`; a
--- column is `name`, `count`, `VALIDITY` (1 or 0 per slot, present for every
--- field), `OFFSET` for types with offsets, `DATA` (one entry per slot, null
--- slots included) for types with values, and `children`, one column per
--- child field, for nested types. In `DATA`, 64-bit integers are strings,
--- other integers and floats are numbers, booleans are `true` or `false`,
--- Utf8 is text and the binary types are uppercase hex. 64-bit offsets are
--- strings too.
+-- The format (Arrow's "Integration testing" page) is an object with `schema`,
+-- `batches` and, when a field is dictionary-encoded, `dictionaries`. A field
+-- is `name`, `nullable`, `type`, `children`, and optionally `dictionary` and
+-- `metadata`; a dictionary-encoded field's `type` is the type of its values.
+-- A column is `name`, `count`, and the buffers its layout has:
 --
--- Only the types `arrow/array` holds are read; a dictionary field, or any
--- other type, is `Unsupported`, which is how a case this package does not
--- cover is told apart from a failure. A list's or map's `OFFSET` is read, as
--- it says where each slot's elements lie in the child; a string or binary
--- column's offsets are rebuilt from `DATA`, and comparing the tables compares
--- the values they delimit. Schema and field `metadata` are not read.
+-- * `VALIDITY`, 1 or 0 per slot, for every layout but Null, Union and
+--   RunEndEncoded;
+-- * `DATA`, one entry per slot, null slots included, for fixed-width,
+--   boolean, string and binary types and for a dictionary's indices;
+-- * `OFFSET` for lists, maps and dense unions, and with `SIZE` for list
+--   views;
+-- * `TYPE_ID` for unions;
+-- * `VIEWS` and `VARIADIC_DATA_BUFFERS` for the view types;
+-- * `children`, one column per child field, for nested types.
+--
+-- In `DATA`, 64-bit integers (and the 64-bit temporal types) are strings,
+-- other integers and floats are numbers, booleans are `true` or `false`,
+-- Utf8 is text and the binary types are uppercase hex. A decimal is the
+-- decimal text of its unscaled integer. A day-time interval is an object of
+-- `days` and `milliseconds`, a month-day-nano one of `months`, `days` and
+-- `nanoseconds`. 64-bit offsets and sizes are strings too. A view is `SIZE`
+-- and either `INLINED` (hex, or text for Utf8View) or `PREFIX_HEX`,
+-- `BUFFER_INDEX` and `OFFSET`.
+--
+-- A string or binary column's offsets are rebuilt from `DATA`; comparing the
+-- tables compares the values they delimit. Dictionaries are applied in file
+-- order, a delta appending a chunk, as the IPC reader does.
 --
 -- Two tables are equal as Arrow's validators judge them: same fields (name,
--- nullability, type, child fields), same batches and row counts, and in every
+-- nullability, type, child fields, dictionary index type and ordering,
+-- metadata), same schema metadata, same batches and row counts, and in every
 -- slot the same validity and, where valid, the same value. A list slot's value
 -- is its run of child slots, a struct slot's its children's slots at the same
--- index. Values under a null slot do not count, and floats compare by their
--- bits.
+-- index, a union slot's its child and that child's slot, a run-end-encoded
+-- slot's its run's value, a dictionary-encoded slot's its dictionary entry.
+-- Values under a null slot do not count, and floats compare by their bits.
+-- Dictionary ids are not compared, since a writer may number them afresh.
 
 import arrow/array
 import arrow/buf
+import arrow/flatbuf
 import data/bool
 import data/bytes
 import data/bytes/build
@@ -49,8 +65,8 @@ export json-table, table-diff
 -- JSON access ---------------------------------------------------------------
 
 jget: String -> Json -> Option Json
-jget key j = case j of
-  JObj k v rest -> if k == key then Some v else jget key rest
+jget did j = case j of
+  JObj k v rest -> if k == did then Some v else jget did rest
   _ -> None
 
 -- | An array's elements; anything else is empty.
@@ -63,19 +79,25 @@ bad: forall a. String -> Result ArrowError a
 bad what = Err (Malformed (string-concat "JSON: " what))
 
 need: String -> Json -> Result ArrowError Json
-need key j = case jget key j of
-  None -> bad (string-concat "missing " key)
+need did j = case jget did j of
+  None -> bad (string-concat "missing " did)
   Some v -> Ok v
 
 -- | `f` applied to the value under `key`.
 get-with: forall a. (Json -> Result ArrowError a) -> String -> Json -> Result ArrowError a
-get-with f key j = case need key j of
+get-with f did j = case need did j of
   Err e -> Err e
   Ok v -> f v
 
+-- | `f` applied to the value under `key`, or `dflt` when the key is absent.
+get-or: forall a. a -> (Json -> Result ArrowError a) -> String -> Json -> Result ArrowError a
+get-or dflt f did j = case jget did j of
+  None -> Ok dflt
+  Some v -> f v
+
 -- | `f` over the elements of the array under `key`.
 get-each: forall a. (Json -> Result ArrowError a) -> String -> Json -> Result ArrowError (List a)
-get-each f key j = get-with (\v -> each f (jlist v)) key j
+get-each f did j = get-with (\v -> each f (jlist v)) did j
 
 -- | `f` over every element, stopping at the first error.
 each: forall a b. (a -> Result ArrowError b) -> List a -> Result ArrowError (List b)
@@ -125,12 +147,77 @@ as-f64 j = case j of
 as-valid: Json -> Result ArrowError Bool
 as-valid j = map-result (\v -> ne-i64 v 0) (as-i64 j)
 
+hex-bytes: String -> Result ArrowError Bytes
+hex-bytes s = case hex-decode s of
+  Ok b -> Ok b
+  Err _ -> bad "bad hex"
+
 as-hex: Json -> Result ArrowError Bytes
 as-hex j = case j of
-  JStr s -> case hex-decode s of
-    Ok b -> Ok b
-    Err _ -> bad "bad hex"
+  JStr s -> hex-bytes s
   _ -> bad "expected hex"
+
+-- Decimals ------------------------------------------------------------------
+
+-- | Little-endian base-256 digits (each 0 to 255) times 10, plus `carry`;
+-- also the carry out of the last digit.
+times-ten-plus: List I64 -> I64 -> (List I64, I64)
+times-ten-plus digits carry = case digits of
+  Nil -> (Nil, carry)
+  Cons d rest ->
+    let v = wrapping-add-i64 (wrapping-mul-i64 d 10) carry in
+    let (more, out) = times-ten-plus rest (wrapping-shr-i64 v 8) in
+    (Cons (bit-and-i64 v 255) more, out)
+
+-- | Two's-complement negation of little-endian base-256 digits.
+negate-digits: List I64 -> I64 -> List I64
+negate-digits digits carry = case digits of
+  Nil -> Nil
+  Cons d rest ->
+    let v = wrapping-add-i64 (wrapping-sub-i64 255 d) carry in
+    Cons (bit-and-i64 v 255) (negate-digits rest (wrapping-shr-i64 v 8))
+
+-- | The decimal digits of `raw` from `i` folded into `digits`.
+read-digits: Buf -> I64 -> List I64 -> Result ArrowError (List I64)
+read-digits raw i digits =
+  if buf-len raw <= i then Ok digits
+  else case rd-u8 raw i of
+    Err e -> Err e
+    Ok c ->
+      let d = wrapping-sub-i64 (u8-to-i64 c) 48 in
+      if d < 0 || 9 < d then bad "decimal digit"
+      else case times-ten-plus digits d of
+        (next, out) -> if eq-i64 out 0 then read-digits raw (wrapping-add-i64 i 1) next else bad "decimal out of range"
+
+last-digit: List I64 -> I64
+last-digit ds = case ds of
+  Nil -> 0
+  Cons d Nil -> d
+  Cons _ rest -> last-digit rest
+
+-- | A decimal's unscaled integer, as text, in `width` little-endian
+-- two's-complement bytes. One spare byte catches a value out of range.
+decimal-bytes: I64 -> String -> Result ArrowError Bytes
+decimal-bytes width s = do
+  let raw = buf-of (string-to-bytes s)
+  first <-? rd-u8 raw 0
+  let sign = u8-to-i64 first
+  let negative = eq-i64 sign 45
+  let start = if negative || eq-i64 sign 43 then 1 else 0
+  nonempty <-? (if buf-len raw <= start then bad "empty decimal" else Ok ())
+  magnitude <-? read-digits raw start (replicate (nat-from-i64 (wrapping-add-i64 width 1)) 0)
+  let digits = if negative then negate-digits magnitude 1 else magnitude
+  let spare = last-digit digits
+  let top = last-digit (take (nat-from-i64 width) digits)
+  let fits = if negative then (eq-i64 spare 255 && 128 <= top) || all (\d -> eq-i64 d 0) digits
+             else eq-i64 spare 0 && top < 128
+  if fits then Ok (bytes-from-u8s (map wrapping-i64-to-u8 (take (nat-from-i64 width) digits)))
+  else bad (string-concat "decimal out of range: " s)
+
+decimal-json: I64 -> Json -> Result ArrowError Bytes
+decimal-json width v = case v of
+  JStr s -> decimal-bytes width s
+  _ -> bad "decimal value is not a string"
 
 -- Schema --------------------------------------------------------------------
 
@@ -144,14 +231,71 @@ int-of t = do
 float-of: Json -> Result ArrowError ArrowType
 float-of t = do
   precision <-? get-with as-string "precision" t
-  if precision == "SINGLE" then Ok (TFloat 32)
+  if precision == "HALF" then Ok (TFloat 16)
+  else if precision == "SINGLE" then Ok (TFloat 32)
   else if precision == "DOUBLE" then Ok (TFloat 64)
-  else Err (Unsupported (string-concat "floatingpoint " precision))
+  else bad (string-concat "floatingpoint " precision)
 
 fixed-of: Json -> Result ArrowError ArrowType
 fixed-of t = do
   width <-? get-with as-i64 "byteWidth" t
   if width < 0 then bad "negative byteWidth" else Ok (TFixedBinary width)
+
+-- | Decimal: `bitWidth` is absent in files written before Decimal256, and
+-- then 128.
+decimal-of: Json -> Result ArrowError ArrowType
+decimal-of t = do
+  precision <-? get-with as-i64 "precision" t
+  scale <-? get-with as-i64 "scale" t
+  width <-? get-or 128 as-i64 "bitWidth" t
+  if eq-i64 width 32 || eq-i64 width 64 || eq-i64 width 128 || eq-i64 width 256 then Ok (TDecimal width precision scale)
+  else bad "decimal bitWidth"
+
+unit-of: Json -> Result ArrowError TimeUnit
+unit-of t = do
+  u <-? get-with as-string "unit" t
+  if u == "SECOND" then Ok Second
+  else if u == "MILLISECOND" then Ok Milli
+  else if u == "MICROSECOND" then Ok Micro
+  else if u == "NANOSECOND" then Ok Nano
+  else bad (string-concat "time unit " u)
+
+date-of: Json -> Result ArrowError ArrowType
+date-of t = do
+  u <-? get-with as-string "unit" t
+  if u == "DAY" then Ok (TDate 32) else if u == "MILLISECOND" then Ok (TDate 64) else bad "date unit"
+
+time-of: Json -> Result ArrowError ArrowType
+time-of t = do
+  unit <-? unit-of t
+  width <-? get-with as-i64 "bitWidth" t
+  Ok (TTime unit width)
+
+timestamp-of: Json -> Result ArrowError ArrowType
+timestamp-of t = do
+  unit <-? unit-of t
+  zone <-? get-or None (\z -> map-result Some (as-string z)) "timezone" t
+  Ok (TTimestamp unit zone)
+
+interval-of: Json -> Result ArrowError ArrowType
+interval-of t = do
+  u <-? get-with as-string "unit" t
+  if u == "YEAR_MONTH" then Ok (TInterval YearMonth)
+  else if u == "DAY_TIME" then Ok (TInterval DayTime)
+  else if u == "MONTH_DAY_NANO" then Ok (TInterval MonthDayNano)
+  else bad (string-concat "interval unit " u)
+
+union-of: List Field -> Json -> Result ArrowError ArrowType
+union-of kids t = do
+  m <-? get-with as-string "mode" t
+  mode <-? (if m == "SPARSE" then Ok Sparse else if m == "DENSE" then Ok Dense else bad "union mode")
+  ids <-? get-or Nil (\v -> each as-i64 (jlist v)) "typeIds" t
+  Ok (TUnion mode ids (fields-of kids))
+
+run-end-of: List Field -> Result ArrowError ArrowType
+run-end-of kids = case kids of
+  Cons ends (Cons vals Nil) -> Ok (TRunEnd ends vals)
+  _ -> bad "runendencoded needs two children"
 
 one-kid: String -> List Field -> Result ArrowError Field
 one-kid what kids = case kids of
@@ -174,19 +318,32 @@ map-of kids t = do
 type-of: List Field -> Json -> Result ArrowError ArrowType
 type-of kids t = do
   name <-? get-with as-string "name" t
-  if name == "int" then int-of t
+  if name == "null" then Ok TNull
+  else if name == "int" then int-of t
   else if name == "floatingpoint" then float-of t
   else if name == "bool" then Ok TBool
+  else if name == "decimal" then decimal-of t
+  else if name == "date" then date-of t
+  else if name == "time" then time-of t
+  else if name == "timestamp" then timestamp-of t
+  else if name == "duration" then map-result TDuration (unit-of t)
+  else if name == "interval" then interval-of t
   else if name == "utf8" then Ok TUtf8
   else if name == "binary" then Ok TBinary
-  else if name == "fixedsizebinary" then fixed-of t
   else if name == "largeutf8" then Ok TLargeUtf8
   else if name == "largebinary" then Ok TLargeBinary
+  else if name == "utf8view" then Ok TUtf8View
+  else if name == "binaryview" then Ok TBinaryView
+  else if name == "fixedsizebinary" then fixed-of t
   else if name == "list" then map-result TList (one-kid "list" kids)
   else if name == "largelist" then map-result TLargeList (one-kid "largelist" kids)
+  else if name == "listview" then map-result TListView (one-kid "listview" kids)
+  else if name == "largelistview" then map-result TLargeListView (one-kid "largelistview" kids)
   else if name == "fixedsizelist" then fixed-list-of kids t
   else if name == "struct" then Ok (TStruct (fields-of kids))
   else if name == "map" then map-of kids t
+  else if name == "union" then union-of kids t
+  else if name == "runendencoded" then run-end-of kids
   else Err (Unsupported (string-concat "type " name))
 
 -- | The field's child fields; `children` may be absent for a flat type.
@@ -201,17 +358,40 @@ kids-fit t kids = case (child-fields t, kids) of
   (Nil, Cons _ _) -> bad "children on a type without them"
   _ -> Ok ()
 
+meta-entry: Json -> Result ArrowError Meta
+meta-entry m = do
+  k <-? get-with as-string "key" m
+  v <-? get-with as-string "value" m
+  Ok (Meta { key = k, value = v })
+
+-- | `metadata`, absent meaning none.
+meta-of: Json -> Result ArrowError (List Meta)
+meta-of j = get-or Nil (\v -> each meta-entry (jlist v)) "metadata" j
+
+-- | `dictionary`: `id`, `indexType` (an int type), `isOrdered`.
+dict-of: Json -> Result ArrowError (Option DictEncoding)
+dict-of f = case jget "dictionary" f of
+  None -> Ok None
+  Some d -> do
+    did <-? get-with as-i64 "id" d
+    index <-? get-with int-of "indexType" d
+    ordered <-? get-or False as-bool "isOrdered" d
+    case index of
+      TInt w s -> Ok (Some (DictEncoding { dict-id = did, index-width = w, index-signed = s, ordered = ordered }))
+      _ -> bad "dictionary indexType"
+
 field-of: Json -> Result ArrowError Field
 field-of f = do
   name <-? get-with as-string "name" f
   nullable <-? get-with as-bool "nullable" f
-  plain <-? (if is-some (jget "dictionary" f) then Err (Unsupported "dictionary-encoded field") else Ok ())
   kids <-? child-fields-of f
   ty <-? get-with (type-of kids) "type" f
   fits <-? kids-fit ty kids
-  Ok (Field { name = name, nullable = nullable, atype = ty })
+  dict <-? dict-of f
+  meta <-? meta-of f
+  Ok (Field { name = name, nullable = nullable, atype = ty, dict = dict, meta = meta })
 
--- Columns -------------------------------------------------------------------
+-- Buffers -------------------------------------------------------------------
 
 push-int: I64 -> BytesBuilder %1 -> I64 -> BytesBuilder
 push-int width bb v =
@@ -222,7 +402,8 @@ push-int width bb v =
 
 push-float: I64 -> BytesBuilder %1 -> F64 -> BytesBuilder
 push-float width bb f =
-  if eq-i64 width 32 then bb-push-u32-le bb (f32-bits (f64-to-f32 f))
+  if eq-i64 width 16 then bb-push-u16-le bb (wrapping-i64-to-u16 (f64-to-half f))
+  else if eq-i64 width 32 then bb-push-u32-le bb (f32-bits (f64-to-f32 f))
   else bb-push-u64-le bb (f64-bits f)
 
 -- | `xs` pushed onto `bb` by `push`, one slot after another. The builder is
@@ -251,100 +432,270 @@ offsets-of w raws = bb-finish (push-ends w raws 0 (push-int (wrapping-mul-i64 8 
 all-width: I64 -> List Bytes -> Bool
 all-width w raws = all (\r -> eq-i64 (bytes-len-i64 r) w) raws
 
--- | The offsets and values buffers of a column of type `t` from its `DATA`.
-lay-out: ArrowType -> List Json -> Result ArrowError (Bytes, Bytes)
-lay-out t vals = case t of
-  TInt width _ -> map-result (\vs -> (bytes-new 0, packed 64 (push-int width) vs)) (each as-i64 vals)
-  TFloat width -> map-result (\vs -> (bytes-new 0, packed 64 (push-float width) vs)) (each as-f64 vals)
-  TBool -> map-result (\vs -> (bytes-new 0, bitmap vs)) (each as-bool vals)
-  TUtf8 -> map-result (text-buffers 4) (each as-string vals)
-  TLargeUtf8 -> map-result (text-buffers 8) (each as-string vals)
-  TBinary -> map-result (\raws -> (offsets-of 4 raws, bytes-concat raws)) (each as-hex vals)
-  TLargeBinary -> map-result (\raws -> (offsets-of 8 raws, bytes-concat raws)) (each as-hex vals)
-  TFixedBinary width -> case each as-hex vals of
-    Err e -> Err e
-    Ok raws -> if all-width width raws then Ok (bytes-new 0, bytes-concat raws) else bad "fixedsizebinary value of the wrong width"
-  _ -> bad "DATA on a nested type"
+ints-of: I64 -> List Json -> Result ArrowError Bytes
+ints-of width vals = map-result (packed 64 (push-int width)) (each as-i64 vals)
+
+day-time: Json -> Result ArrowError Bytes
+day-time v = do
+  days <-? get-with as-i64 "days" v
+  ms <-? get-with as-i64 "milliseconds" v
+  Ok (bytes-concat [le32 days, le32 ms])
+
+month-day-nano: Json -> Result ArrowError Bytes
+month-day-nano v = do
+  months <-? get-with as-i64 "months" v
+  days <-? get-with as-i64 "days" v
+  ns <-? get-with as-i64 "nanoseconds" v
+  Ok (bytes-concat [le32 months, le32 days, le64 ns])
+
+-- | One entry per slot, each `width` bytes.
+fixed-of-each: I64 -> (Json -> Result ArrowError Bytes) -> List Json -> Result ArrowError Bytes
+fixed-of-each width f vals = case each f vals of
+  Err e -> Err e
+  Ok raws -> if all-width width raws then Ok (bytes-concat raws) else bad "value of the wrong width"
 
 text-buffers: I64 -> List String -> (Bytes, Bytes)
 text-buffers w ss = let raws = map string-to-bytes ss in (offsets-of w raws, bytes-concat raws)
 
--- | The values (and, for strings and binaries, offsets) laid out from `DATA`.
-data-buffers: ArrowType -> I64 -> Json -> Result ArrowError (Bytes, Bytes)
-data-buffers t count c = do
-  vals <-? get-with (\v -> Ok (jlist v)) "DATA" c
-  sized <-? (if eq-i64 (count-i64 vals) count then Ok () else bad "DATA length differs from count")
-  lay-out t vals
+-- | The values buffer of a fixed-width or boolean column from its `DATA`.
+fixed-data: ArrowType -> List Json -> Result ArrowError Bytes
+fixed-data t vals = case int-width t of
+  Some (width, _) -> ints-of width vals
+  None -> case t of
+    TFloat width -> map-result (packed 64 (push-float width)) (each as-f64 vals)
+    TBool -> map-result bitmap (each as-bool vals)
+    TDecimal width _ _ -> fixed-of-each (wrapping-shr-i64 width 3) (decimal-json (wrapping-shr-i64 width 3)) vals
+    TInterval DayTime -> fixed-of-each 8 day-time vals
+    TInterval MonthDayNano -> fixed-of-each 16 month-day-nano vals
+    TFixedBinary width -> fixed-of-each width as-hex vals
+    _ -> bad "DATA on a type without values"
 
--- | A list's or map's offsets, read from `OFFSET`, with no values buffer.
-offset-buffer: I64 -> Json -> Result ArrowError (Bytes, Bytes)
-offset-buffer w c = map-result (\offs -> (packed 64 (push-int (wrapping-mul-i64 8 w)) offs, bytes-new 0)) (get-each as-i64 "OFFSET" c)
+-- | One 16-byte view: its length, then the value inline (zero-padded to 12
+-- bytes), or its first 4 bytes, buffer index and offset.
+view-of: Bool -> Json -> Result ArrowError Bytes
+view-of textual v = do
+  size <-? get-with as-i64 "SIZE" v
+  case jget "INLINED" v of
+    Some inl -> do
+      raw <-? (if textual then map-result string-to-bytes (as-string inl) else as-hex inl)
+      let n = bytes-len-i64 raw
+      fits <-? (if n <= 12 && eq-i64 n size then Ok () else bad "inline view size")
+      Ok (bytes-concat [le32 size, raw, zeros (wrapping-sub-i64 12 n)])
+    None -> do
+      prefix <-? get-with as-hex "PREFIX_HEX" v
+      index <-? get-with as-i64 "BUFFER_INDEX" v
+      offset <-? get-with as-i64 "OFFSET" v
+      four <-? (if eq-i64 (bytes-len-i64 prefix) 4 then Ok () else bad "view prefix is not 4 bytes")
+      Ok (bytes-concat [le32 size, prefix, le32 index, le32 offset])
 
--- | The offsets and values buffers of a column, empty where the layout has
--- none.
-buffers-of: ArrowType -> I64 -> Json -> Result ArrowError (Bytes, Bytes)
-buffers-of t count c =
-  if has-values t then data-buffers t count c
-  else if eq-i64 (offset-width t) 0 then Ok (bytes-new 0, bytes-new 0)
-  else offset-buffer (offset-width t) c
+-- | A column's parts: offsets, values, sizes, variadic buffers.
+data Parts = { p-offsets: Bytes, p-values: Bytes, p-sizes: Bytes, p-variadic: List Bytes }
+
+parts: Bytes -> Bytes -> Bytes -> List Bytes -> Parts
+parts o v s x = Parts { p-offsets = o, p-values = v, p-sizes = s, p-variadic = x }
+
+no-bytes: Bytes
+no-bytes = bytes-new 0
+
+-- | The list `key` of column `c`, which must hold `n` entries.
+counted: String -> I64 -> Json -> Result ArrowError (List Json)
+counted did n c = do
+  vals <-? get-with (\v -> Ok (jlist v)) did c
+  if eq-i64 (count-i64 vals) n then Ok vals else bad (string-concat did " length differs from count")
+
+-- | The buffers of a column of layout type `t` and `n` slots.
+parts-of: ArrowType -> I64 -> Json -> Result ArrowError Parts
+parts-of t n c =
+  let w = offset-width t in
+  case t of
+    TNull -> Ok (parts no-bytes no-bytes no-bytes Nil)
+    TRunEnd _ _ -> Ok (parts no-bytes no-bytes no-bytes Nil)
+    TStruct _ -> Ok (parts no-bytes no-bytes no-bytes Nil)
+    TFixedList _ _ -> Ok (parts no-bytes no-bytes no-bytes Nil)
+    TUnion mode _ _ -> do
+      ids <-? counted "TYPE_ID" n c
+      types <-? ints-of 8 ids
+      offsets <-? dense-offsets mode n c
+      Ok (parts offsets types no-bytes Nil)
+    TUtf8 -> map-result (\ss -> let b = text-buffers w ss in parts (pair-one b) (pair-two b) no-bytes Nil) (get-data n c as-string)
+    TLargeUtf8 -> map-result (\ss -> let b = text-buffers w ss in parts (pair-one b) (pair-two b) no-bytes Nil) (get-data n c as-string)
+    TBinary -> map-result (\raws -> parts (offsets-of w raws) (bytes-concat raws) no-bytes Nil) (get-data n c as-hex)
+    TLargeBinary -> map-result (\raws -> parts (offsets-of w raws) (bytes-concat raws) no-bytes Nil) (get-data n c as-hex)
+    TUtf8View -> views-of True n c
+    TBinaryView -> views-of False n c
+    TListView _ -> do
+      offs <-? counted "OFFSET" n c
+      sizes <-? counted "SIZE" n c
+      o <-? ints-of (wrapping-mul-i64 8 w) offs
+      s <-? ints-of (wrapping-mul-i64 8 w) sizes
+      Ok (parts o no-bytes s Nil)
+    TLargeListView _ -> do
+      offs <-? counted "OFFSET" n c
+      sizes <-? counted "SIZE" n c
+      o <-? ints-of (wrapping-mul-i64 8 w) offs
+      s <-? ints-of (wrapping-mul-i64 8 w) sizes
+      Ok (parts o no-bytes s Nil)
+    _ ->
+      if 0 < w then do
+        offs <-? get-each as-i64 "OFFSET" c
+        Ok (parts (packed 64 (push-int (wrapping-mul-i64 8 w)) offs) no-bytes no-bytes Nil)
+      else do
+        vals <-? counted "DATA" n c
+        v <-? fixed-data t vals
+        Ok (parts no-bytes v no-bytes Nil)
+
+-- | A dense union's offsets; a sparse union has none.
+dense-offsets: UnionMode -> I64 -> Json -> Result ArrowError Bytes
+dense-offsets mode n c = case mode of
+  Sparse -> Ok no-bytes
+  Dense -> case counted "OFFSET" n c of
+    Err e -> Err e
+    Ok offs -> ints-of 32 offs
+
+get-data: forall a. I64 -> Json -> (Json -> Result ArrowError a) -> Result ArrowError (List a)
+get-data n c f = case counted "DATA" n c of
+  Err e -> Err e
+  Ok vals -> each f vals
+
+views-of: Bool -> I64 -> Json -> Result ArrowError Parts
+views-of textual n c = do
+  vs <-? counted "VIEWS" n c
+  views <-? each (view-of textual) vs
+  bufs <-? get-or Nil (\v -> each as-hex (jlist v)) "VARIADIC_DATA_BUFFERS" c
+  Ok (parts no-bytes (bytes-concat views) no-bytes bufs)
+
+-- Columns and tables --------------------------------------------------------
 
 -- | The child columns of a nested column, one per child field.
 children-of: List Field -> Json -> Result ArrowError (List Array)
 children-of fields c = case fields of
   Nil -> Ok Nil
-  _ -> get-with (\v -> columns-of fields (jlist v)) "children" c
+  _ -> get-with (\v -> columns-of False fields (jlist v)) "children" c
 
-column-of: Field -> Json -> Result ArrowError Array
-column-of f c = do
+-- | The column for field `f`. A dictionary's column is named after its id,
+-- not its field, so `named` says whether to check the name.
+column-of: Bool -> Field -> Json -> Result ArrowError Array
+column-of named f c = do
   name <-? get-with as-string "name" c
-  count <-? get-with as-i64 "count" c
-  valid <-? get-each as-valid "VALIDITY" c
-  same-name <-? (if name == f.name then Ok () else bad (string-concat "column out of schema order: " name))
-  sizes <-? (if eq-i64 (count-i64 valid) count then Ok () else bad (string-concat "VALIDITY length differs from count in " name))
-  bufs <-? buffers-of f.atype count c
-  kids <-? children-of (child-fields f.atype) c
-  Ok (arr-from-parts f.atype valid (pair-one bufs) (pair-two bufs) kids)
+  n <-? get-with as-i64 "count" c
+  same-name <-? (if not named || name == f.name then Ok () else bad (string-concat "column out of schema order: " name))
+  let t = layout-type f
+  valid <-? (if has-validity t then map-result Some (get-with (\v -> each as-valid (jlist v)) "VALIDITY" c) else Ok None)
+  sized <-? (case valid of
+               Some vs -> if eq-i64 (count-i64 vs) n then Ok () else bad (string-concat "VALIDITY length differs from count in " name)
+               None -> Ok ())
+  ps <-? parts-of t n c
+  kids <-? children-of (child-fields t) c
+  Ok (arr-build t n valid ps.p-offsets ps.p-values ps.p-sizes ps.p-variadic kids NoDict)
 
-columns-of: List Field -> List Json -> Result ArrowError (List Array)
-columns-of fields cols = case (fields, cols) of
+columns-of: Bool -> List Field -> List Json -> Result ArrowError (List Array)
+columns-of named fields cols = case (fields, cols) of
   (Nil, Nil) -> Ok Nil
-  (Cons f fs, Cons c cs) -> case column-of f c of
+  (Cons f fs, Cons c cs) -> case column-of named f c of
     Err e -> Err e
-    Ok a -> map-result (\rest -> Cons a rest) (columns-of fs cs)
+    Ok a -> map-result (\rest -> Cons a rest) (columns-of named fs cs)
   _ -> bad "column count differs from the schema"
 
-batch-of: List Field -> Json -> Result ArrowError Batch
-batch-of fields b = do
+batch-of: List Field -> Dicts -> Json -> Result ArrowError Batch
+batch-of fields ds b = do
   rows <-? get-with as-i64 "count" b
   cols <-? get-with (\v -> Ok (jlist v)) "columns" b
-  arrays <-? columns-of fields cols
-  Ok (Batch { rows = rows, columns = arrays })
+  arrays <-? columns-of True fields cols
+  attached <-? attach-all ds fields arrays Nil
+  Ok (Batch { rows = rows, columns = attached })
+
+-- | One entry of `dictionaries`: `id`, `data` (a batch of one column) and,
+-- for a delta, `isDelta`.
+dictionary-of: List (I64, Field) -> Dicts -> Json -> Result ArrowError Dicts
+dictionary-of dfs ds d = do
+  did <-? get-with as-i64 "id" d
+  delta <-? get-or False as-bool "isDelta" d
+  vf <-? (case id-lookup did dfs of
+            Some f -> Ok f
+            None -> bad (string-concat "dictionary for no field: " (i64-text did)))
+  body <-? need "data" d
+  cols <-? get-with (\v -> Ok (jlist v)) "columns" body
+  column <-? (case cols of
+                Cons c Nil -> column-of False vf c
+                _ -> bad "dictionary data is not one column")
+  values <-? attach ds vf column
+  add-dict ds did delta values
+
+dictionaries-of: List (I64, Field) -> Dicts -> List Json -> Result ArrowError Dicts
+dictionaries-of dfs ds entries = case entries of
+  Nil -> Ok ds
+  Cons d rest -> case dictionary-of dfs ds d of
+    Err e -> Err e
+    Ok next -> dictionaries-of dfs next rest
 
 -- | A table from a parsed integration JSON file.
 json-table: Json -> Result ArrowError Table
 json-table j = do
   schema <-? need "schema" j
   fields <-? get-each field-of "fields" schema
-  batches <-? get-each (batch-of fields) "batches" j
-  Ok (Table { schema = fields, batches = batches })
+  meta <-? meta-of schema
+  entries <-? get-or Nil (\v -> Ok (jlist v)) "dictionaries" j
+  ds <-? dictionaries-of (dict-fields fields) (Dicts { known = Nil }) entries
+  batches <-? get-each (batch-of fields ds) "batches" j
+  Ok (Table { schema = fields, meta = meta, batches = batches })
 
 -- Comparing -----------------------------------------------------------------
 
+unit-eq: TimeUnit -> TimeUnit -> Bool
+unit-eq a b = case (a, b) of
+  (Second, Second) -> True
+  (Milli, Milli) -> True
+  (Micro, Micro) -> True
+  (Nano, Nano) -> True
+  _ -> False
+
+interval-eq: IntervalUnit -> IntervalUnit -> Bool
+interval-eq a b = case (a, b) of
+  (YearMonth, YearMonth) -> True
+  (DayTime, DayTime) -> True
+  (MonthDayNano, MonthDayNano) -> True
+  _ -> False
+
+mode-eq: UnionMode -> UnionMode -> Bool
+mode-eq a b = case (a, b) of
+  (Sparse, Sparse) -> True
+  (Dense, Dense) -> True
+  _ -> False
+
+ids-eq: List I64 -> List I64 -> Bool
+ids-eq xs ys = case (xs, ys) of
+  (Nil, Nil) -> True
+  (Cons x xr, Cons y yr) -> eq-i64 x y && ids-eq xr yr
+  _ -> False
+
 type-eq: ArrowType -> ArrowType -> Bool
 type-eq a b = case (a, b) of
+  (TNull, TNull) -> True
   (TInt w s, TInt v t) -> eq-i64 w v && s == t
   (TFloat w, TFloat v) -> eq-i64 w v
   (TBool, TBool) -> True
+  (TDecimal w p s, TDecimal v q t) -> eq-i64 w v && eq-i64 p q && eq-i64 s t
+  (TDate w, TDate v) -> eq-i64 w v
+  (TTime u w, TTime v x) -> unit-eq u v && eq-i64 w x
+  (TTimestamp u z, TTimestamp v y) -> unit-eq u v && opt-eq (\p q -> p == q) z y
+  (TDuration u, TDuration v) -> unit-eq u v
+  (TInterval u, TInterval v) -> interval-eq u v
   (TUtf8, TUtf8) -> True
   (TBinary, TBinary) -> True
-  (TFixedBinary w, TFixedBinary v) -> eq-i64 w v
   (TLargeUtf8, TLargeUtf8) -> True
   (TLargeBinary, TLargeBinary) -> True
+  (TUtf8View, TUtf8View) -> True
+  (TBinaryView, TBinaryView) -> True
+  (TFixedBinary w, TFixedBinary v) -> eq-i64 w v
   (TList f, TList g) -> field-eq f g
   (TLargeList f, TLargeList g) -> field-eq f g
+  (TListView f, TListView g) -> field-eq f g
+  (TLargeListView f, TLargeListView g) -> field-eq f g
   (TFixedList f n, TFixedList g m) -> eq-i64 n m && field-eq f g
   (TStruct fs, TStruct gs) -> fields-eq (fields-list fs) (fields-list gs)
   (TMap f p, TMap g q) -> p == q && field-eq f g
+  (TUnion m i fs, TUnion n j gs) -> mode-eq m n && ids-eq i j && fields-eq (fields-list fs) (fields-list gs)
+  (TRunEnd r v, TRunEnd s w) -> field-eq r s && field-eq v w
   _ -> False
 
 fields-eq: List Field -> List Field -> Bool
@@ -359,23 +710,58 @@ opt-eq eq x y = case (x, y) of
   (Some p, Some q) -> eq p q
   _ -> False
 
--- | Slot `i` of `a` and slot `j` of `b`, two arrays of the same type:
--- validity, then the value. The indices differ inside lists, whose runs of
--- child slots may start at different offsets in the two arrays.
+-- | Index type and ordering; not the id.
+dict-eq: DictEncoding -> DictEncoding -> Bool
+dict-eq d e = eq-i64 d.index-width e.index-width && d.index-signed == e.index-signed && d.ordered == e.ordered
+
+-- | The same entries, in any order.
+meta-eq: List Meta -> List Meta -> Bool
+meta-eq xs ys =
+  eq-i64 (count-i64 xs) (count-i64 ys)
+  && all (\m -> any (\n -> m.key == n.key && m.value == n.value) ys) xs
+
+field-eq: Field -> Field -> Bool
+field-eq f g =
+  f.name == g.name && f.nullable == g.nullable && type-eq f.atype g.atype
+  && opt-eq dict-eq f.dict g.dict && meta-eq f.meta g.meta
+
+is-dict: Array -> Bool
+is-dict a = case a.dict of
+  NoDict -> False
+  DictChunks _ -> True
+
+-- | Slot `i` of `a` and slot `j` of `b`, two arrays of the same field:
+-- validity, then the value. The indices differ inside lists, unions, runs
+-- and dictionaries.
 slot-eq: Array -> I64 -> Array -> I64 -> Bool
 slot-eq a i b j =
   if not (arr-valid a i == arr-valid b j) then False
   else if not (arr-valid a i) then True
-  else case a.kind of
-    TInt _ _ -> opt-eq eq-i64 (arr-int a i) (arr-int b j)
+  else if is-dict a || is-dict b then
+    case (arr-dict-slot a i, arr-dict-slot b j) of
+      (Some (ca, x), Some (cb, y)) -> slot-eq ca x cb y
+      _ -> False
+  else value-eq a i b j
+
+value-eq: Array -> I64 -> Array -> I64 -> Bool
+value-eq a i b j = case int-width a.kind of
+  Some _ -> opt-eq eq-i64 (arr-int a i) (arr-int b j)
+  None -> case a.kind of
     TFloat _ -> opt-eq eq-u64 (map-option f64-bits (arr-float a i)) (map-option f64-bits (arr-float b j))
     TBool -> opt-eq (\p q -> p == q) (arr-bool a i) (arr-bool b j)
     TStruct _ -> kids-eq (arr-children a) i (arr-children b) j
     TList _ -> range-eq a i b j
     TLargeList _ -> range-eq a i b j
+    TListView _ -> range-eq a i b j
+    TLargeListView _ -> range-eq a i b j
     TFixedList _ _ -> range-eq a i b j
     TMap _ _ -> range-eq a i b j
-    _ -> opt-eq (\p q -> buf-bytes p == buf-bytes q) (arr-binary a i) (arr-binary b j)
+    TUnion _ _ _ -> union-eq a i b j
+    TRunEnd _ _ -> run-value-eq a i b j
+    TNull -> True
+    t ->
+      if 0 < fixed-bytes t then opt-eq (\p q -> buf-bytes p == buf-bytes q) (arr-fixed a i) (arr-fixed b j)
+      else opt-eq (\p q -> buf-bytes p == buf-bytes q) (arr-binary a i) (arr-binary b j)
 
 -- | A struct slot: every child at the same slot.
 kids-eq: List Array -> I64 -> List Array -> I64 -> Bool
@@ -397,6 +783,21 @@ run-eq: Array -> I64 -> Array -> I64 -> Nat -> Bool
 run-eq ca s cb t k =
   if k == 0 then True
   else slot-eq ca s cb t && run-eq ca (wrapping-add-i64 s 1) cb (wrapping-add-i64 t 1) (k - 1)
+
+-- | A union slot: the same child, and that child's slots equal.
+union-eq: Array -> I64 -> Array -> I64 -> Bool
+union-eq a i b j = case (arr-union a i, arr-union b j) of
+  (Some (p, x), Some (q, y)) ->
+    eq-i64 p q && (case (nth (nat-from-i64 p) (arr-children a), nth (nat-from-i64 q) (arr-children b)) of
+      (Some ca, Some cb) -> slot-eq ca x cb y
+      _ -> False)
+  _ -> False
+
+-- | A run-end-encoded slot: its runs' values equal.
+run-value-eq: Array -> I64 -> Array -> I64 -> Bool
+run-value-eq a i b j = case (arr-run a i, arr-run b j, arr-children a, arr-children b) of
+  (Some x, Some y, Cons _ (Cons va _), Cons _ (Cons vb _)) -> slot-eq va x vb y
+  _ -> False
 
 -- | The first slot from `i` (k slots) where the arrays differ.
 first-diff: Array -> Array -> Nat -> I64 -> Option I64
@@ -433,12 +834,10 @@ batches-diff fields k xs ys = case (xs, ys) of
       None -> batches-diff fields (wrapping-add-i64 k 1) xa xb
   _ -> Some "batch count differs"
 
-field-eq: Field -> Field -> Bool
-field-eq f g = f.name == g.name && f.nullable == g.nullable && type-eq f.atype g.atype
-
 -- | `None` when the tables hold the same data, else where they first differ.
 table-diff: Table -> Table -> Option String
 table-diff x y =
   if not (eq-i64 (count-i64 x.schema) (count-i64 y.schema)) then Some "field count differs"
   else if not (all (\p -> field-eq (pair-one p) (pair-two p)) (zip x.schema y.schema)) then Some "schema differs"
+  else if not (meta-eq x.meta y.meta) then Some "schema metadata differs"
   else batches-diff x.schema 0 x.batches y.batches
