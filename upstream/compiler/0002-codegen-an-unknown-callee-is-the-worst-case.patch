@@ -1,0 +1,36 @@
+Subject: [PATCH] codegen: a callee the module does not define is the worst case
+
+classify_units skipped a callee with no class in this module, so a
+function whose only effects came through another module's unit was
+classed memory(none) speculatable. A top-level constant built by
+calling string-concat is such a function: at --opt-level 1 and above
+LLVM merged two uses into one call and dropped the result twice, a
+use-after-free. A nine-line program (two uses of `j = string-concat
+"a" "b"`) exits 1 at -O1 to -O3 and 0 at -O0; with this change, 0 at
+every level. The Core and the IR before clang are identical at -O0 and
+-O1: only the attributes change what the optimiser may do.
+
+---
+diff --git a/seed/src/codegen.rs b/seed/src/codegen.rs
+index 8ef9015..d5f83dc 100644
+--- a/seed/src/codegen.rs
++++ b/seed/src/codegen.rs
+@@ -5296,7 +5311,18 @@ fn classify_units(units: &[EmittedUnit]) -> HashMap<String, UnitClass> {
+         for u in units {
+             let mut c = out[&u.name];
+             for g in &u.scan.callees {
++                // A callee this module does not define (another module's
++                // unit, linked from its object or a base artifact) has no
++                // class here, so it is taken as the worst case: it may read
++                // and write memory, allocate, free and not return. Skipping
++                // it would let a caller that allocates through it claim
++                // `memory(none)`, and LLVM would merge two calls that each
++                // return a fresh owned value.
+                 let Some(gc) = out.get(g) else {
++                    c.mem = MemClass::ReadWrite;
++                    c.speculatable = false;
++                    c.willreturn = false;
++                    c.nofree = false;
+                     continue;
+                 };
+                 c.mem = c.mem.max(gc.mem);

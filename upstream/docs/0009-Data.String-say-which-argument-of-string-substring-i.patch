@@ -1,0 +1,29 @@
+From 4117c1cb93a788eafa2fb4dfec3415ecb844376f Mon Sep 17 00:00:00 2001
+From: cinch-arrow <cinch-arrow@invalid>
+Date: Sat, 19 Dec 2026 15:57:33 -0600
+Subject: [PATCH 9/9] Data.String: say which argument of string-substring-index
+ is the needle
+
+Its type is String -> String -> Option Nat with no doc comment, and the
+names appear only in the equation. Passing the text first returns None
+without complaint. Document the order with an example (checked: it
+returns Some 1). Naming the parameters in the signature would do the
+same for every reader of the type.
+---
+ packages/stdlib/data/string.cinch | 3 +++
+ 1 file changed, 3 insertions(+)
+
+diff --git a/packages/stdlib/data/string.cinch b/packages/stdlib/data/string.cinch
+index de58831..7ad871c 100644
+--- a/packages/stdlib/data/string.cinch
++++ b/packages/stdlib/data/string.cinch
+@@ -921,6 +921,9 @@ string-length text =
+ -- Like memchr's searches on borrowed UTF-8 slices, these queries scan the
+ -- backing in place. Only answers cross the module boundary.
+ -- https://github.com/BurntSushi/memchr#why-is-the-standard-librarys-substring-search-so-much-slower
++-- | The scalar index of the first occurrence of `needle` in `text`, or
++-- `None`. The needle comes first: `string-substring-index "=" "a=b"` is
++-- `Some 1`.
+ string-substring-index: String -> String -> Option Nat
+ string-substring-index needle text =
+   let raw = string-bytes-raw text in

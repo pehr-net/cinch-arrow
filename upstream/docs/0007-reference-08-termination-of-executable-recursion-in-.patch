@@ -1,0 +1,79 @@
+From cde2451003ca7b512ace98f2367b715fb4e376d1 Mon Sep 17 00:00:00 2001
+From: cinch-arrow <cinch-arrow@invalid>
+Date: Sat, 19 Dec 2026 15:57:33 -0600
+Subject: [PATCH 7/9] reference 08: termination of executable recursion in
+ practice
+
+Twenty functions of an Arrow reader started as #[diverges] because the
+rules below are not written down, and each was found by compiling. All
+twenty are now proved. The new section states what size-change descent
+follows, when a depth measure is needed and how mutual recursion must be
+merged to satisfy it, what a measure may contain (including the exact
+rule for I64 steps), saturation, and the tuple-scrutinee difference
+between the two checkers, with two examples that run.
+---
+ reference/08-dependent-types-and-proofs.md | 51 ++++++++++++++++++++++
+ 1 file changed, 51 insertions(+)
+
+diff --git a/reference/08-dependent-types-and-proofs.md b/reference/08-dependent-types-and-proofs.md
+index b961130..ee648cc 100644
+--- a/reference/08-dependent-types-and-proofs.md
++++ b/reference/08-dependent-types-and-proofs.md
+@@ -298,6 +298,57 @@ If the function passed to `congr` does not produce the expected equality, the ch
+ 
+ Executable functions are total by default: recursive definitions must decrease structurally or supply a `#[decreases(expr)]` measure unless marked `#[diverges]`. To keep `Prop` logically consistent, every `spec` and `proof` definition must terminate unconditionally, and every inductive `data` type must be strictly positive.
+ 
++## Termination of executable recursion in practice
++
++Two checkers accept a recursive function: size-change descent, with no annotation, and a `#[decreases(...)]` measure. What each follows:
++
++- **Size-change descent follows a record field and a match on a recursive type, not a list a function returns.** A walk over a tree whose children sit in a field recurses on the field's own type:
++
++<!-- cinch:run exit=0 -->
++```cinch
++data Tree = { label: I64, kids: Forest }
++
++data Forest
++  | Done
++  | More Tree Forest
++
++size: Tree -> I64
++size t = wrapping-add-i64 1 (size-all t.kids)
++
++size-all: Forest -> I64
++size-all f = case f of
++  Done -> 0
++  More t rest -> wrapping-add-i64 (size t) (size-all rest)
++
++main: Int
++main = if size (Tree { label = 0, kids = More (Tree { label = 1, kids = Done }) Done }) == 2 then 0 else 1
++```
++
++  The same walk over children a helper returns (`count (kids-of t)`) is refused: the checker cannot relate the helper's result to `t`.
++
++- **Children reached through a function need a depth measure.** Carry a `Nat` depth, refuse past a limit, and give a lexicographic measure. Every recursive call, including each edge of a mutually recursive group, must decrease the measure, so walks a depth drops on only one edge of are merged into one function:
++
++<!-- cinch:run exit=0 -->
++```cinch
++data Tree = { label: I64, kids: List Tree }
++
++kids-of: Tree -> List Tree
++kids-of t = t.kids
++
++#[decreases(depth, ts)]
++count: Nat -> List Tree -> I64
++count depth ts = case ts of
++  Nil -> 0
++  Cons t rest -> wrapping-add-i64 (if depth == 0 then 1 else wrapping-add-i64 1 (count (depth - 1) (kids-of t))) (count depth rest)
++
++main: Int
++main = if count 64 (Cons (Tree { label = 0, kids = Cons (Tree { label = 1, kids = Nil }) Nil }) Nil) == 2 then 0 else 1
++```
++
++- **A measure is arithmetic over parameters.** A call in it is refused (`#[decreases(buf-len b - at)]`: pass the length as a parameter). A `Nat` counter that each call lowers by one is the simplest measure; the standard library's all are. An `I64` measure such as `n - at` is accepted when each step is `wrapping-add-i64` and provably exact: a literal step passes, a step by a parameter needs a guard from which the addition cannot overflow, and `+` on `I64` is not a decidable arithmetic expression.
++- **Recursive calls are saturated.** `read-n n 0 (read-field (depth - 1))` is refused; `(\ft -> read-field (depth - 1) ft)` is accepted.
++- **A measure's structural component is matched directly.** `case (fields, cols) of` satisfies size-change descent but not the `#[decreases]` verifier; `case fields of` with an inner `case cols of` satisfies both.
++
+ ## `spec` and `proof` termination
+ 
+ A `spec` function defines pure ghost logic for specifications and type-level reasoning; a `proof` defines a proposition witness. Both must decrease structurally on an inductive argument on every recursive call:

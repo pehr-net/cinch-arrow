@@ -1,0 +1,127 @@
+Subject: [PATCH] codegen: copy standard-library prims into an executable built against the base artifact
+
+An executable built at --opt-level 1 or above links the standard
+library as a prebuilt base artifact. A `prim` defined there reached the
+program only as a `declare`, so LLVM could not inline it and every
+arithmetic step in a loop was a call: wrapping-add-i64, bit-and-i64,
+the shifts. An object build already copies other modules' prims,
+linkonce_odr, so the optimiser sees their bodies; an executable against
+a base artifact now does the same. A program that does not carry a
+prim's definition builds its units from the prim's plan, and a copied
+prim also carries its object-closure accessor, since a caller taking it
+as a value names the accessor and nothing else defines it.
+
+Measured on a masked int64 column sum, 32M values from a mapped file,
+--opt-level 2, x86-64 baseline: a word-at-a-time loop written with
+standard-library operations goes from 12.6 to 3.0 ns a value; with
+--interface-optimisations naming the stored standard library, so that
+instance methods such as Ord_I64.< inline too, to under 1 ns, the speed
+of the same loop written with module-local prims and of Arrow C++.
+
+---
+diff --git a/seed/src/codegen.rs b/seed/src/codegen.rs
+index 8ef9015..d5f83dc 100644
+--- a/seed/src/codegen.rs
++++ b/seed/src/codegen.rs
+@@ -1433,7 +1433,12 @@ fn emit_module_cow(
+     }
+ 
+     let mut primitive_symbols: HashSet<String> = reg.prims.iter().map(|op| op.symbol()).collect();
+-    if object {
++    // A `prim` another module defines is copied into every module that
++    // calls it, `linkonce_odr`, so LLVM sees its body and inlines it; the
++    // linker keeps one definition. An executable linked against a prebuilt
++    // base artifact needs the copies as much as an object does.
++    let copies_prims = object || !emit_modules.is_empty();
++    if copies_prims {
+         for plan in &program.prims {
+             if !emitted_symbol(&plan.unit, emit_modules) {
+                 primitive_symbols.insert(plan.unit.clone());
+@@ -1688,6 +1693,14 @@ fn emit_module_cow(
+             lower_fn(f, &mut unit_spill, &mut spilled_up_to)?;
+         }
+     }
++    if copies_prims {
++        let lowered: HashSet<String> = units.iter().map(|u| u.name.clone()).collect();
++        for plan in &program.prims {
++            if !lowered.contains(&plan.unit) && !emitted_symbol(&plan.unit, emit_modules) {
++                prim_plan_units(&mut units, &cx, &reg, plan, crate::core::FnHints::default())?;
++            }
++        }
++    }
+     for inst in &program.instances {
+         let info = reg
+             .insts
+@@ -1822,7 +1835,7 @@ fn emit_module_cow(
+             } else if exported_check || odr(&owner) {
+                 Some("weak_odr")
+             } else {
+-                (object && primitive).then_some("linkonce_odr")
++                (copies_prims && primitive).then_some("linkonce_odr")
+             },
+             // An object is a link-time artifact: any consumer may take
+             // any of its exported functions as a value, and the module
+@@ -1835,10 +1848,12 @@ fn emit_module_cow(
+             // whole.
+             object || !prune || closure_taken.contains(u.name.as_str()),
+         );
+-        if object && reg.arity.contains_key(&u.name) && !private(&u.name) {
++        if (object || (copies_prims && primitive)) && reg.arity.contains_key(&u.name) && !private(&u.name) {
+             // Static closure blocks are module-local. Export an accessor
+             // instead of relying on a platform linker to expose storage
+-            // that belongs to this module.
++            // that belongs to this module. A copied `prim` carries its
++            // own, `linkonce_odr` as the copy is, since a caller taking it
++            // as a value names the accessor and nothing else defines it.
+             out.push_str(&format!(
+                 "define {}i64 @{}() {{\nentry:\n  ret i64 ptrtoint (ptr {} to i64)\n}}\n",
+                 if exported_check || odr(&u.name) { "weak_odr " } else if primitive { "linkonce_odr " } else { "" },
+@@ -23364,6 +23390,20 @@ fn prim_decl_units(
+         .ok_or_else(|| {
+             crate::Error::plain(format!("internal error: no prim plan for unit {}", f.id))
+         })?;
++    prim_plan_units(units, cx, reg, plan, f.hints)
++}
++
++/// A `prim` declaration's implementation units and wrapper, from its plan:
++/// for a definition this program carries (`prim_decl_units`), or for a
++/// `prim` of a module a prebuilt base artifact defines, copied so LLVM can
++/// inline it.
++fn prim_plan_units(
++    units: &mut Vec<EmittedUnit>,
++    cx: &LowerCx,
++    reg: &Registry,
++    plan: &PrimPlan,
++    hints: crate::core::FnHints,
++) -> Result<()> {
+     let mut impl_names: Vec<String> = Vec::new();
+     for (fam, bi) in &plan.family_units {
+         let asm = fam == "asm";
+@@ -23406,7 +23446,7 @@ fn prim_decl_units(
+             rt_dispatch.push((rv.required_isa, variant_name));
+         }
+     }
+-    units.push(prim_wrapper_unit(cx, reg, plan, f, &impl_names, &rt_dispatch)?);
++    units.push(prim_wrapper_unit(cx, reg, plan, hints, &impl_names, &rt_dispatch)?);
+     Ok(())
+ }
+ 
+@@ -23578,7 +23618,7 @@ fn prim_wrapper_unit(
+     _cx: &LowerCx,
+     reg: &Registry,
+     plan: &PrimPlan,
+-    f: &FnDef,
++    hints: crate::core::FnHints,
+     impl_names: &[String],
+     rt_dispatch: &[(u64, String)],
+ ) -> Result<EmittedUnit> {
+@@ -23649,7 +23689,7 @@ fn prim_wrapper_unit(
+         scan.callees.insert(target.clone());
+         scan.refs.insert(target.clone());
+     }
+-    let mut wrapper_hints = f.hints;
++    let mut wrapper_hints = hints;
+     wrapper_hints.required_isa |= plan.required_isa;
+     if wrapper_hints.inline.is_none() {
+         if plan.required_isa != 0 || !rt_dispatch.is_empty() {
+ 

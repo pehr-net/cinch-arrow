@@ -1,0 +1,39 @@
+From e08716dfaff7a941fd2877f25a198397443078eb Mon Sep 17 00:00:00 2001
+From: cinch-arrow <cinch-arrow@invalid>
+Date: Sat, 19 Dec 2026 15:57:33 -0600
+Subject: [PATCH 5/9] reference 06: a branch fact attaches to a variable, not a
+ projection
+
+`if 0 <= a.len then nat-from-i64 a.len else 0` is refused for want of
+`0 <= a.len`, while the same test on a local variable is accepted (the
+standard library writes it that way). The chapter describes branch facts
+without saying which expressions they cover. Say so, with the let-bound
+form, which runs.
+---
+ reference/06-refinements.md | 13 +++++++++++++
+ 1 file changed, 13 insertions(+)
+
+diff --git a/reference/06-refinements.md b/reference/06-refinements.md
+index 7f7fe4e..ce06330 100644
+--- a/reference/06-refinements.md
++++ b/reference/06-refinements.md
+@@ -231,6 +231,19 @@ main = case safe-div 8 2 of
+   None -> 2
+ ```
+ 
++A branch fact attaches to a variable, not to a projection. `if 0 <= a.len then nat-from-i64 a.len else 0` is refused for want of `0 <= a.len`; binding the field first gives the fact a variable to attach to:
++
++<!-- cinch:run exit=0 -->
++```cinch
++data Span = { len: I64 }
++
++size: Span -> Nat
++size a = let n = a.len in if 0 <= n then nat-from-i64 n else 0
++
++main: Int
++main = if size (Span { len = 3 }) == 3 then 0 else 1
++```
++
+ # Control-flow facts
+ 
+ Ordinary branching expressions automatically introduce facts into their branches without allocating `Dec` or naming witnesses. Because `if c then a else b` elaborates to `case c of True -> a; False -> b`, the `True` branch gains `c` and the `False` branch gains its negation. All four patterns below discharge the `NonZero` requirement of `/`:
