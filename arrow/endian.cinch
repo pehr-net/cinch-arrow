@@ -1,0 +1,113 @@
+-- | Big-endian arrays turned little-endian, so every array this package holds
+-- has one byte order whatever file it came from.
+--
+-- A file whose schema says Big has its body buffers in big-endian order (its
+-- FlatBuffers metadata is little-endian regardless). `to-little` rewrites one
+-- array's own buffers by role:
+--
+-- * validity bitmaps, Bool values, FixedSizeBinary values, string and binary
+--   bytes, union type ids (one byte each) and view data buffers are kept;
+-- * offsets and list-view sizes are reversed per offset;
+-- * fixed-width values are reversed per value, a decimal whole, as it is one
+--   integer; a day-time interval per 4-byte field, a month-day-nano one as
+--   4, 4 and 8 bytes;
+-- * a view reverses its length, and when out of line its buffer index and
+--   offset, keeping its inline bytes or prefix.
+--
+-- A rewritten buffer is a fresh copy, so a big-endian file is read with one
+-- copy of its fixed-width buffers rather than none, as Arrow C++ does when it
+-- swaps on read. Children are rewritten by the caller as it reads them.
+
+import arrow/array
+import arrow/buf
+import data/bytes
+import data/bytes-builder
+import data/core
+import data/list
+import data/machine
+
+export to-little
+
+-- | Byte `i` of `b`. Callers stay within `b`, so the fallback never shows.
+byte-at: Buf -> I64 -> U8
+byte-at b i = case rd-u8 b i of
+  Ok v -> v
+  Err _ -> 0
+
+-- | Bytes [at, at+n) of `b`, last first.
+push-reversed: Buf -> I64 -> I64 -> BytesBuilder %1 -> BytesBuilder
+push-reversed b at n bb =
+  if n <= 0 then bb
+  else push-reversed b at (wrapping-sub-i64 n 1) (bb-push-u8 bb (byte-at b (wrapping-add-i64 at (wrapping-sub-i64 n 1))))
+
+-- | Bytes [at, at+n) of `b`, in order.
+push-copied: Buf -> I64 -> I64 -> BytesBuilder %1 -> BytesBuilder
+push-copied b at n bb =
+  if n <= 0 then bb
+  else push-copied b (wrapping-add-i64 at 1) (wrapping-sub-i64 n 1) (bb-push-u8 bb (byte-at b at))
+
+-- | From `at`, each field reversed, the field widths taken from `pattern` in
+-- turn and cycling; `left` is what remains of the pattern this round. A
+-- trailing piece too short for its field (padding) is copied.
+swap-fields: Buf -> List I64 -> List I64 -> I64 -> BytesBuilder %1 -> BytesBuilder
+swap-fields b pattern left at bb =
+  let rest-len = wrapping-sub-i64 (buf-len b) at in
+  if rest-len <= 0 then bb
+  else case left of
+    Nil -> case pattern of
+      Nil -> push-copied b at rest-len bb
+      _ -> swap-fields b pattern pattern at bb
+    Cons w more ->
+      if w <= rest-len then swap-fields b pattern more (wrapping-add-i64 at w) (push-reversed b at w bb)
+      else push-copied b at rest-len bb
+
+swap-pattern: List I64 -> Buf -> Buf
+swap-pattern pattern b = buf-of (bb-finish (swap-fields b pattern pattern 0 (bb-with-capacity (buf-len b))))
+
+-- | A big-endian 32-bit value at `at`.
+be32: Buf -> I64 -> I64
+be32 b at =
+  let byte = \k -> u8-to-i64 (byte-at b (wrapping-add-i64 at k)) in
+  bit-or-i64 (wrapping-shl-i64 (byte 0) 24) (bit-or-i64 (wrapping-shl-i64 (byte 1) 16) (bit-or-i64 (wrapping-shl-i64 (byte 2) 8) (byte 3)))
+
+-- | 16-byte views from `at`: length reversed; then 12 inline bytes kept, or
+-- a 4-byte prefix kept and the buffer index and offset reversed.
+swap-view-list: Buf -> I64 -> BytesBuilder %1 -> BytesBuilder
+swap-view-list b at bb =
+  let rest-len = wrapping-sub-i64 (buf-len b) at in
+  if rest-len <= 0 then bb
+  else if rest-len < 16 then push-copied b at rest-len bb
+  else
+    let size = be32 b at in
+    let bb1 = push-reversed b at 4 bb in
+    let bb2 = if size <= 12 then push-copied b (wrapping-add-i64 at 4) 12 bb1
+              else push-reversed b (wrapping-add-i64 at 12) 4 (push-reversed b (wrapping-add-i64 at 8) 4 (push-copied b (wrapping-add-i64 at 4) 4 bb1)) in
+    swap-view-list b (wrapping-add-i64 at 16) bb2
+
+swap-views: Buf -> Buf
+swap-views b = buf-of (bb-finish (swap-view-list b 0 (bb-with-capacity (buf-len b))))
+
+-- | The values buffer of an array of layout type `t`, little-endian.
+values-to-little: ArrowType -> Buf -> Buf
+values-to-little t v = case t of
+  TUtf8View -> swap-views v
+  TBinaryView -> swap-views v
+  TInterval DayTime -> swap-pattern [4] v
+  TInterval MonthDayNano -> swap-pattern [4, 4, 8] v
+  TFixedBinary _ -> v
+  _ ->
+    let w = fixed-bytes t in
+    if 1 < w then swap-pattern [w] v else v
+
+-- | Offsets or sizes, little-endian.
+offsets-to-little: ArrowType -> Buf -> Buf
+offsets-to-little t o =
+  let w = offset-width t in
+  if 0 < w then swap-pattern [w] o else o
+
+-- | The array with its own buffers little-endian; its children as given.
+to-little: Array -> Array
+to-little a = Array { kind = a.kind, len = a.len, nulls = a.nulls, validity = a.validity,
+                      offsets = offsets-to-little a.kind a.offsets, values = values-to-little a.kind a.values,
+                      sizes = offsets-to-little a.kind a.sizes, variadic = a.variadic,
+                      children = a.children, dict = a.dict }

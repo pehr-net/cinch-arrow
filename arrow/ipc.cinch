@@ -11,7 +11,11 @@
 -- dictionary as it stands when its own batch is read; record batches take
 -- each dictionary as it stands at the end of the file.
 --
--- It refuses, with `Unsupported`, compressed bodies and big-endian data.
+-- It refuses, with `Unsupported`, compressed bodies. A file whose schema says
+-- its data is big-endian is read too: each array's multi-byte buffers are
+-- rewritten little-endian as it is read (`arrow/endian`), and so are copies
+-- rather than views. The writer always writes little-endian.
+--
 -- Metadata V4 (Arrow before 1.0) is read too: its unions carry a validity
 -- bitmap, which is skipped.
 --
@@ -35,6 +39,7 @@
 
 import arrow/array
 import arrow/buf
+import arrow/endian
 import arrow/flatbuf
 import data/bytes
 import data/bytes/build
@@ -357,15 +362,16 @@ field-at b start i = do
   read-field ft
 
 -- | Schema: endianness 0 (Little 0, Big 1), fields 1, custom_metadata 2.
-read-schema: FbTable -> Result ArrowError (List Field, List Meta)
+-- Also returns whether the data is big-endian.
+read-schema: FbTable -> Result ArrowError (List Field, List Meta, Bool)
 read-schema s = do
   endianness <-? fb-u16 s 0 0
-  little <-? refuse-if (ne-i64 endianness 0) (Unsupported "big-endian data")
+  order-ok <-? refuse-if (1 < endianness) (Malformed "endianness")
   fields <-? fb-vector s 1
   let (count, start) = fields
   fs <-? read-n (to-nat count) 0 (field-at s.tbuf start) Nil
   meta <-? read-meta s 2
-  Ok (fs, meta)
+  Ok (fs, meta, eq-i64 endianness 1)
 
 -- Reading arrays ------------------------------------------------------------
 
@@ -415,8 +421,9 @@ part-of parts bufs p = case (parts, bufs) of
   _ -> none
 
 -- | The field nodes, buffer specs and variadic buffer counts not yet taken,
--- and whether the metadata is V4, whose unions carry a validity bitmap.
-data Rest = { nodes: List (I64, I64), specs: List (I64, I64), counts: List I64, legacy: Bool }
+-- whether the metadata is V4, whose unions carry a validity bitmap, and
+-- whether the body is big-endian.
+data Rest = { nodes: List (I64, I64), specs: List (I64, I64), counts: List I64, legacy: Bool, big: Bool }
 
 -- | One field's array: its node and buffers (its own, then any variadic
 -- ones), then its children's, depth first.
@@ -435,13 +442,13 @@ take-array body f r = case r.nodes of
     let (n-variadic, counts-left) = counted
     split <-? split-buffers body (skip + own + to-nat n-variadic) r.specs Nil
     let bufs = drop skip (pair-one split)
-    let next = Rest { nodes = more, specs = pair-two split, counts = counts-left, legacy = r.legacy }
+    let next = Rest { nodes = more, specs = pair-two split, counts = counts-left, legacy = r.legacy, big = r.big }
     kids <-? take-arrays body (child-fields t) next Nil
-    let a = Array { kind = t, len = pair-one node, nulls = pair-two node,
+    let raw = Array { kind = t, len = pair-one node, nulls = pair-two node,
                     validity = part-of parts bufs PValidity, offsets = part-of parts bufs POffsets,
                     values = part-of parts bufs PValues, sizes = part-of parts bufs PSizes,
                     variadic = drop own bufs, children = arrays-of (pair-one kids), dict = NoDict }
-    checked <-? check-array a
+    checked <-? check-array (if r.big then to-little raw else raw)
     Ok (checked, pair-two kids)
 
 -- | One array per field, in order.
@@ -615,8 +622,8 @@ read-message meta want = do
 
 -- | RecordBatch: length 0, nodes 1, buffers 2, compression 3,
 -- variadicBufferCounts 4. Returns its length and one array per field.
-read-arrays: I64 -> FbTable -> Buf -> List Field -> Result ArrowError (I64, List Array)
-read-arrays version rb body fields = do
+read-arrays: I64 -> Bool -> FbTable -> Buf -> List Field -> Result ArrowError (I64, List Array)
+read-arrays version big rb body fields = do
   compression <-? fb-field rb 3
   plain <-? refuse-if (is-some compression) (Unsupported "compressed body")
   rows <-? fb-i64 rb 0 0
@@ -625,7 +632,7 @@ read-arrays version rb body fields = do
   counts <-? read-i64s rb 4
   nodes <-? read-n (to-nat (pair-one node-vec)) 0 (read-pair rb.tbuf (pair-two node-vec)) Nil
   specs <-? read-n (to-nat (pair-one buffer-vec)) 0 (read-pair rb.tbuf (pair-two buffer-vec)) Nil
-  taken <-? take-arrays body fields (Rest { nodes = nodes, specs = specs, counts = counts, legacy = version < metadata-v5 }) Nil
+  taken <-? take-arrays body fields (Rest { nodes = nodes, specs = specs, counts = counts, legacy = version < metadata-v5, big = big }) Nil
   Ok (rows, pair-one taken)
 
 -- | One footer Block as the message's metadata and body. A Block is 24 bytes:
@@ -648,8 +655,8 @@ read-block file footer e = do
 
 -- | DictionaryBatch: id 0, data 1, isDelta 2. Its data is a record batch of
 -- one column, the dictionary's values.
-read-dictionary: Buf -> Buf -> List (I64, Field) -> Dicts -> I64 -> Result ArrowError Dicts
-read-dictionary file footer dfs ds e = do
+read-dictionary: Buf -> Buf -> Bool -> List (I64, Field) -> Dicts -> I64 -> Result ArrowError Dicts
+read-dictionary file footer big dfs ds e = do
   block <-? read-block file footer e
   let (meta, body) = block
   message <-? read-message meta header-dictionary
@@ -659,27 +666,27 @@ read-dictionary file footer dfs ds e = do
   rb <-? need "dictionary data" data-table
   delta <-? fb-bool db 2 False
   vf <-? need (string-concat "schema field for dictionary " (i64-text did)) (id-lookup did dfs)
-  got <-? read-arrays version rb body [vf]
+  got <-? read-arrays version big rb body [vf]
   column <-? (case pair-two got of
                 Cons c Nil -> Ok c
                 _ -> bad "dictionary batch is not one column")
   values <-? attach ds vf column
   add-dict ds did delta values
 
-read-dictionaries: Buf -> Buf -> List (I64, Field) -> I64 -> Nat -> I64 -> Dicts -> Result ArrowError Dicts
-read-dictionaries file footer dfs start k i ds =
+read-dictionaries: Buf -> Buf -> Bool -> List (I64, Field) -> I64 -> Nat -> I64 -> Dicts -> Result ArrowError Dicts
+read-dictionaries file footer big dfs start k i ds =
   if k == 0 then Ok ds
-  else case read-dictionary file footer dfs ds (wrapping-add-i64 start (wrapping-mul-i64 24 i)) of
+  else case read-dictionary file footer big dfs ds (wrapping-add-i64 start (wrapping-mul-i64 24 i)) of
     Err e -> Err e
-    Ok next -> read-dictionaries file footer dfs start (k - 1) (wrapping-add-i64 i 1) next
+    Ok next -> read-dictionaries file footer big dfs start (k - 1) (wrapping-add-i64 i 1) next
 
-read-batch: Buf -> Buf -> List Field -> Dicts -> I64 -> Result ArrowError Batch
-read-batch file footer fields ds e = do
+read-batch: Buf -> Buf -> Bool -> List Field -> Dicts -> I64 -> Result ArrowError Batch
+read-batch file footer big fields ds e = do
   block <-? read-block file footer e
   let (meta, body) = block
   message <-? read-message meta header-record-batch
   let (version, rb) = message
-  got <-? read-arrays version rb body fields
+  got <-? read-arrays version big rb body fields
   columns <-? attach-all ds fields (pair-two got) Nil
   Ok (Batch { rows = pair-one read, columns = columns })
 
@@ -696,12 +703,12 @@ ipc-read-buf file = do
   schema-table <-? fb-table root 1
   st <-? need "footer schema" schema-table
   schema <-? read-schema st
-  let (fields, meta) = schema
+  let (fields, meta, big) = schema
   dict-blocks <-? fb-vector root 2
-  ds <-? read-dictionaries file footer (dict-fields fields) (pair-two dict-blocks) (to-nat (pair-one dict-blocks)) 0 (Dicts { known = Nil })
+  ds <-? read-dictionaries file footer big (dict-fields fields) (pair-two dict-blocks) (to-nat (pair-one dict-blocks)) 0 (Dicts { known = Nil })
   blocks <-? fb-vector root 3
   let block-at = \i -> wrapping-add-i64 (pair-two blocks) (wrapping-mul-i64 24 i)
-  batches <-? read-n (to-nat (pair-one blocks)) 0 (\i -> read-batch file footer fields ds (block-at i)) Nil
+  batches <-? read-n (to-nat (pair-one blocks)) 0 (\i -> read-batch file footer big fields ds (block-at i)) Nil
   Ok (Table { schema = fields, meta = meta, batches = batches })
 
 -- | Read a file held in memory. The table's buffers are views into `file`.

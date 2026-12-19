@@ -17,7 +17,7 @@ implementation; [Conformance](#conformance) says how it will be.
 | --- | --- | --- |
 | Types | Every type in Schema.fbs: Null, Int, Float 16/32/64, Bool, Decimal 32/64/128/256, Date, Time, Timestamp (with or without a zone), Duration, Interval (year-month, day-time, month-day-nano), Utf8, Binary and their Large and View forms, FixedSizeBinary | None |
 | Shape | List, LargeList, ListView, LargeListView, FixedSizeList, Struct, Map, sparse and dense Union, RunEndEncoded, to any depth; dictionary-encoded fields, nested dictionaries, shared dictionaries and delta dictionaries; field and schema metadata, so extension types round-trip; several record batches | Dictionary replacement, which the file format forbids |
-| IPC | File format; V5 metadata, and V4 from before Arrow 1.0 (unions with a validity bitmap); reads pre-0.15 unprefixed messages | Stream format, compressed bodies, big-endian data |
+| IPC | File format; V5 metadata, and V4 from before Arrow 1.0 (unions with a validity bitmap); reads pre-0.15 unprefixed messages; reads big-endian files, swapping to little-endian | Stream format, compressed bodies, writing big-endian |
 | Memory | Arrow layout; read arrays are views into the file, held in memory or mapped (Linux), the mapping living as long as any view | The C data interface |
 
 Anything refused comes back as `Err (Unsupported ...)`, never as wrong data.
@@ -30,6 +30,7 @@ Anything refused comes back as `Err (Unsupported ...)`, never as wrong data.
 | `arrow/flatbuf.cinch` | A FlatBuffers reader over `Buf` and a back-to-front builder |
 | `arrow/mapped.cinch` | `map-file`: a file mapped read-only and private, through Linux syscalls, as a `Buf` that owns the mapping |
 | `arrow/array.cinch` | Types, each type's buffer layout, arrays, value accessors, dictionaries, builders, a column sum |
+| `arrow/endian.cinch` | `to-little`: an array read from a big-endian file rewritten little-endian, buffer by buffer according to its role |
 | `arrow/ipc.cinch` | `ipc-read-buf: Buf -> Result ArrowError Table`, `ipc-read` for `Bytes`, and `ipc-write: Table -> Bytes` |
 | `arrow/integration.cinch` | Arrow's JSON integration format read into a `Table`, and `table-diff`, the comparison Arrow's validators make |
 | `main.cinch` | Round trip: write, read, write again, compare bytes and values; then save `roundtrip.arrow`, map it and check it in place |
@@ -48,6 +49,12 @@ Anything refused comes back as `Err (Unsupported ...)`, never as wrong data.
   appends rather than copies. Dictionaries are read in footer order and a dictionary of
   dictionaries takes the inner one as it stands when it is read. The writer writes each
   dictionary once, inner ones first, as a first batch and deltas.
+- **One byte order in memory.** A big-endian file's arrays are rewritten little-endian
+  as they are read, by buffer role: offsets, sizes and fixed-width values reversed per
+  value (a decimal whole, an interval per field, a view's length, index and offset),
+  bitmaps, bytes and one-byte type ids kept. Everything past the reader sees one layout,
+  at the cost of copying those buffers, which is what Arrow C++ does when asked to swap
+  on read. The FlatBuffers metadata is little-endian in every file.
 - **Accessors follow the indirection.** `arr-union` gives a union slot's child and the
   slot within it, `arr-run` a run-end-encoded slot's run (by binary search on the run
   ends), `arr-dict-slot` a dictionary-encoded slot's entry, `arr-range` a list or list
@@ -139,13 +146,12 @@ cinch build json-integration-test.cinch -o build/json-integration-test
 python3 conformance/run-gold.py ../arrow-testing build/json-integration-test
 ```
 
-The cases this package can pass, 65 of the 91: every case in 0.14.1 (9), 0.17.1 (1),
-1.0.0-littleendian (22), cpp-21.0.0 (32) and 4.0.0-shareddict (1). Every type and
-layout in the gold files is among them.
+The cases this package can pass, 87 of the 91: every case in 0.14.1 (9), 0.17.1 (1),
+1.0.0-littleendian (22), 1.0.0-bigendian (22), cpp-21.0.0 (32) and 4.0.0-shareddict (1).
+Every type and layout in the gold files is among them.
 
-The other 26 are not about types, and report "not covered" (driver status 3) rather
-than failing: 1.0.0-bigendian (22) needs big-endian data, which the reader refuses, and
-2.0.0-compression (4) needs LZ4 or Zstandard bodies, for which Cinch has no codec. The
+The other 4, in 2.0.0-compression, need LZ4 or Zstandard bodies, for which Cinch has no
+codec, and report "not covered" (driver status 3) rather than failing. The
 stream files (`.stream`) are not read; archery turns them into files with each
 implementation's own converter, which this package does not have.
 
