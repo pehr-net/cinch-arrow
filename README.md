@@ -32,7 +32,7 @@ Anything refused comes back as `Err (Unsupported ...)`, never as wrong data.
 | `arrow/buf.cinch` | Error type and `Buf`: bounds-checked, read-only byte ranges over `Bytes` or mapped memory |
 | `arrow/flatbuf.cinch` | A FlatBuffers reader over `Buf` and a back-to-front builder |
 | `arrow/mapped.cinch` | `map-file`: a file mapped read-only and private, through Linux syscalls, as a `Buf` that owns the mapping |
-| `arrow/array.cinch` | Types, each type's buffer layout, arrays, value accessors, dictionaries, builders, a column sum |
+| `arrow/array.cinch` | Types, each type's buffer layout, arrays, value accessors, dictionaries, builders, a column sum through `buf-sum-ints`, a kernel in `arrow/buf` that checks each buffer once and reads validity a byte at a time |
 | `arrow/endian.cinch` | `to-little`: an array read from a big-endian file rewritten little-endian, buffer by buffer according to its role |
 | `arrow/ipc.cinch` | `ipc-read-buf: Buf -> Result ArrowError Table` (`ipc-scan-any`, a file's `ipc-scan` or a stream's `ipc-scan-stream`, then `ipc-assemble`), `ipc-read` for `Bytes`, and `ipc-write: Table -> Bytes` |
 | `arrow/compress.cinch` | `ipc-read-buf-compressed`: a scan's LZ4 and Zstandard buffers decoded through the codecs library, the one module with foreign code |
@@ -252,6 +252,14 @@ batches already read. A map's entry, key and value names are not compared:
 Schema.fbs does not fix them, and the `map_non_canonical` streams store the canonical
 names where their JSON and files have others.
 
+The driver has one mode of ours besides archery's two. `--mode=SUMS` reads an Arrow file
+and requires every top-level integer column's `column-sum`, the kernel, to equal
+`column-sum-slots`, read slot by slot. `run-gold.py` runs it on each gold file and on
+our own file of the same case. The gold files hold zero under every null slot, so on
+them it checks widths, signs and the big-endian swap; our writer keeps the JSON's values
+under nulls, so on our files it checks the masking too. A kernel with its mask removed
+fails it in every case with nullable integers.
+
 The 0.17.1 union case is the one file with V4 metadata and a union; its unions carry
 the validity bitmap V5 dropped, which the reader skips. The file bears this out: its
 batch lists 28 buffers for a schema whose V5 layout has 24, one more per union.
@@ -278,24 +286,30 @@ cache warm.
 | --- | --- | ---: | ---: |
 | Cinch | map and read the table, no values | 0.1 | |
 | pyarrow | the same | 0.8 | |
-| Cinch | sum through `arr-int`, slot by slot | 8,154 | 255 |
-| Cinch | sum the values buffers, one `rd-i64` each | 3,345 | 105 |
-| Cinch | sum the values buffers, `buf-sum-i64` | 211 | 6.6 |
-| Cinch | the same loop counted in `I64`, unproved | 161 | 5.0 |
-| pyarrow | sum, `pyarrow.compute.sum` | 17 | 0.5 |
+| Cinch | sum, `column-sum`: the kernel, nulls masked | 489 | 15.3 |
+| Cinch | sum through `arr-int`, slot by slot (`column-sum-slots`) | 9,000 | 281 |
+| Cinch | sum the values buffers, one `rd-i64` each | 4,000 | 125 |
+| Cinch | sum the values buffers, `buf-sum-i64` | 215 | 6.7 |
+| Cinch | the same loop counted in `I64`, unproved | 147 | 4.6 |
+| pyarrow | sum, `pyarrow.compute.sum` | 19 | 0.6 |
 
-The last three Cinch rows add nulls' values too, so their sum differs. What they show:
+The last three Cinch rows add nulls' values too, so their sum differs; the first two
+and pyarrow's must agree, and do. Runs vary by about 10% from one to the next. What
+they show:
 
 - **Opening a file costs nothing on either side.** Both read the footer and schema and
   make views; no value is touched until asked for.
-- **The per-value accessors cost 40 times the loop.** `arr-int` finds the width,
+- **A column kernel is 18 times the per-value accessors.** `arr-int` finds the width,
   checks validity through `rd-u8`, then reads through `rd-i64`, which bounds-checks,
   allocates a `Result` and enters the mapping through `with-managed` for every value.
-  `buf-sum-i64` checks once per buffer and enters the mapping once. A column
-  kernel built the same way, validity read a byte at a time, would close most of that.
+  `buf-sum-ints` checks each buffer once, enters each mapping once, skips a validity
+  byte of nulls and masks a full byte's eight values without branching. Masking
+  costs it about twice the bare loop, as each value still passes through a loader
+  closure and a masking call. Whole-column work belongs in such kernels; the
+  per-value accessors stay for reading a slot.
 - **The termination proof costs little.** Counting the loop down a `Nat`, which the
   proof needs, is 1.3 times the `I64` loop marked `#[diverges]`.
-- **Cinch's tightest loop is 10 times Arrow C++.** Even at `--opt-level 2` its
+- **Cinch's tightest loop is 8 to 10 times Arrow C++, and the kernel 25 times.** Even at `--opt-level 2` its
   primitive arithmetic and comparisons stay calls (`wrapping-add-i64`, `Ord_I64.<=`),
   so the loop makes three calls per value where C++ adds vectors (friction item 20).
 - **Memory is the mapping.** Cinch's peak resident set is 252 MiB, the file it
