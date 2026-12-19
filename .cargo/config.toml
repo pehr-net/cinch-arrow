@@ -1,0 +1,12 @@
+# Nothing of Cinch's, and nothing this repository builds, is fetched or built on the
+# workstation (README, "Where Cinch runs"). This makes cargo refuse here, and with it any
+# editor that runs cargo when a file is opened. The VM is sent the source without this
+# directory, so cargo works there.
+[source.crates-io]
+replace-with = "vm-only"
+
+[source.vm-only]
+directory = "/nonexistent/cinch-arrow-is-built-on-its-VM-see-README"
+
+[net]
+offline = true
