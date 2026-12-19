@@ -1,0 +1,199 @@
+-- | Arrow's error type and `Buf`, a read-only byte range that never copies:
+-- a slice of a `Bytes` value, or of memory mapped from a file. Slicing shares
+-- the storage, so an array read from a file points into the file's bytes,
+-- which is what Arrow's own readers do.
+--
+-- Every read checks the slice's bounds and returns `Result`, so a malformed
+-- file is an `Err`, never an out-of-bounds read.
+--
+-- A `Raw` slice is an address and a length. Its reads go through the three
+-- `unsafe` prims below, which check nothing themselves: `buf-slice` and the
+-- `rd-*` checks keep every load inside the range, and `arrow/mapped` creates
+-- the only `Raw` values, one per live mapping. A `Raw` slice must not be read
+-- after its mapping is closed. Holding the mapping in a `Managed` handle
+-- inside each slice, so the last view closes it as Arrow C++'s parent buffers
+-- do, is the next step.
+
+import data/bytes
+import data/bytes/build
+import data/bytes-builder
+import data/bool
+import data/core
+import data/list
+import data/machine
+import data/nat
+import data/option
+import data/result
+import data/string
+
+export ArrowError (..), count-i64, i64-text, pair-one, pair-two
+export Buf, buf-of, buf-raw, buf-len, buf-slice, buf-bytes, buf-equals
+export rd-u8, rd-u16, rd-u32, rd-i32, rd-u64, rd-i64
+
+data ArrowError
+  | Truncated I64
+  | BadMagic
+  | BadUtf8
+  | Unsupported String
+  | Malformed String
+  | OsError String I64
+
+count-i64: forall a. List a -> I64
+count-i64 xs = case xs of
+  Nil -> 0
+  Cons _ rest -> wrapping-add-i64 1 (count-i64 rest)
+
+i64-text: I64 -> String
+i64-text x = int-to-string (int-from-i64 x)
+
+pair-one: forall a b. (a, b) -> a
+pair-one p = case p of
+  (x, _) -> x
+
+pair-two: forall a b. (a, b) -> b
+pair-two p = case p of
+  (_, y) -> y
+
+-- Trusted loads -------------------------------------------------------------
+
+-- | The byte at address `a + i`. Unaligned loads are fine on both targets.
+prim raw-u8: I64 -> I64 -> U8
+  unsafe llvm {
+    %p = inttoptr i64 %0 to ptr
+    %q = getelementptr i8, ptr %p, i64 %1
+    %v = load i8, ptr %q, align 1
+    ret i8 %v
+  }
+
+-- | The little-endian 32-bit word at `a + i`. Little-endian targets only, so
+-- a big-endian build fails at compile time rather than reading wrong values.
+prim raw-le32: I64 -> I64 -> U32
+  unsafe llvm {
+    %p = inttoptr i64 %0 to ptr
+    %q = getelementptr i8, ptr %p, i64 %1
+    %v = load i32, ptr %q, align 1
+    ret i32 %v
+  } when endian little
+
+prim raw-le64: I64 -> I64 -> U64
+  unsafe llvm {
+    %p = inttoptr i64 %0 to ptr
+    %q = getelementptr i8, ptr %p, i64 %1
+    %v = load i64, ptr %q, align 1
+    ret i64 %v
+  } when endian little
+
+-- Slices --------------------------------------------------------------------
+
+-- | `Heap b start len`: bytes `start` to `start + len` of `b`.
+-- `Raw addr len`: `len` bytes of mapped memory at `addr`.
+data Buf
+  | Heap Bytes I64 I64
+  | Raw I64 I64
+
+buf-of: Bytes -> Buf
+buf-of b = Heap b 0 (bytes-len-i64 b)
+
+-- | A view of mapped memory. Only `arrow/mapped` calls this, with the address
+-- and length the kernel returned.
+buf-raw: I64 -> I64 -> Buf
+buf-raw addr len = Raw addr len
+
+buf-len: Buf -> I64
+buf-len b = case b of
+  Heap _ _ n -> n
+  Raw _ n -> n
+
+-- | Whether `len` bytes from `pos` lie inside the slice.
+in-range: Buf -> I64 -> I64 -> Bool
+in-range b pos len = 0 <= pos && 0 <= len && len <= wrapping-sub-i64 (buf-len b) pos
+
+-- | `len` bytes from `pos`, sharing the storage: no copy.
+buf-slice: Buf -> I64 -> I64 -> Result ArrowError Buf
+buf-slice b pos len =
+  if not (in-range b pos len) then Err (Truncated pos)
+  else case b of
+    Heap bytes start _ -> Ok (Heap bytes (wrapping-add-i64 start pos) len)
+    Raw addr _ -> Ok (Raw (wrapping-add-i64 addr pos) len)
+
+-- | Bytes `i` onward (k of them) of a mapped range, pushed onto `bb`.
+push-raw: I64 -> Nat -> I64 -> BytesBuilder %1 -> BytesBuilder
+push-raw addr k i bb =
+  if k == 0 then bb
+  else push-raw addr (k - 1) (wrapping-add-i64 i 1) (bb-push-u8 bb (raw-u8 addr i))
+
+-- | The slice as an owned `Bytes`: a copy, for the writer and for strings.
+buf-bytes: Buf -> Bytes
+buf-bytes b = case b of
+  Heap bytes start len ->
+    if 0 <= start && 0 <= len then
+      let p = nat-from-i64 start in
+      let n = nat-from-i64 len in
+      if p + n <= bytes-len bytes then
+        let out = bytes-new n in
+        let _ = bytes-copy-range out bytes 0 p n in
+        out
+      else bytes-new 0
+    else bytes-new 0
+  Raw addr len ->
+    bb-finish (push-raw addr (if 0 <= len then nat-from-i64 len else 0) 0 (bb-with-capacity len))
+
+buf-equals: Buf -> Bytes -> Bool
+buf-equals b expected = buf-bytes b == expected
+
+-- Reads ---------------------------------------------------------------------
+
+heap-u8: Bytes -> I64 -> Result ArrowError U8
+heap-u8 b j =
+  if 0 <= j && j < bytes-len-i64 b then Ok (bytes-get-u8-at b j) else Err (Truncated j)
+
+heap-u32: Bytes -> I64 -> Result ArrowError U32
+heap-u32 b j =
+  let n = bytes-len b in
+  if 0 <= j && 4 <= n then
+    let lim-n = n - 4 in
+    let lim = nat-to-i64 lim-n in
+    if j <= lim then Ok (bytes-load-le32-at b j) else Err (Truncated j)
+  else Err (Truncated j)
+
+heap-u64: Bytes -> I64 -> Result ArrowError U64
+heap-u64 b j =
+  let n = bytes-len b in
+  if 0 <= j && 8 <= n then
+    let lim-n = n - 8 in
+    let lim = nat-to-i64 lim-n in
+    if j <= lim then Ok (bytes-load-le64-at b j) else Err (Truncated j)
+  else Err (Truncated j)
+
+rd-u8: Buf -> I64 -> Result ArrowError U8
+rd-u8 b i =
+  if not (in-range b i 1) then Err (Truncated i)
+  else case b of
+    Heap bytes start _ -> heap-u8 bytes (wrapping-add-i64 start i)
+    Raw addr _ -> Ok (raw-u8 addr i)
+
+rd-u16: Buf -> I64 -> Result ArrowError I64
+rd-u16 b i = do
+  lo <-? rd-u8 b i
+  hi <-? rd-u8 b (wrapping-add-i64 i 1)
+  Ok (bit-or-i64 (u8-to-i64 lo) (wrapping-shl-i64 (u8-to-i64 hi) 8))
+
+rd-u32: Buf -> I64 -> Result ArrowError U32
+rd-u32 b i =
+  if not (in-range b i 4) then Err (Truncated i)
+  else case b of
+    Heap bytes start _ -> heap-u32 bytes (wrapping-add-i64 start i)
+    Raw addr _ -> Ok (raw-le32 addr i)
+
+rd-i32: Buf -> I64 -> Result ArrowError I64
+rd-i32 b i = map-result (\v -> i32-to-i64 (wrapping-u32-to-i32 v)) (rd-u32 b i)
+
+rd-u64: Buf -> I64 -> Result ArrowError U64
+rd-u64 b i =
+  if not (in-range b i 8) then Err (Truncated i)
+  else case b of
+    Heap bytes start _ -> heap-u64 bytes (wrapping-add-i64 start i)
+    Raw addr _ -> Ok (raw-le64 addr i)
+
+rd-i64: Buf -> I64 -> Result ArrowError I64
+rd-i64 b i = map-result wrapping-u64-to-i64 (rd-u64 b i)

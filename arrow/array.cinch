@@ -4,13 +4,14 @@
 -- as the format allows.
 --
 -- Supported types: Int (8, 16, 32 or 64 bits, signed or not), FloatingPoint
--- (32 or 64 bits), Bool and Utf8. Buffers are owned copies; reading through a
--- shared mapping instead is the next step toward live sharing.
+-- (32 or 64 bits), Bool and Utf8. Buffers are `Buf` slices, so an array read
+-- from a file, in memory or mapped, points into that file rather than holding
+-- a copy. Arrays built here own fresh `Bytes`.
 --
 -- Accessors return `None` for a null slot, an out-of-range index, or a buffer
 -- too short for the slot, so a bad array never reads out of bounds.
 
-import arrow/flatbuf
+import arrow/buf
 import data/bytes
 import data/bytes/build
 import data/bytes-builder
@@ -24,7 +25,7 @@ import data/result
 import data/string
 
 export ArrowType (..), Field (..), Array (..), Batch (..), Table (..)
-export arr-valid, arr-int, arr-float, arr-bool, arr-utf8, array-buffers
+export arr-valid, arr-int, arr-float, arr-bool, arr-utf8, arr-utf8-raw, array-buffers
 export arr-from-ints, arr-from-bools, arr-from-strings
 export table-column, table-rows, column-sum
 
@@ -38,21 +39,21 @@ data ArrowType
 data Field = { name: String, nullable: Bool, atype: ArrowType }
 
 -- | `offsets` is used by Utf8 only and is empty for every other type.
-data Array = { kind: ArrowType, len: I64, nulls: I64, validity: Bytes, offsets: Bytes, values: Bytes }
+data Array = { kind: ArrowType, len: I64, nulls: I64, validity: Buf, offsets: Buf, values: Buf }
 
 data Batch = { rows: I64, columns: List Array }
 
 data Table = { schema: List Field, batches: List Batch }
 
 -- | The buffers IPC carries for this array, in the order the format lists them.
-array-buffers: Array -> List Bytes
+array-buffers: Array -> List Buf
 array-buffers a = case a.kind of
   TUtf8 -> [a.validity, a.offsets, a.values]
   _ -> [a.validity, a.values]
 
 -- Reading -------------------------------------------------------------------
 
-bit-at: Bytes -> I64 -> Bool
+bit-at: Buf -> I64 -> Bool
 bit-at b i = case rd-u8 b (wrapping-shr-i64 i 3) of
   Err _ -> False
   Ok byte -> ne-u8 (bit-and-u8 byte (wrapping-shl-u8 1 (wrapping-i64-to-u32 (bit-and-i64 i 7)))) 0
@@ -80,7 +81,7 @@ extend signed width v =
 
 -- | Integer `i` of a `width`-bit buffer. A uint64 above the I64 maximum wraps
 -- negative; callers that need the full range read `values` themselves.
-int-at: Bytes -> I64 -> I64 -> Bool -> Result ArrowError I64
+int-at: Buf -> I64 -> I64 -> Bool -> Result ArrowError I64
 int-at b i width signed =
   let p = wrapping-mul-i64 i (wrapping-shr-i64 width 3) in
   if eq-i64 width 8 then map-result (\v -> extend signed 8 (u8-to-i64 v)) (rd-u8 b p)
@@ -105,18 +106,30 @@ arr-bool a i = case a.kind of
   TBool -> present a i (Ok (bit-at a.values i))
   _ -> None
 
-utf8-at: Array -> I64 -> Result ArrowError String
-utf8-at a i = do
+-- | The bytes of string `i`, as a view into the values buffer.
+utf8-raw: Array -> I64 -> Result ArrowError Buf
+utf8-raw a i = do
   start <-? rd-i32 a.offsets (wrapping-mul-i64 4 i)
   stop <-? rd-i32 a.offsets (wrapping-mul-i64 4 (wrapping-add-i64 i 1))
-  raw <-? take-bytes a.values start (wrapping-sub-i64 stop start)
-  case string-from-bytes raw of
+  buf-slice a.values start (wrapping-sub-i64 stop start)
+
+utf8-at: Array -> I64 -> Result ArrowError String
+utf8-at a i = do
+  raw <-? utf8-raw a i
+  case string-from-bytes (buf-bytes raw) of
     None -> Err BadUtf8
     Some text -> Ok text
 
+-- | String `i` as a `String`, which copies its bytes out.
 arr-utf8: Array -> I64 -> Option String
 arr-utf8 a i = case a.kind of
   TUtf8 -> present a i (utf8-at a i)
+  _ -> None
+
+-- | String `i` as a view of its UTF-8 bytes, with no copy and no UTF-8 check.
+arr-utf8-raw: Array -> I64 -> Option Buf
+arr-utf8-raw a i = case a.kind of
+  TUtf8 -> present a i (utf8-raw a i)
   _ -> None
 
 -- Building ------------------------------------------------------------------
@@ -136,8 +149,8 @@ bitmap bs = pack-bits bs (bb-with-capacity 8) 0 0
 null-count: forall x. List (Option x) -> I64
 null-count xs = count-i64 (filter is-none xs)
 
-validity-of: forall x. List (Option x) -> Bytes
-validity-of xs = if eq-i64 (null-count xs) 0 then bytes-new 0 else bitmap (map is-some xs)
+validity-of: forall x. List (Option x) -> Buf
+validity-of xs = buf-of (if eq-i64 (null-count xs) 0 then bytes-new 0 else bitmap (map is-some xs))
 
 push-ints: List (Option I64) -> BytesBuilder %1 -> BytesBuilder
 push-ints xs bb = case xs of
@@ -148,12 +161,12 @@ arr-from-ints: List (Option I64) -> Array
 arr-from-ints xs =
   let n = count-i64 xs in
   Array { kind = TInt 64 True, len = n, nulls = null-count xs, validity = validity-of xs,
-          offsets = bytes-new 0, values = bb-finish (push-ints xs (bb-with-capacity (wrapping-mul-i64 8 n))) }
+          offsets = buf-of (bytes-new 0), values = buf-of (bb-finish (push-ints xs (bb-with-capacity (wrapping-mul-i64 8 n)))) }
 
 arr-from-bools: List (Option Bool) -> Array
 arr-from-bools xs =
   Array { kind = TBool, len = count-i64 xs, nulls = null-count xs, validity = validity-of xs,
-          offsets = bytes-new 0, values = bitmap (map (from-option False) xs) }
+          offsets = buf-of (bytes-new 0), values = buf-of (bitmap (map (from-option False) xs)) }
 
 push-offsets: List Bytes -> I64 -> BytesBuilder %1 -> BytesBuilder
 push-offsets raws at bb = case raws of
@@ -168,7 +181,7 @@ arr-from-strings xs =
   let n = count-i64 xs in
   let first = bb-push-u32-le (bb-with-capacity (wrapping-mul-i64 4 (wrapping-add-i64 n 1))) 0 in
   Array { kind = TUtf8, len = n, nulls = null-count xs, validity = validity-of xs,
-          offsets = bb-finish (push-offsets raws 0 first), values = bytes-concat raws }
+          offsets = buf-of (bb-finish (push-offsets raws 0 first)), values = buf-of (bytes-concat raws) }
 
 -- Using ---------------------------------------------------------------------
 

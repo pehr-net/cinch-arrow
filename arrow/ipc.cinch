@@ -1,5 +1,5 @@
--- | The Arrow IPC file format with version 5 metadata: read a whole file held
--- in memory into a `Table`, and write a `Table` back.
+-- | The Arrow IPC file format with version 5 metadata: read a file into a
+-- `Table` without copying its buffers, and write a `Table` back.
 --
 -- The reader finds the schema and every record batch through the footer, as
 -- the format's file readers do. It refuses, with `Unsupported`, what this
@@ -11,10 +11,14 @@
 -- the footer, its length and the closing magic. Every message starts on an
 -- 8-byte boundary.
 --
--- Sharing live memory with another process (the stream format over a pipe,
--- shared memory, the C data interface) is out of scope here.
+-- `ipc-read-buf` reads any `Buf`, so the same reader serves a file held in
+-- `Bytes` and one mapped by `arrow/mapped`; either way each array's buffers
+-- are views into the file. Sharing live memory with another process (the
+-- stream format over a pipe, shared memory, the C data interface) is out of
+-- scope here.
 
 import arrow/array
+import arrow/buf
 import arrow/flatbuf
 import data/bytes
 import data/bytes/build
@@ -27,7 +31,7 @@ import data/option
 import data/result
 import data/string
 
-export ipc-read, ipc-write
+export ipc-read, ipc-read-buf, ipc-write
 
 magic: Bytes
 magic = string-to-bytes "ARROW1"
@@ -119,7 +123,7 @@ read-field f = do
   ty <-? read-type tag type-table
   Ok (Field { name = from-option "" name, nullable = nullable, atype = ty })
 
-field-at: Bytes -> I64 -> I64 -> Result ArrowError Field
+field-at: Buf -> I64 -> I64 -> Result ArrowError Field
 field-at b start i = do
   ft <-? fb-vec-table b start i
   read-field ft
@@ -136,7 +140,7 @@ read-schema s = do
 -- Reading record batches ----------------------------------------------------
 
 -- | Element `i` of a vector of 16-byte structs of two int64s (FieldNode, Buffer).
-read-pair: Bytes -> I64 -> I64 -> Result ArrowError (I64, I64)
+read-pair: Buf -> I64 -> I64 -> Result ArrowError (I64, I64)
 read-pair b start i = do
   let e = wrapping-add-i64 start (wrapping-mul-i64 16 i)
   one <-? rd-i64 b e
@@ -148,24 +152,24 @@ buffer-count t = case t of
   TUtf8 -> 3
   _ -> 2
 
--- | Copy the next `k` buffers out of the body; also returns the specs left.
-split-buffers: Bytes -> Nat -> List (I64, I64) -> List Bytes -> Result ArrowError (List Bytes, List (I64, I64))
+-- | Views of the next `k` buffers of the body; also returns the specs left.
+split-buffers: Buf -> Nat -> List (I64, I64) -> List Buf -> Result ArrowError (List Buf, List (I64, I64))
 split-buffers body k specs acc =
   if k == 0 then Ok (reverse acc, specs)
   else case specs of
     Nil -> Err (Malformed "fewer buffers than the schema needs")
     Cons spec rest ->
       if not (aligned8 (pair-one spec)) then Err (Malformed "buffer offset not a multiple of 8")
-      else case take-bytes body (pair-one spec) (pair-two spec) of
+      else case buf-slice body (pair-one spec) (pair-two spec) of
         Err e -> Err e
         Ok bytes -> split-buffers body (k - 1) rest (Cons bytes acc)
 
 aligned8: I64 -> Bool
 aligned8 x = eq-i64 (bit-and-i64 x 7) 0
 
-at-least: String -> Bytes -> I64 -> Result ArrowError Unit
+at-least: String -> Buf -> I64 -> Result ArrowError Unit
 at-least what b n =
-  if n <= bytes-len-i64 b then Ok () else Err (Malformed (string-concat what " buffer too short"))
+  if n <= buf-len b then Ok () else Err (Malformed (string-concat what " buffer too short"))
 
 bitmap-bytes: I64 -> I64
 bitmap-bytes n = wrapping-shr-i64 (wrapping-add-i64 n 7) 3
@@ -182,7 +186,7 @@ check-values a = case a.kind of
 
 -- | Offsets `i` onward (k of them) never decrease, start at or above 0, and
 -- end within the data buffer.
-offsets-ok: Bytes -> Nat -> I64 -> I64 -> I64 -> Result ArrowError Unit
+offsets-ok: Buf -> Nat -> I64 -> I64 -> I64 -> Result ArrowError Unit
 offsets-ok offs k i prev limit =
   if k == 0 then (if prev <= limit then Ok () else Err (Malformed "utf8 offset past the data"))
   else case rd-i32 offs (wrapping-mul-i64 4 i) of
@@ -195,7 +199,7 @@ check-offsets: Array -> Result ArrowError Unit
 check-offsets a = case a.kind of
   TUtf8 ->
     if eq-i64 a.len 0 then Ok ()
-    else offsets-ok a.offsets (to-nat (wrapping-add-i64 a.len 1)) 0 0 (bytes-len-i64 a.values)
+    else offsets-ok a.offsets (to-nat (wrapping-add-i64 a.len 1)) 0 0 (buf-len a.values)
   _ -> Ok ()
 
 -- | Refuse an array whose buffers are too short for its length or whose
@@ -208,16 +212,16 @@ check-array a = do
   offsets-fine <-? check-offsets a
   Ok a
 
-make-array: ArrowType -> (I64, I64) -> List Bytes -> Result ArrowError Array
+make-array: ArrowType -> (I64, I64) -> List Buf -> Result ArrowError Array
 make-array t node bufs = case bufs of
   Cons v (Cons d Nil) ->
-    check-array (Array { kind = t, len = pair-one node, nulls = pair-two node, validity = v, offsets = bytes-new 0, values = d })
+    check-array (Array { kind = t, len = pair-one node, nulls = pair-two node, validity = v, offsets = buf-of (bytes-new 0), values = d })
   Cons v (Cons o (Cons d Nil)) ->
     check-array (Array { kind = t, len = pair-one node, nulls = pair-two node, validity = v, offsets = o, values = d })
   _ -> Err (Malformed "buffer count")
 
 -- | One array per field, taking each field's node and buffers in order.
-take-arrays: Bytes -> List Field -> List (I64, I64) -> List (I64, I64) -> List Array -> Result ArrowError (List Array)
+take-arrays: Buf -> List Field -> List (I64, I64) -> List (I64, I64) -> List Array -> Result ArrowError (List Array)
 take-arrays body fields nodes specs acc = case fields of
   Nil -> Ok (reverse acc)
   Cons f rest -> case nodes of
@@ -236,7 +240,7 @@ check-message version tag =
 
 -- | Message: version 0, header_type 1, header 2. RecordBatch: length 0,
 -- nodes 1, buffers 2, compression 3.
-read-batch: Bytes -> Bytes -> List Field -> Result ArrowError Batch
+read-batch: Buf -> Buf -> List Field -> Result ArrowError Batch
 read-batch meta body fields = do
   msg <-? fb-root meta
   version <-? fb-u16 msg 0 0
@@ -256,7 +260,7 @@ read-batch meta body fields = do
 
 -- | One footer Block: the message's file offset, its metadata length (prefix
 -- included) and its body length. Writers before 0.15 omit the 0xFFFFFFFF prefix.
-read-block: Bytes -> Bytes -> List Field -> I64 -> Result ArrowError Batch
+read-block: Buf -> Buf -> List Field -> I64 -> Result ArrowError Batch
 read-block file footer fields e = do
   offset <-? rd-i64 footer e
   meta-len <-? rd-i32 footer (wrapping-add-i64 e 8)
@@ -266,20 +270,20 @@ read-block file footer fields e = do
   marker <-? rd-u32 file offset
   let len-at = if eq-u32 marker 0xFFFFFFFF then wrapping-add-i64 offset 4 else offset
   fb-len <-? rd-i32 file len-at
-  meta <-? take-bytes file (wrapping-add-i64 len-at 4) fb-len
-  body <-? take-bytes file (wrapping-add-i64 offset meta-len) body-len
+  meta <-? buf-slice file (wrapping-add-i64 len-at 4) fb-len
+  body <-? buf-slice file (wrapping-add-i64 offset meta-len) body-len
   read-batch meta body fields
 
 -- | Footer: version 0, schema 1, dictionaries 2, recordBatches 3. A Block is
 -- 24 bytes: offset, metaDataLength and 4 bytes of padding, bodyLength.
-ipc-read: Bytes -> Result ArrowError Table
-ipc-read file = do
-  let n = bytes-len-i64 file
-  opening <-? take-bytes file 0 6
-  closing <-? take-bytes file (wrapping-sub-i64 n 6) 6
-  magic-ok <-? refuse-if (not (opening == magic && closing == magic)) BadMagic
+ipc-read-buf: Buf -> Result ArrowError Table
+ipc-read-buf file = do
+  let n = buf-len file
+  opening <-? buf-slice file 0 6
+  closing <-? buf-slice file (wrapping-sub-i64 n 6) 6
+  magic-ok <-? refuse-if (not (buf-equals opening magic && buf-equals closing magic)) BadMagic
   footer-len <-? rd-i32 file (wrapping-sub-i64 n 10)
-  footer <-? take-bytes file (wrapping-sub-i64 (wrapping-sub-i64 n 10) footer-len) footer-len
+  footer <-? buf-slice file (wrapping-sub-i64 (wrapping-sub-i64 n 10) footer-len) footer-len
   root <-? fb-root footer
   schema-table <-? fb-table root 1
   st <-? need "footer schema" schema-table
@@ -288,6 +292,10 @@ ipc-read file = do
   let block-at = \i -> wrapping-add-i64 (pair-two blocks) (wrapping-mul-i64 24 i)
   batches <-? read-n (to-nat (pair-one blocks)) 0 (\i -> read-block file footer fields (block-at i)) Nil
   Ok (Table { schema = fields, batches = batches })
+
+-- | Read a file held in memory. The table's buffers are views into `file`.
+ipc-read: Bytes -> Result ArrowError Table
+ipc-read file = ipc-read-buf (buf-of file)
 
 -- Writing -------------------------------------------------------------------
 
@@ -361,7 +369,7 @@ append xs ys = case xs of
   Cons x rest -> Cons x (append rest ys)
 
 all-buffers: List Array -> List Bytes
-all-buffers arrays = foldr (\a acc -> append (array-buffers a) acc) Nil arrays
+all-buffers arrays = foldr (\a acc -> append (map buf-bytes (array-buffers a)) acc) Nil arrays
 
 -- | RecordBatch: length, nodes (one FieldNode per column), buffers.
 build-record-batch: Batch -> List Bytes -> FbB -> (FbB, I64)

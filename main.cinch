@@ -1,14 +1,17 @@
 -- | Round trip: build a three-column table, write it as an Arrow IPC file,
 -- read it back, write it again, and require byte-identical output and the
--- values put in. Also writes `roundtrip.arrow`, so an outside reader such as
--- pyarrow can judge conformance.
+-- values put in. Then write `roundtrip.arrow`, map it, and check the same
+-- things reading it in place. The file stays for an outside reader such as
+-- pyarrow to judge conformance.
 --
 -- Exit status: 0 pass; 1 read failed; 2 bytes differ; 3 values differ;
--- 10 the file could not be written.
+-- 4 mapping or the mapped read failed; 5 mapped bytes differ; 6 mapped values
+-- differ; 10 the file could not be written.
 
 import arrow/array
-import arrow/flatbuf
+import arrow/buf
 import arrow/ipc
+import arrow/mapped
 import data/bool
 import data/core
 import data/list
@@ -60,8 +63,31 @@ save bytes = do
       closed <- file-close f
       0
 
+-- | The checks `round-trip-code` makes, on a table read from a mapping.
+check-mapped: Bytes -> Result ArrowError Table -> Int
+check-mapped expected r = case r of
+  Err _ -> 4
+  Ok back ->
+    if not (ipc-write back == expected) then 5
+    else if not (eq-i64 (column-sum back 0) 60 && eq-i64 (table-rows back) 4) then 6
+    else names-code back
+
+-- | Map the file `save` wrote and check it in place. The code is computed
+-- before `unmap`, since the table read from the mapping points into it.
+mapped-code: Bytes -> [IO r] Int
+mapped-code expected = do
+  mapped <- map-file (path-from-string "roundtrip.arrow")
+  case mapped of
+    Err _ -> 4
+    Ok m -> do
+      let code = check-mapped expected (ipc-read-buf (mapping-buf m))
+      closed <- unmap m
+      code
+
 main: [IO r] Int
 main = do
   let code = round-trip-code
-  saved <- save (ipc-write sample)
-  if code == 0 then saved else code
+  let bytes = ipc-write sample
+  saved <- save bytes
+  in-place <- mapped-code bytes
+  if not (code == 0) then code else if not (saved == 0) then saved else in-place

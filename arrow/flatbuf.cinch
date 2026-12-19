@@ -1,12 +1,12 @@
--- | Arrow's error type, bounds-checked little-endian reads over `Bytes`, a
--- FlatBuffers table reader, and a back-to-front FlatBuffers builder.
+-- | A FlatBuffers table reader over `Buf`, and a back-to-front FlatBuffers
+-- builder.
 --
 -- Own code: Cinch has no FlatBuffers package, and Arrow's IPC metadata is
 -- FlatBuffers. This covers only what Arrow's schema uses: tables, strings,
 -- vectors of tables and vectors of structs.
 --
--- Every read checks its bounds and returns `Result`, so a malformed file is an
--- `Err`, never an out-of-bounds read.
+-- The reader goes through `arrow/buf`, so every read is bounds-checked and a
+-- table read from a mapped file is read in place.
 --
 -- The builder writes back to front, as the FlatBuffers reference builders do:
 -- children first, so every unsigned offset points forward. Each table field
@@ -14,6 +14,7 @@
 -- at the cost of a few padding bytes. Finished buffers are a multiple of 8
 -- bytes long, so the alignment holds wherever an IPC writer places them.
 
+import arrow/buf
 import data/bytes
 import data/bytes/build
 import data/bytes-builder
@@ -26,84 +27,10 @@ import data/option
 import data/result
 import data/string
 
-export ArrowError (..), count-i64, i64-text, pair-one, pair-two
-export rd-u8, rd-u16, rd-u32, rd-i32, rd-u64, rd-i64, take-bytes
 export le32, le64, zeros
 export FbTable (..), fb-root, fb-field, fb-i64, fb-i32, fb-u16, fb-u8, fb-bool
 export fb-table, fb-string, fb-vector, fb-vec-table
 export FbB, Slot (..), fb-new, fb-table-build, fb-string-build, fb-vec-refs, fb-vec-structs, fb-finish
-
-data ArrowError
-  | Truncated I64
-  | BadMagic
-  | BadUtf8
-  | Unsupported String
-  | Malformed String
-
-count-i64: forall a. List a -> I64
-count-i64 xs = case xs of
-  Nil -> 0
-  Cons _ rest -> wrapping-add-i64 1 (count-i64 rest)
-
-i64-text: I64 -> String
-i64-text x = int-to-string (int-from-i64 x)
-
-pair-one: forall a b. (a, b) -> a
-pair-one p = case p of
-  (x, _) -> x
-
-pair-two: forall a b. (a, b) -> b
-pair-two p = case p of
-  (_, y) -> y
-
--- Reads ---------------------------------------------------------------------
-
-rd-u8: Bytes -> I64 -> Result ArrowError U8
-rd-u8 b i =
-  if 0 <= i && i < bytes-len-i64 b then Ok (bytes-get-u8-at b i) else Err (Truncated i)
-
-rd-u16: Bytes -> I64 -> Result ArrowError I64
-rd-u16 b i = do
-  lo <-? rd-u8 b i
-  hi <-? rd-u8 b (wrapping-add-i64 i 1)
-  Ok (bit-or-i64 (u8-to-i64 lo) (wrapping-shl-i64 (u8-to-i64 hi) 8))
-
-rd-u32: Bytes -> I64 -> Result ArrowError U32
-rd-u32 b i =
-  let n = bytes-len b in
-  if 0 <= i && 4 <= n then
-    let lim-n = n - 4 in
-    let lim = nat-to-i64 lim-n in
-    if i <= lim then Ok (bytes-load-le32-at b i) else Err (Truncated i)
-  else Err (Truncated i)
-
-rd-i32: Bytes -> I64 -> Result ArrowError I64
-rd-i32 b i = map-result (\v -> i32-to-i64 (wrapping-u32-to-i32 v)) (rd-u32 b i)
-
-rd-u64: Bytes -> I64 -> Result ArrowError U64
-rd-u64 b i =
-  let n = bytes-len b in
-  if 0 <= i && 8 <= n then
-    let lim-n = n - 8 in
-    let lim = nat-to-i64 lim-n in
-    if i <= lim then Ok (bytes-load-le64-at b i) else Err (Truncated i)
-  else Err (Truncated i)
-
-rd-i64: Bytes -> I64 -> Result ArrowError I64
-rd-i64 b i = map-result wrapping-u64-to-i64 (rd-u64 b i)
-
--- | A fresh copy of `len` bytes at `pos`, or `Truncated` if they are not all there.
-take-bytes: Bytes -> I64 -> I64 -> Result ArrowError Bytes
-take-bytes src pos len =
-  if 0 <= pos && 0 <= len then
-    let p = nat-from-i64 pos in
-    let n = nat-from-i64 len in
-    if p + n <= bytes-len src then
-      let out = bytes-new n in
-      let _ = bytes-copy-range out src 0 p n in
-      Ok out
-    else Err (Truncated pos)
-  else Err (Truncated pos)
 
 -- Little-endian encodings ---------------------------------------------------
 
@@ -119,13 +46,13 @@ zeros n = bb-finish (bb-push-repeat (bb-with-capacity n) 0 n)
 -- FlatBuffers reader --------------------------------------------------------
 
 -- | A table: the buffer it lives in and the absolute position of its start.
-data FbTable = { tbuf: Bytes, tpos: I64 }
+data FbTable = { tbuf: Buf, tpos: I64 }
 
 -- | The position an unsigned offset stored at `p` points to.
-fb-deref: Bytes -> I64 -> Result ArrowError I64
+fb-deref: Buf -> I64 -> Result ArrowError I64
 fb-deref b p = map-result (\off -> wrapping-add-i64 p (u32-to-i64 off)) (rd-u32 b p)
 
-fb-root: Bytes -> Result ArrowError FbTable
+fb-root: Buf -> Result ArrowError FbTable
 fb-root b = map-result (\p -> FbTable { tbuf = b, tpos = p }) (fb-deref b 0)
 
 -- | Absolute position of field `k`, or `None` when the vtable omits it.
@@ -145,7 +72,7 @@ vt-entry t vt entry vlen =
   else map-result (\o -> if eq-i64 o 0 then None else Some (wrapping-add-i64 t.tpos o))
          (rd-u16 t.tbuf (wrapping-add-i64 vt entry))
 
-fb-scalar: FbTable -> I64 -> I64 -> (Bytes -> I64 -> Result ArrowError I64) -> Result ArrowError I64
+fb-scalar: FbTable -> I64 -> I64 -> (Buf -> I64 -> Result ArrowError I64) -> Result ArrowError I64
 fb-scalar t k d rd = do
   f <-? fb-field t k
   case f of
@@ -182,8 +109,8 @@ fb-string t k = do
     Some p -> do
       s <-? fb-deref t.tbuf p
       len <-? rd-u32 t.tbuf s
-      raw <-? take-bytes t.tbuf (wrapping-add-i64 s 4) (u32-to-i64 len)
-      case string-from-bytes raw of
+      raw <-? buf-slice t.tbuf (wrapping-add-i64 s 4) (u32-to-i64 len)
+      case string-from-bytes (buf-bytes raw) of
         None -> Err BadUtf8
         Some text -> Ok (Some text)
 
@@ -200,7 +127,7 @@ fb-vector t k = do
       Ok (u32-to-i64 n, wrapping-add-i64 v 4)
 
 -- | Element `i` of a vector of tables starting at `start`.
-fb-vec-table: Bytes -> I64 -> I64 -> Result ArrowError FbTable
+fb-vec-table: Buf -> I64 -> I64 -> Result ArrowError FbTable
 fb-vec-table b start i =
   map-result (\q -> FbTable { tbuf = b, tpos = q }) (fb-deref b (wrapping-add-i64 start (wrapping-mul-i64 4 i)))
 

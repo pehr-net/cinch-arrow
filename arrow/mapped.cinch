@@ -1,0 +1,77 @@
+-- | Map an Arrow file into memory, read-only and private, so `ipc-read-buf`
+-- reads it in place: no buffer of the file is copied, and pages the reader
+-- never touches are never read from disk. Linux only, through the standard
+-- library's raw syscalls.
+--
+-- Lifetime is the caller's: every `Buf`, `Array` and `Table` read from a
+-- mapping points into it and must not be used after `unmap`. Use them, and
+-- finish computing with them, before unmapping, or copy what must outlive the
+-- mapping with `buf-bytes`. A file truncated by another process while mapped
+-- faults the reader (SIGBUS), as it does for every reader of a mapped file.
+
+import arrow/buf
+import data/bool
+import data/bytes
+import data/core
+import data/machine
+import data/nat
+import data/path
+import data/result
+import data/string
+import prim/sys/io/linux
+
+export Mapping, map-file, mapping-buf, unmap
+
+-- | A live mapping: its address and its length in bytes.
+data Mapping = { maddr: I64, msize: I64 }
+
+mapping-buf: Mapping -> Buf
+mapping-buf m = buf-raw m.maddr m.msize
+
+seek-end: I64
+seek-end = 2
+
+-- | A raw syscall result in [-4095, -1] is a negated errno.
+is-errno: I64 -> Bool
+is-errno r = r < 0 && wrapping-sub-i64 0 4096 < r
+
+-- | `path` as the NUL-terminated bytes the kernel reads.
+c-path: Path -> Bytes
+c-path p =
+  let raw = string-to-bytes (path-to-string p)
+      n = bytes-len raw
+      out = bytes-new (n + 1)
+      _ = bytes-copy-range out raw 0 0 n
+      _ = bytes-set out n 0
+  in out
+
+-- | Map `size` bytes of the open descriptor `fd`, then close it either way:
+-- the mapping holds its own reference to the file.
+map-fd: I64 -> I64 -> [IO r] Result ArrowError Mapping
+map-fd fd size = do
+  addr <- sys-mmap 0 size prot-read map-private fd 0
+  closed <- sys-close fd
+  if is-errno addr then Err (OsError "mmap" (wrapping-sub-i64 0 addr)) else Ok (Mapping { maddr = addr, msize = size })
+
+close-with: I64 -> ArrowError -> [IO r] Result ArrowError Mapping
+close-with fd e = do
+  closed <- sys-close fd
+  Err e
+
+-- | The file's size, read from the descriptor itself, then the mapping. An
+-- empty file has nothing to map and is not an Arrow file.
+size-and-map: I64 -> [IO r] Result ArrowError Mapping
+size-and-map fd = do
+  size <- sys-lseek fd 0 seek-end
+  if is-errno size then close-with fd (OsError "lseek" (wrapping-sub-i64 0 size)) else if eq-i64 size 0 then close-with fd (Truncated 0) else map-fd fd size
+
+map-file: Path -> [IO r] Result ArrowError Mapping
+map-file path = do
+  let name = c-path path
+  fd <- sys-openat at-fdcwd (bytes-data name) (bit-or-i64 o-rdonly o-cloexec) 0
+  if is-errno fd then Err (OsError "open" (wrapping-sub-i64 0 fd)) else size-and-map fd
+
+unmap: Mapping -> [IO r] Result ArrowError Unit
+unmap m = do
+  r <- sys-munmap m.maddr m.msize
+  if is-errno r then Err (OsError "munmap" (wrapping-sub-i64 0 r)) else Ok ()
