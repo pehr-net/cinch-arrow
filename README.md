@@ -5,11 +5,12 @@ in-memory arrays in Arrow's own layout, and the Arrow IPC **file** format, read 
 copying (from memory or from a mapped file) and written. It exists to judge Cinch as a systems language on a real format, not to be
 used.
 
-**Status: written from Cinch's documentation and standard library source only. It has
-never been compiled or run.** Expect compile errors on first contact: the language is
-weeks old, changes daily, and its author's syntax rules were learnt from the tutorial,
-not from running the compiler. Nothing here has been checked against another Arrow
-implementation; [Conformance](#conformance) says how it will be.
+**Status: written from Cinch's documentation and standard library source, then compiled and
+run on the VM [Where Cinch runs](#where-cinch-runs) describes, with Cinch at commit
+`19f6497a8f86` and Rust 1.100.1.** Both programs typecheck, the round trip in `main.cinch`
+runs clean, mapped reads included, and the driver validates all 91 gold files. Getting there
+took a list of fixes the documentation did not prepare us for; [Friction log](#friction-log)
+gives each, with the change to Cinch or its docs that would have saved it.
 
 ## What it covers
 
@@ -118,31 +119,69 @@ Anything refused comes back as `Err (Unsupported ...)`, never as wrong data.
   `linux-munmap` and the `terminal-ui` package do. Freeing a mapping nothing can reach
   is invisible to the program, as freeing a heap block is.
 
-## Checking it, once a toolchain is allowed
+## Where Cinch runs
 
-Nothing below has been run. Cinch ships prebuilt nightly binaries and needs `clang`.
+Cinch is weeks old, has no licence, and builds from a crate graph and a JavaScript parser
+generator nobody here has reviewed. So Cinch, its packages and everything they pull in exist on
+one machine, the VM `cincha`, and that machine can reach nothing of ours.
 
-```sh
-cargo build --release --manifest-path codecs/Cargo.toml
-cargo test --manifest-path codecs/Cargo.toml
-cinch check main.cinch
-cinch run main.cinch          # exit 0 means the round trip held
-python3 -c "import pyarrow as pa; print(pa.ipc.open_file('roundtrip.arrow').read_all())"
+| | the workstation | the VM |
+|---|---|---|
+| this repository | a git checkout, as text | a copy of the files `infra/sandbox.py` ships, no history |
+| Cinch, Rust, crates, clang, node | never | yes, at the pins in `infra/conf.py` |
+| credentials | push rights, keys | none: no key, no token, no checkout of ours |
+| can open | anything | the internet, and no private network |
+
+- **The workstation reaches the VM only over ssh.** `infra/check.py` and `infra/lock.py`
+  send text and read text back; nothing they run executes on the workstation.
+- **cargo refuses here.** `.cargo/config.toml` points it at a package source that does not
+  exist, so `cargo build` in this repository stops before downloading anything; the VM is sent
+  the source without it. It works from inside the repository only: never run
+  `cargo --manifest-path` from another directory.
+- **Fetching and building are separate** (`infra/sandbox.py`). The fetch has the internet and
+  runs none of what it downloads. The build runs Cinch, its build scripts, the codecs and our
+  code, with no network at all, and writes only its build and work directories.
+- **The VM cannot open our networks** (`infra/etc/nftables/`): not the workstation, the router
+  or another VM, the resolver's port 53 excepted. Every deploy tries addresses that do answer
+  other machines and stops if one answers it (`infra/etc/boundary/check.py`).
+
+The VM is the `alpha` stack of the deploy project in `infra/`, built on the deploy library like
+honeybucket's, with its state in a backend of its own (`~/.deploy-cinch-arrow`). A deploy
+allocates the VM, shuts it off from our networks, fetches the Rust toolchain, Cinch and
+arrow-testing at their pins, and builds Cinch's Rust seed compiler, the `cinch` command:
+
+```bash
+# the maintainers' deploy, stack alpha
 ```
 
-Things only a compiler can settle: that Cinch accepts a fresh `Bytes` written by
-foreign code (its docs show C reading one, never writing one; if it does not, the codecs
-must return memory of their own for Cinch to copy); that the decoder's source stays held
-across the call, which it reads after the call for that reason; that a second Rust static
-library links beside Cinch's runtime, itself a Rust static library carrying the standard
-library (if the linker reports duplicate symbols, link `libcinch_arrow_codecs.so`
-instead); that a pure load is never moved out of the
-`with-managed` call that keeps its mapping alive; that the reclaimer's munmap, whose
-result only feeds a `()`, is not removed as dead code (`asm sideeffect` stops LLVM, but
-Cinch's own optimiser runs first); and that `Managed`, which the reference still marks
-"coming soon" though the module and its tests are in the tree, works for a payload
-record. The `terminal-ui` package shows `unsafe` prims are accepted outside the
-standard library.
+Then each change is tried there, without a deploy:
+
+```bash
+python3 infra/check.py                        # codecs, check, run, driver, gold, in order
+python3 infra/check.py check                  # one step
+python3 infra/check.py -- check arrow/ipc.cinch   # any cinch command, in the shipped tree
+python3 infra/lock.py                         # after changing codecs/Cargo.toml
+```
+
+What compiling and running settled:
+
+- **Foreign code can write a fresh `Bytes`.** The codecs decode into memory Cinch
+  allocated, and the decoded LZ4 and Zstandard buffers match the JSON, so the source and
+  destination both stay held across the call.
+- **Two Rust static libraries do not link together.** Cinch's runtime and the codecs both
+  define Rust's allocator symbols (`__rust_alloc` and three more), so the driver links the
+  codecs' shared library, `libcinch_arrow_codecs.so`, found at run time through
+  `LD_LIBRARY_PATH`.
+- **`Managed` works for a payload record.** `main.cinch` maps the file it wrote, reads a
+  table through the mapping, and compares it; it exits 0, so the mapping stays alive
+  while the views use it.
+- **Twenty functions need `#[diverges]`.** Cinch's termination checker proved none of
+  the recursions over the nested type tree, the field lists or the JSON digits.
+  Each carries the attribute and a comment saying why. A `#[decreases]` measure
+  could replace some; we have not tried.
+- **Node runs only on the VM.** Cinch's build generates its parser with tree-sitter's
+  command-line tool, which needs Node, so the VM has Debian's `nodejs` package and nothing
+  from npm. Nothing from the JavaScript ecosystem exists on the workstation.
 
 ## Conformance
 
@@ -163,15 +202,26 @@ tester. For each case it validates the gold file, round-trips the JSON through o
 writer and reader, and, where pyarrow is installed, has Arrow C++ compare our file with
 the gold one, the one step in which another implementation judges what we wrote.
 
-```sh
-cargo build --release --manifest-path codecs/Cargo.toml
-cinch build json-integration-test.cinch --native-object codecs/target/release/libcinch_arrow_codecs.a -o build/json-integration-test
-python3 conformance/run-gold.py ../arrow-testing build/json-integration-test
+```bash
+python3 infra/check.py codecs driver gold
 ```
 
-The cases this package can pass, all 91: every case in 0.14.1 (9), 0.17.1 (1),
+Those steps build the codecs and the driver on the VM, then run `run-gold.py` there
+against arrow-testing at its pin. pyarrow is not installed on the VM, so the step in which
+Arrow C++ judges our written files is skipped.
+
+All 91 cases pass: every case in 0.14.1 (9), 0.17.1 (1),
 1.0.0-littleendian (22), 1.0.0-bigendian (22), cpp-21.0.0 (32), 4.0.0-shareddict (1) and
 2.0.0-compression (4). Every type, layout and codec in the gold files is among them.
+
+A pass means something only if a wrong file fails. Validating a gold file against
+another case's JSON fails, as it should: primitive against datetime, decimal against
+decimal256, big-endian primitive against a zero-length one, dictionary against unsigned
+dictionary. The LZ4 and Zstandard files pass against each other's JSON, which is right:
+the two JSON files are identical. Changing one byte inside the first batch's body was
+caught at six of eight offsets, each naming the column and slot. The other two landed
+in bytes the comparison skips (padding, or values under a null slot); we did not check
+which.
 
 The 2.0.0-compression files bear out the framing `arrow/compress` follows: of their 30
 buffers, 4 are empty, 8 are stored as they are (length -1), and 18 are compressed, each
@@ -192,6 +242,139 @@ them. A float32 is parsed as a double, then rounded to single;
 a decimal that lands on a single-precision tie after the first rounding would round
 differently from a direct parse. The gold values have three decimals and stay below
 10,000, so that should not happen; if a float32 slot fails, that is the first suspect.
+
+## Friction log
+
+Every place where Cinch's materials led us wrong, or left us to find out by compiling,
+recorded as feedback for its onboarding. The code was written from the docs alone, so
+each mistake below is one the docs let a careful first reader make. Each item gives what
+happened, what the docs say, and a specific change to the docs or the compiler that
+would have prevented it, then what this repository does about it. Docs are at Cinch
+commit `19f6497a8f86`; "reference 02" is `reference/02-lexical-structure.md`, and so on.
+
+**Getting a compiler**
+
+1. **The build needs Node.** We built the seed compiler from source, and its build generates the tree-sitter parser, which needs the
+   tree-sitter command-line tool and Node on `PATH` (`seed/README.md` says so). For a
+   team that keeps npm and Node off its machines, this is the largest hurdle.
+   *Change:* commit the generated `parser.c` and build without the generator, as most
+   tree-sitter grammars do; or publish built `cinch` binaries with checksums.
+   *Here:* the build runs on the VM, which has Debian's `nodejs` and nothing from npm.
+2. **The first link writes inside Cinch's own source tree.** `cinch build` builds
+   the runtime library on first use into `seed/runtime/target`, beside the compiler's
+   source. A compiler installed read-only, or run by another user, fails with
+   `cinch: Read-only file system (os error 30)`, which names no path. Finding the cause
+   meant reading `driver.rs`. *Change:* build the runtime under `CINCH_STORE` or the
+   cache directory the base artifact already uses, or as part of `cargo build`; and
+   put the path in the error. *Here:* the deploy links an empty program once, with
+   that directory writable.
+3. **No version to report.** `cinch --version` prints the usage and exits 2, so a
+   build log cannot record which compiler ran. *Change:* `--version` printing the
+   commit the binary was built from. *Here:* the commit is pinned in `infra/conf.py`.
+4. **`cinch check` prints nothing on success.** Silence is also what a hung or skipped
+   check looks like. *Change:* one line on success, or `--verbose`.
+
+**Modules**
+
+5. **A module cannot be checked on its own.** Reference 07 says a file's path relative
+   to the package source root is its module name, and that imports resolve there. But
+   `cinch check arrow/buf.cinch` looks for its imports beside the file
+   (`arrow/arrow/buf.cinch`), so the source root is the entry file's directory and only
+   a top-level program can be checked. *Change:* say that the root is the entry file's
+   directory when there is no package manifest, and give the flag that sets it, if one
+   exists. *Here:* `infra/check.py` checks the two programs, which import every module.
+
+**Names and keywords**
+
+6. **Reserved words give parse errors that never say "keyword".** We named bindings
+   `meta`, `spec` and `own`, and fields `meta`. All three are in reference 02's table,
+   so this was our mistake, but the errors were `expected an expression, found <-?`,
+   `expected ->, found Spec` and `expected a local declaration, found Own`, each at a
+   line after the real cause. *Change:* when a keyword stands where a name is
+   expected, say "`own` is a reserved keyword and cannot name a binding (reference 02)".
+   *Here:* renamed to `metadata`, `one-spec` and `n-own`.
+7. **A contextual keyword at the start of a definition takes the line over, and the
+   error blames the next word.** `extend signed width v = ...` failed with `expected a
+   constructor name, found identifier signed`: `extend` starts a declaration header.
+   Reference 02 says contextual keywords "remain valid as value names outside their
+   specific syntactic headers", which a reader takes to cover defining a function named
+   `extend`. *Change:* say that a contextual keyword cannot begin a top-level definition;
+   or parse `extend` as a header only when a type name follows. *Here:* renamed to
+   `sign-extend`.
+8. **The keyword table and the lexer disagree.** Reference 02 lists `to` and `target`
+   as reserved; the lexer (`seed/src/lexer.rs`) does not reserve them. The lexer reserves
+   `try` and `catch`; the table omits both. *Change:* generate the table from the
+   lexer, or test one against the other.
+9. **A user type named `Array` gives an error about exports.** Our `data Array` failed
+   with ``Array` is not a name in scope to export with (..)``. `Array` is a built-in
+   opaque type (reference 20, compiler vocabulary), and nothing says a module may not
+   define its own. *Change:* say so at the definition: "`Array` is a built-in type and
+   cannot be redefined", and list the built-in type names in reference 04. *Here:*
+   renamed to `ArrowArray`.
+
+**Layout**
+
+10. **An `else` at its `if`'s column inside a `do` or `case` block starts a new
+    statement.** The error is `expected else, found Semicolon`, at the `if`. A reader
+    coming from Haskell, where `DoAndIfThenElse` has made this legal since Haskell 2010,
+    writes it that way, and none of the learn chapters show the rule. *Change:* accept
+    it, as Haskell does; or say it in the layout chapter, with the error, and have the
+    error suggest indenting the `then` and `else` lines. *Here:* every such continuation
+    is indented one step past its `if`.
+
+**Types, evidence and termination**
+
+11. **A branch fact on a field is not evidence.** `if 0 <= a.len then nat-from-i64 a.len
+    else 0` was refused for want of `0 <= a.len`, while the standard library writes the
+    same shape on a local variable (`if 0 <= count then nat-from-i64 count`). Reference
+    06 and learn chapter 13 describe branch facts without saying which expressions they
+    cover. *Change:* say that a fact attaches to a variable, not a projection; or record
+    facts on projections of immutable records. *Here:* a helper, `nat-of`, takes the
+    value as a parameter.
+12. **The termination checker proved none of our recursions over nested data.** Twenty
+    functions needed `#[diverges]`: recursion over a type tree whose children sit in a
+    `List`, mutual recursion between a field and its children, and loops over list
+    indices. Reference 08 says mutual recursion in logical definitions is rejected,
+    and reference 23 introduces `#[decreases(expr)]`, but no example shows the usual
+    tree-with-a-list-of-children or how to write a size measure for it.
+    *Change:* a worked example of recursion over a rose tree, in the form the checker
+    proves and with a `#[decreases]` measure. *Here:* `#[diverges]`, each with a comment.
+13. **`#[diverges]` is refused on a foreign import, though the docs use it there.**
+    Reference 23 lists `#[diverges]` for a "Function or `foreign` declaration", and
+    reference 15 puts it on foreign imports in three examples. The compiler says ``#[diverges]
+    is not admitted at this position (attribute annotations specification section 1.1)``,
+    with or without a doc comment before it. *Change:* admit it, or remove it from the
+    table and the three examples. *Here:* the import carries no attribute.
+14. **`main` with two effects needs the form one tutorial page shows.** `main: [IO r,
+    Foreign Codec] Int` and `main: Unit -> [IO r, Foreign Codec] Int` are both refused
+    with `main must have type Int, [IO r] Int, or Unit -> [e] Int (with at most one root
+    host region r and no constraints)`, and the second reads as the third form allowed.
+    `main: [Foreign Codec, IO] Int`, as learn chapter 20 writes it, is accepted.
+    *Change:* list the effect-row forms `main` accepts in reference 09, with the region
+    rule, and have the error show the accepted spelling.
+
+**Standard library**
+
+15. **`process-args` documents a call shape its type refuses.** Its doc comment in
+    `packages/stdlib/effect/process.cinch` and the generated library page say "call it
+    as `process-args ()`", but its type is `[IO] Result ProcessError (List String)`, a
+    value. `process-args ()` fails with ``cannot apply a value of type [IO] Result
+    ProcessError (List String)``. *Change:* a one-line fix to the doc comment.
+16. **`string-substring-index` does not say which argument is the needle.** Its type
+    is `String -> String -> Option Nat`, with no doc comment. We passed the haystack first,
+    and every gold case failed because the driver could not parse its own command line.
+    *Change:* name the parameters in the signature, `(needle: String) -> (text: String)
+    -> ...`, which Cinch's syntax allows, or add a doc comment; a check over the
+    standard library could require one for every function whose parameters share a type.
+
+**Linking Rust**
+
+17. **A Rust static library cannot sit beside Cinch's runtime.** Both define
+    `__rust_alloc` and its three siblings, so the link fails with `multiple definition`.
+    Reference 15 shows `--native-object` with C objects only. *Change:* say that Rust
+    code links as a shared library (`crate-type = ["cdylib"]`), with an example; or
+    build the runtime so its allocator shims do not clash. *Here:* the codecs link as
+    `libcinch_arrow_codecs.so`.
 
 ## Licence
 
