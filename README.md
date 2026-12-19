@@ -2,13 +2,15 @@
 
 A small Apache Arrow implementation written in [Cinch](https://github.com/iand675/cinch):
 in-memory arrays in Arrow's own layout, and the Arrow IPC **file** format, read without
-copying (from memory or from a mapped file) and written. It exists to judge Cinch as a systems language on a real format, not to be
+copying (from memory or from a mapped file) and written, and the IPC **stream** format, read. It exists to judge Cinch as a systems language on a real format, not to be
 used.
 
 **Status: written from Cinch's documentation and standard library source, then compiled and
 run on the VM [Where Cinch runs](#where-cinch-runs) describes, with Cinch at commit
 `19f6497a8f86` and Rust 1.100.1.** Both programs typecheck, the round trip in `main.cinch`
-runs clean, mapped reads included, and the driver validates all 91 gold files. Getting there
+runs clean, mapped reads included, and the driver validates all 91 gold files and their 91
+streams, built at the default level and at `--opt-level 2`. Every recursion is proved
+to terminate; none is marked `#[diverges]`. Getting there
 took a list of fixes the documentation did not prepare us for; [Friction log](#friction-log)
 gives each, with the change to Cinch or its docs that would have saved it.
 
@@ -17,8 +19,8 @@ gives each, with the change to Cinch or its docs that would have saved it.
 | Area | Covered | Refused or absent |
 | --- | --- | --- |
 | Types | Every type in Schema.fbs: Null, Int, Float 16/32/64, Bool, Decimal 32/64/128/256, Date, Time, Timestamp (with or without a zone), Duration, Interval (year-month, day-time, month-day-nano), Utf8, Binary and their Large and View forms, FixedSizeBinary | None |
-| Shape | List, LargeList, ListView, LargeListView, FixedSizeList, Struct, Map, sparse and dense Union, RunEndEncoded, to any depth; dictionary-encoded fields, nested dictionaries, shared dictionaries and delta dictionaries; field and schema metadata, so extension types round-trip; several record batches | Dictionary replacement, which the file format forbids |
-| IPC | File format; V5 metadata, and V4 from before Arrow 1.0 (unions with a validity bitmap); reads pre-0.15 unprefixed messages; reads big-endian files, swapping to little-endian; reads LZ4 and Zstandard bodies through Rust codecs | Stream format, writing big-endian, writing compressed bodies |
+| Shape | List, LargeList, ListView, LargeListView, FixedSizeList, Struct, Map, sparse and dense Union, RunEndEncoded, to any depth; dictionary-encoded fields, nested dictionaries, shared dictionaries and delta dictionaries; field and schema metadata, so extension types round-trip; several record batches | Dictionary replacement, which the file format forbids and a stream may do after a batch; nesting more than 64 deep, Arrow C++'s limit |
+| IPC | File and stream formats, told apart by the file's opening magic; V5 metadata, and V4 from before Arrow 1.0 (unions with a validity bitmap); reads pre-0.15 unprefixed messages; reads big-endian files, swapping to little-endian; reads LZ4 and Zstandard bodies through Rust codecs | Writing streams, writing big-endian, writing compressed bodies |
 | Memory | Arrow layout; read arrays are views into the file, held in memory or mapped (Linux), the mapping living as long as any view | The C data interface |
 
 Anything refused comes back as `Err (Unsupported ...)`, never as wrong data.
@@ -32,13 +34,14 @@ Anything refused comes back as `Err (Unsupported ...)`, never as wrong data.
 | `arrow/mapped.cinch` | `map-file`: a file mapped read-only and private, through Linux syscalls, as a `Buf` that owns the mapping |
 | `arrow/array.cinch` | Types, each type's buffer layout, arrays, value accessors, dictionaries, builders, a column sum |
 | `arrow/endian.cinch` | `to-little`: an array read from a big-endian file rewritten little-endian, buffer by buffer according to its role |
-| `arrow/ipc.cinch` | `ipc-read-buf: Buf -> Result ArrowError Table` (`ipc-scan` then `ipc-assemble`), `ipc-read` for `Bytes`, and `ipc-write: Table -> Bytes` |
+| `arrow/ipc.cinch` | `ipc-read-buf: Buf -> Result ArrowError Table` (`ipc-scan-any`, a file's `ipc-scan` or a stream's `ipc-scan-stream`, then `ipc-assemble`), `ipc-read` for `Bytes`, and `ipc-write: Table -> Bytes` |
 | `arrow/compress.cinch` | `ipc-read-buf-compressed`: a scan's LZ4 and Zstandard buffers decoded through the codecs library, the one module with foreign code |
 | `codecs/` | The codecs library, Rust: one C-ABI function, `cinch_arrow_decompress`, over lz4_flex and ruzstd |
 | `arrow/integration.cinch` | Arrow's JSON integration format read into a `Table`, and `table-diff`, the comparison Arrow's validators make |
 | `main.cinch` | Round trip: write, read, write again, compare bytes and values; then save `roundtrip.arrow`, map it and check it in place |
 | `json-integration-test.cinch` | The driver Arrow's integration runner calls: `--mode=JSON_TO_ARROW` and `--mode=VALIDATE` |
-| `conformance/run-gold.py` | Runs the driver over every gold file in an arrow-testing checkout and reports pass, not covered or fail |
+| `conformance/run-gold.py` | Runs the driver over every gold file and stream in an arrow-testing checkout and reports pass, not covered or fail |
+| `bench.cinch`, `bench/run-bench.py` | A timing probe over a mapped file, and the run that times it against pyarrow ([Speed](#speed)) |
 
 ## Design choices
 
@@ -159,6 +162,8 @@ Then each change is tried there, without a deploy:
 ```bash
 python3 infra/check.py                        # codecs, check, run, driver, gold, in order
 python3 infra/check.py check                  # one step
+python3 infra/check.py --opt-level 2          # the same, the programs built optimised
+python3 infra/check.py bench                  # the timing run, about two minutes
 python3 infra/check.py -- check arrow/ipc.cinch   # any cinch command, in the shipped tree
 python3 infra/lock.py                         # after changing codecs/Cargo.toml
 ```
@@ -175,10 +180,17 @@ What compiling and running settled:
 - **`Managed` works for a payload record.** `main.cinch` maps the file it wrote, reads a
   table through the mapping, and compares it; it exits 0, so the mapping stays alive
   while the views use it.
-- **Twenty functions need `#[diverges]`.** Cinch's termination checker proved none of
-  the recursions over the nested type tree, the field lists or the JSON digits.
-  Each carries the attribute and a comment saying why. A `#[decreases]` measure
-  could replace some; we have not tried.
+- **Every recursion is proved to terminate.** Walks over the type tree recurse on the
+  `Fields` and `Arrays` spines, which the checker follows through record fields; walks
+  that must take a field's children from a helper (`child-fields`) carry a nesting
+  depth, `#[decreases(depth, fields)]`, and refuse past 64 levels, Arrow C++'s
+  `kMaxNestingDepth`. That limit is also what stops a malformed file whose type refers
+  to itself. Loops over a byte range count down a `Nat`. Friction item 12 gives the
+  rules this took.
+- **Optimised builds give wrong answers for top-level heap constants.** At
+  `--opt-level` 1 or more, the second read of a top-level `String` or `Bytes` constant
+  sees a different value (friction item 18). The library makes such values per use, by
+  a function of `Unit`, and passes the gold suite at levels 0 and 2.
 - **Node runs only on the VM.** Cinch's build generates its parser with tree-sitter's
   command-line tool, which needs Node, so the VM has Debian's `nodejs` package and nothing
   from npm. Nothing from the JavaScript ecosystem exists on the workstation.
@@ -222,16 +234,23 @@ decimal256, big-endian primitive against a zero-length one, dictionary against u
 dictionary. The LZ4 and Zstandard files pass against each other's JSON, which is right:
 the two JSON files are identical. Changing one byte inside the first batch's body was
 caught at six of eight offsets, each naming the column and slot. The other two landed
-in bytes the comparison skips (padding, or values under a null slot); we did not check
-which.
+under null slots, whose values the comparison rightly skips: in
+`cpp-21.0.0/generated_primitive`, whose first batch body starts at byte 2592, byte 2700
+is slot 10 of column 4 (int16) and byte 3500 is slot 0 of column 16 (int64), both null.
 
 The 2.0.0-compression files bear out the framing `arrow/compress` follows: of their 30
 buffers, 4 are empty, 8 are stored as they are (length -1), and 18 are compressed, each
 decoding to exactly its stated length, and their integer columns then match the JSON
 (a Python check over the files, with the standard library's Zstandard and a small LZ4
-frame decoder; it checks the rules, not the Cinch code). The
-stream files (`.stream`) are not read; archery turns them into files with each
-implementation's own converter, which this package does not have.
+frame decoder; it checks the rules, not the Cinch code).
+
+Each case's stream file (`.stream`) is validated against its JSON as well, and all 91
+pass. A stream holds the same messages as a file without the footer, each read in
+order: dictionaries are taken as they come, a delta appends to its dictionary, and a
+dictionary that replaces one after a record batch is refused rather than applied to
+batches already read. A map's entry, key and value names are not compared:
+Schema.fbs does not fix them, and the `map_non_canonical` streams store the canonical
+names where their JSON and files have others.
 
 The 0.17.1 union case is the one file with V4 metadata and a union; its unions carry
 the validity bitmap V5 dropped, which the reader skips. The file bears this out: its
@@ -244,6 +263,45 @@ them. A float32 is parsed as a double, then rounded to single;
 a decimal that lands on a single-precision tie after the first rounding would round
 differently from a direct parse. The gold values have three decimals and stay below
 10,000, so that should not happen; if a float32 slot fails, that is the first suspect.
+
+## Speed
+
+Reconnaissance: nothing is chosen on these numbers. They say where a Cinch reader's time
+goes on one machine (the VM, 4 cores) and one shape of data, against Arrow's own C++
+through pyarrow. `python3 infra/check.py bench` runs it: pyarrow writes 4 int64 columns of
+8,000,000 rows in 8 batches, every tenth slot null, 248 MiB uncompressed; each side maps
+it, reads it in place and adds up every column, and the two sums must agree. Cinch is
+built at `--opt-level 2`; times are medians of 7 runs after a warm-up, with the page
+cache warm.
+
+| side | what it does | ms | ns per value |
+| --- | --- | ---: | ---: |
+| Cinch | map and read the table, no values | 0.1 | |
+| pyarrow | the same | 0.8 | |
+| Cinch | sum through `arr-int`, slot by slot | 8,154 | 255 |
+| Cinch | sum the values buffers, one `rd-i64` each | 3,345 | 105 |
+| Cinch | sum the values buffers, `buf-sum-i64` | 211 | 6.6 |
+| Cinch | the same loop counted in `I64`, unproved | 161 | 5.0 |
+| pyarrow | sum, `pyarrow.compute.sum` | 17 | 0.5 |
+
+The last three Cinch rows add nulls' values too, so their sum differs. What they show:
+
+- **Opening a file costs nothing on either side.** Both read the footer and schema and
+  make views; no value is touched until asked for.
+- **The per-value accessors cost 40 times the loop.** `arr-int` finds the width,
+  checks validity through `rd-u8`, then reads through `rd-i64`, which bounds-checks,
+  allocates a `Result` and enters the mapping through `with-managed` for every value.
+  `buf-sum-i64` checks once per buffer and enters the mapping once. A column
+  kernel built the same way, validity read a byte at a time, would close most of that.
+- **The termination proof costs little.** Counting the loop down a `Nat`, which the
+  proof needs, is 1.3 times the `I64` loop marked `#[diverges]`.
+- **Cinch's tightest loop is 10 times Arrow C++.** Even at `--opt-level 2` its
+  primitive arithmetic and comparisons stay calls (`wrapping-add-i64`, `Ord_I64.<=`),
+  so the loop makes three calls per value where C++ adds vectors (friction item 20).
+- **Memory is the mapping.** Cinch's peak resident set is 252 MiB, the file it
+  touched; pyarrow's is 302 MiB, the file and its interpreter.
+
+At the default `--opt-level` 0 the same Cinch rows take 1.0 to 1.6 times as long.
 
 ## Friction log
 
@@ -294,7 +352,8 @@ commit `19f6497a8f86`; "reference 02" is `reference/02-lexical-structure.md`, an
    `expected ->, found Spec` and `expected a local declaration, found Own`, each at a
    line after the real cause. *Change:* when a keyword stands where a name is
    expected, say "`own` is a reserved keyword and cannot name a binding (reference 02)".
-   *Here:* renamed to `metadata`, `one-spec` and `n-own`.
+   *Here:* renamed to `metadata`, `one-spec` and `n-own`, and `own` caught us a second
+   time, in a `<-` binding (renamed `taken`).
 7. **A contextual keyword at the start of a definition takes the line over, and the
    error blames the next word.** `extend signed width v = ...` failed with `expected a
    constructor name, found identifier signed`: `extend` starts a declaration header.
@@ -333,14 +392,30 @@ commit `19f6497a8f86`; "reference 02" is `reference/02-lexical-structure.md`, an
     cover. *Change:* say that a fact attaches to a variable, not a projection; or record
     facts on projections of immutable records. *Here:* a helper, `nat-of`, takes the
     value as a parameter.
-12. **The termination checker proved none of our recursions over nested data.** Twenty
-    functions needed `#[diverges]`: recursion over a type tree whose children sit in a
-    `List`, mutual recursion between a field and its children, and loops over list
-    indices. Reference 08 says mutual recursion in logical definitions is rejected,
-    and reference 23 introduces `#[decreases(expr)]`, but no example shows the usual
-    tree-with-a-list-of-children or how to write a size measure for it.
-    *Change:* a worked example of recursion over a rose tree, in the form the checker
-    proves and with a `#[decreases]` measure. *Here:* `#[diverges]`, each with a comment.
+12. **The termination rules are learnt by compiling.** Twenty of our functions started as
+    `#[diverges]`, recursion over a type tree whose children sit in a `List`, mutual
+    recursion between a field and its children, and loops over byte offsets; all twenty
+    are now proved. Reference 08 says mutual recursion in logical definitions is
+    rejected and reference 23 introduces `#[decreases(expr)]`, but what each accepts we
+    found one error at a time:
+    - The structural checker follows descent through a record's fields (`f.atype`,
+      `a.children`) and a match on a recursive type, but not through a list a helper
+      function returns, so a tree walk recurses on a spine type, not on `child-fields f`.
+    - A `#[decreases]` measure is arithmetic over parameters: `buf-len b - at` is
+      refused ("must be an integer arithmetic expression or structural parameter"),
+      and over `I64` it is "not a decidable arithmetic expression". In practice it is a
+      `Nat`, counted down; the standard library's measures all are.
+    - Every recursive call in a mutually recursive group must decrease the measure, so
+      a field-and-children pair with a depth that drops on one edge only is refused.
+      Merging the pair into one function with a lexicographic measure,
+      `#[decreases(depth, fields)]`, works.
+    - Recursive calls must be saturated: `read-n n 0 (read-field (depth - 1))` is
+      refused, `(\ft -> read-field (depth - 1) ft)` accepted.
+    - A match on a tuple, `case (fields, cols) of`, satisfies the structural checker but
+      not the `#[decreases]` verifier, which wants `case fields of`.
+    *Change:* a reference section stating these five rules, and a worked rose tree in
+    the form both checkers prove, with a depth measure for children reached through a
+    function. *Here:* spine-typed walks, `Nat` counters and a depth limit of 64.
 13. **`#[diverges]` is refused on a foreign import, though the docs use it there.**
     Reference 23 lists `#[diverges]` for a "Function or `foreign` declaration", and
     reference 15 puts it on foreign imports in three examples. The compiler says ``#[diverges]
@@ -377,6 +452,44 @@ commit `19f6497a8f86`; "reference 02" is `reference/02-lexical-structure.md`, an
     code links as a shared library (`crate-type = ["cdylib"]`), with an example; or
     build the runtime so its allocator shims do not clash. *Here:* the codecs link as
     `libcinch_arrow_codecs.so`.
+
+**Compiler behaviour**
+
+18. **An optimised build returns a wrong value for a top-level heap constant read
+    twice.** This program exits 1 at `--opt-level` 1, 2 and 3, and 0 at level 0:
+
+    ```
+    import data/core
+    import data/string
+
+    j: String
+    j = string-concat "a" "b"
+
+    main: Int
+    main = if "ab" == j && "ab" == j then 0 else 1
+    ```
+
+    One comparison is right at every level, and so is `j: Unit -> String`. In our
+    reader the file magic, a `Bytes` constant, read as 6 bytes once and as a length of
+    139582880356952 the second time, and the scan then crashed. Nothing in reference 01
+    or 23 warns of it; the default level for `build` is 0, so a first reader meets it
+    only on asking for speed. *Change:* fix it; until then, a known-issues note in
+    reference 01 beside `--opt-level`. *Here:* every heap value is a function of `Unit`,
+    and `infra/check.py --opt-level 2` runs the suite optimised.
+19. **A second definition of a name is reported as an arity error.** Adding a helper
+    named `with-table`, which already existed with another arity, gave "all equations
+    of a definition must take the same number of parameters", pointing at the new
+    equations as though they continued the old ones. *Change:* when equations of one
+    name are separated by other definitions, report a duplicate definition and show
+    both sites. *Here:* renamed to `with-vec-table`.
+20. **Primitive arithmetic stays a call at `--opt-level 2`.** Reference 01 says the
+    optimising levels run "inlining" in the Core simplifier, yet the summing loop in
+    `arrow/buf` calls `prim/machine.wrapping-add-i64`, `wrapping-u64-to-i64` and
+    `data/machine.Ord_I64.<=` out of line for every value (seen in `objdump -d` of the
+    built program), so the loop runs at 5 ns a value where C++ runs at 0.5. *Change:*
+    emit the machine primitives inline, or mark them `alwaysinline` in the LLVM they
+    emit; and say in reference 01 what is inlined across modules. *Here:* measured,
+    not worked around ([Speed](#speed)).
 
 ## Licence
 
