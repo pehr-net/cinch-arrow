@@ -22,6 +22,11 @@ full story of each item; the numbers below are its item numbers.
 `python3 infra/upstream.py --series` checks that the series compiles a patch at a time and
 says which patches stand alone on the pinned source.
 
+Against upstream main (`f73e3d019`, 2026-12-20): 0001 to 0003 apply unchanged, and 0003
+still fixes the miscompile there; 0004 is rebased as `main/0004-*`, and on main it turns the
+bench's crash (still present) into agreeing sums. Details in
+[docs/cinch-upstream.md](../docs/cinch-upstream.md).
+
 ## Documentation and doc comments
 
 Each applies to the pinned checkout. Every example the patches add runs as marked with the

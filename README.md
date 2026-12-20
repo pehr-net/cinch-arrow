@@ -549,6 +549,13 @@ commit `19f6497a8f86`; "reference 02" is `reference/02-lexical-structure.md`, an
     binding's pattern, which the message does not say. *Change:* name the token the
     enclosing block starts at. *Here:* such a `case` moves into a helper function, which
     also reads better.
+25. **A type of your own named `Task` is linear.** cinch-flatbuffers' verifier declared
+    `data Task` for its work list, and `step-of: List Task -> ...` was refused: "parameter
+    of linear (%1) type `List Task` must be annotated `%1`". *Cause:* the checker decides
+    linearity by the type's bare name (`seed/src/check.rs`, `name == "Task"`, and
+    `types.rs` `mentions_task`), not by the standard library's `Task` it means, so any
+    module's `Task` is caught. *Change:* compare the resolved name, the standard library's
+    `Task` alone. *Here:* renamed to `Job`.
 
 ## Licence
 
