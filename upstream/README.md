@@ -5,6 +5,12 @@ building an Arrow implementation in Cinch taught us. Nothing here has been sent:
 goes upstream only when Pehr decides to send it, and the reason it would be valued upstream
 is written beside it, because a finished patch is not by itself a reason.
 
+**Every item is held** (Pehr, 2026-12-20). None appears in upstream's issues or pull
+requests, and on main `f73e3d019` items 18, 20, 21 and 25 still reproduce
+([docs/cinch-upstream.md](../docs/cinch-upstream.md)). Before offering any item, run
+`python3 infra/upstream.py --watch` and re-test it on the main of that day: upstream lands
+hundreds of commits a day and may fix one on its own.
+
 `python3 infra/upstream.py` applies every patch below to a copy of the pinned checkout on the
 VM and builds that compiler beside the pinned one; `python3 infra/check.py --patched` runs
 any steps with it. The friction log in the [README](../README.md#friction-log) has the
