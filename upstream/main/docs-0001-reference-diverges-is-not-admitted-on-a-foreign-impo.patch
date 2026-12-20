@@ -1,0 +1,83 @@
+From 655a46d9606a3de2a5c42619cbcbf8125352caa6 Mon Sep 17 00:00:00 2001
+From: cinch-arrow <cinch-arrow@invalid>
+Date: Sat, 19 Dec 2026 15:57:32 -0600
+Subject: [PATCH 1/9] reference: #[diverges] is not admitted on a foreign
+ import
+
+Reference 23 lists #[diverges] for a "Function or foreign declaration" and
+reference 15 puts it on foreign imports in four examples, two marked
+cinch:run exit=0. The seed compiler refuses each of them verbatim:
+
+  #[diverges] is not admitted at this position (attribute annotations
+  specification section 1.1)
+
+This aligns the docs with the specification and the compiler: the
+attribute comes off the examples, the sentence that introduced it now
+introduces the example it precedes (a foreign import without an effect
+row), and the table names functions only. If the attribute is meant to be
+admitted there, the fix belongs in the checker instead, and the examples
+should stay.
+---
+ reference/15-ffi-layout-and-attributes.md | 6 +-----
+ reference/23-attributes-and-pragmas.md    | 2 +-
+ 2 files changed, 2 insertions(+), 6 deletions(-)
+
+diff --git a/reference/15-ffi-layout-and-attributes.md b/reference/15-ffi-layout-and-attributes.md
+index dc1be86..680e2ec 100644
+--- a/reference/15-ffi-layout-and-attributes.md
++++ b/reference/15-ffi-layout-and-attributes.md
+@@ -21,7 +21,7 @@ Every `foreign import` must declare at least one boundary effect such as `[Forei
+ | `[Fail]` | The foreign call can raise a C-level failure condition. |
+ | `[Global]`, `[Reentrant]`, `[ThreadAffine]` | The foreign call touches shared global state, re-enters Cinch, or must stay on one OS thread. |
+ 
+-Mark calls that may never return with `#[diverges]`:
++A foreign import states its effects in its row; one without a row is refused:
+ 
+ <!-- cinch:reject contains="a foreign import must declare its effects" -->
+ ```cinch
+@@ -60,7 +60,6 @@ Conversely, `foreign export` may return a refined type at zero trust cost (Cinch
+ 
+ <!-- cinch:run exit=0 -->
+ ```cinch
+-#[diverges]
+ foreign import ccall "cinch_clock_wall_ns" wall-ns: () -> [Foreign Lib] U64
+ 
+ main: [Foreign Lib] Int
+@@ -86,7 +85,6 @@ entry:
+ 
+ <!-- cinch:run exit=0 -->
+ ```cinch
+-#[diverges]
+ foreign import ccall "strlen" c-strlen: I64 -> [Foreign Lib] I64
+ 
+ main: [Foreign Lib] Int
+@@ -207,11 +205,9 @@ data Big = {
+   c: I64,
+ }
+ 
+-#[diverges]
+ #[byval]
+ foreign import ccall "sum_big" sum-big: Big -> [Foreign Lib] I64
+ 
+-#[diverges]
+ #[sret]
+ foreign import ccall "mk_big" mk-big: I64 -> [Foreign Lib] Big
+ 
+diff --git a/reference/23-attributes-and-pragmas.md b/reference/23-attributes-and-pragmas.md
+index c197cc7..3b73db4 100644
+--- a/reference/23-attributes-and-pragmas.md
++++ b/reference/23-attributes-and-pragmas.md
+@@ -56,7 +56,7 @@ Every compiler-owned attribute accepted today is grouped below by role. Variant
+ | `#[checked-params]` | Function declaration | Verifies every parameter is validated before first use | Yes |
+ | `#[no-macros]` | Function declaration | Rejects generated-AST (`ExpSite`) provenance in body | Yes |
+ | `#[no-raw-ptr]` | Function declaration | Verifies no raw pointers/opaque types in signature or body | Yes |
+-| `#[diverges]` | Function or `foreign` declaration | Marks possible non-termination; non-viral unless `deny(undeclared-diverges)` is in force (requires `Nonempty` return type) | Yes |
++| `#[diverges]` | Function declaration (not a `foreign import`) | Marks possible non-termination; non-viral unless `deny(undeclared-diverges)` is in force (requires `Nonempty` return type) | Yes |
+ | `#[decreases(expr)]` | Recursive function declaration | Specifies an explicit termination measure | Yes |
+ | `#![deny-warnings]`, `#[deny-warnings]` | Inner module, or function declaration | Promotes in-scope warnings to compile errors | Yes |
+ | `#![profile("jpl")]` | Inner module | Enforces the module-wide JPL safety profile | Yes |
+  reference/15-ffi-layout-and-attributes.md | 6 +-----
+ reference/23-attributes-and-pragmas.md    | 2 +-
+ 2 files changed, 2 insertions(+), 6 deletions(-)
+
+--

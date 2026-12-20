@@ -77,3 +77,59 @@ in the 0004 area. Main keeps the stored standard library in an instantiation cac
 
 Patches meant for upstream are better offered against main than against a pin a day old:
 `upstream/main/` holds the ones whose context moved, checked by the builds above.
+
+## Branches that touch our items
+
+Every upstream branch with commits not on main was searched for changes at each item's site:
+the closure-set skip (`is_local_definable` in `lambda_set.rs`), attribute inference
+(`speculatable`, `memory(none)`), copies of prims (`linkonce`, `prim_decl_units`), the
+`"Task"` name test, and the words each docs patch changes. One branch does the same work as
+one of ours:
+
+- **`lane/research-20261218-aegraph`** (3 commits, 2026-12-18, not merged) copies each
+  standard-library prim a module calls into a local `internal alwaysinline` function,
+  built from its plan, so LLVM inlines it. That is item 20, by another route than our
+  0001 and 0002. It forked before our pin: merged onto main it conflicts in
+  `seed/src/core.rs` (two new fields side by side) and three Cinch-compiler files, and
+  needs nine lines moved to main's `GlobalId` API.
+
+The rest are incidental: `lane/research-20261206-dragonbox` introduced the
+`is_local_definable` skip that 0004 fixes (now on main), `lane/cinch-runtime`
+(2026-11-27, stale) edits attribute inference for another purpose, and the termination
+lanes change test fixtures and add a warning.
+
+Merged onto main by hand on the VM (conflicts resolved, not committed anywhere), whole-run
+times for the bench's 8 million values, file read included (about 0.03 s):
+
+| Mode | Main | Main + aegraph | Pin + our four patches |
+| --- | --- | --- | --- |
+| `sum`, `--opt-level 2` | 0.55 s | 0.56 s | 0.18 s |
+| `std`, `--opt-level 2` | 0.58 s | 0.13 s | 0.10 s |
+| `sum`, with `--interface-optimisations` | crashes | 0.20 s | 0.15 s |
+| `slots`, with the flag | segfaults | 2.73 s | 5.78 s |
+| `std`, with the flag | 0.04 s | 0.04 s | 0.04 s |
+
+So aegraph gives most of what 0001 and 0002 give. It does not fix `twice` (item 18). Its
+code keeps the skip behind item 21 though the bench no longer crashes; a nine-line program
+of the bench's shape (a function passed through two higher-order functions into a `foldr`
+lambda) does not crash any compiler, so whether the bug is fixed or hidden needs a smaller
+reproducer than the bench.
+
+## How long Cinch takes to build
+
+On the VM (4 cores, 7 GB):
+
+| Step | Tool | Time |
+| --- | --- | --- |
+| Seed compiler, cold: 107 crates | Cargo | 6 min 46 s |
+| Seed compiler after a source change: the `cinch` crate alone, 450k lines of Rust | Cargo | 4 min 46 s to 7 min 4 s |
+| `cargo check` of that crate | Cargo | 43 s |
+| Standard library, compiled by the seed on a program's first build with an empty cache | the seed | 74 s |
+
+The tree on main, by what builds it: Cargo builds the seed (`seed/src`, 450k lines of
+Rust) and its runtime (67k); the seed compiles the packages (`packages/`, 454k lines of
+Cinch) on first use and the self-hosted compiler (`compiler/cinch`, 238k, which we never
+build); scons builds native libraries for foreign imports only when a program has them
+(about 2.5k lines of C and C++). Nix (`flake.nix`, `devenv.nix`) is upstream's development
+environment, which the VM does not use; `package.json` files belong to the registry site
+and the VS Code extension.

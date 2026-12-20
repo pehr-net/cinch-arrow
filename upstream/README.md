@@ -5,16 +5,25 @@ building an Arrow implementation in Cinch taught us. Nothing here has been sent:
 goes upstream only when Pehr decides to send it, and the reason it would be valued upstream
 is written beside it, because a finished patch is not by itself a reason.
 
-**Every item is held** (Pehr, 2026-12-20). None appears in upstream's issues or pull
-requests, and on main `f73e3d019` items 18, 20, 21 and 25 still reproduce
-([docs/cinch-upstream.md](../docs/cinch-upstream.md)). Before offering any item, run
-`python3 infra/upstream.py --watch` and re-test it on the main of that day: upstream lands
-hundreds of commits a day and may fix one on its own.
+**Every item is held** (Pehr, 2026-12-20). Where a branch upstream already does the same
+work, we expect that branch to land, and offer nothing that would compete with it.
 
-`python3 infra/upstream.py` applies every patch below to a copy of the pinned checkout on the
-VM and builds that compiler beside the pinned one; `python3 infra/check.py --patched` runs
-any steps with it. The friction log in the [README](../README.md#friction-log) has the
-full story of each item; the numbers below are its item numbers.
+## Where each item stands, 2026-12-20
+
+Checked against main `f73e3d019` and every upstream branch with commits not on main
+(`python3 infra/upstream.py --watch`; the branch scan and builds in
+[docs/cinch-upstream.md](../docs/cinch-upstream.md)). No upstream issue or pull request
+mentions any item.
+
+| Item | On main | Branch doing the same work | Ours to offer? |
+| --- | --- | --- | --- |
+| 20, compiler 0001 and 0002 (prims not inlined) | Still slow | Yes: `lane/research-20261218-aegraph` makes a local `alwaysinline` copy of each imported prim. Not merged; it conflicts with main and predates main's `GlobalId` | No. Expect aegraph. After it lands, re-time `sum` without the flag, the one case where ours is still ahead |
+| 18, compiler 0003 (`twice` miscompiled at -O2) | Still exits 1 | None; aegraph still exits 1 | Yes, unchanged on main |
+| 21, compiler 0004 (closure crash with `--interface-optimisations`) | Still crashes the bench | aegraph on main runs the bench without crashing, but keeps the skip that causes it, so it may only hide the bug | Wait: re-test once aegraph lands; a smaller reproducer would settle it. Rebased as `main/0004-*` |
+| 25 (a type named `Task` is linear) | Still compares the bare name | None | Yes; no patch yet |
+| 13, docs 0001 (`#[diverges]` on a foreign import) | Main's compiler still refuses all three of reference 15's examples | None | Yes, rebased as `main/docs-0001-*` |
+| docs 0002 to 0009 | Apply unchanged; the three examples they add run on main; the `<=` termination rule is unchanged | None (branches touching the same words change only test fixtures or add a warning) | Yes |
+| 22, 23, 24 (three diagnostics) | Same messages on main | None | Yes; no patch yet |
 
 ## Compiler
 
@@ -28,10 +37,7 @@ full story of each item; the numbers below are its item numbers.
 `python3 infra/upstream.py --series` checks that the series compiles a patch at a time and
 says which patches stand alone on the pinned source.
 
-Against upstream main (`f73e3d019`, 2026-12-20): 0001 to 0003 apply unchanged, and 0003
-still fixes the miscompile there; 0004 is rebased as `main/0004-*`, and on main it turns the
-bench's crash (still present) into agreeing sums. Details in
-[docs/cinch-upstream.md](../docs/cinch-upstream.md).
+Against upstream main, see the table above.
 
 ## Documentation and doc comments
 
