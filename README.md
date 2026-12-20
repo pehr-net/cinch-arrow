@@ -515,10 +515,11 @@ commit `19f6497a8f86`; "reference 02" is `reference/02-lexical-structure.md`, an
     the standard library is a prebuilt base artifact, and its prims reach the program
     as `declare`s; an object build copies them, an executable did not. Instance
     methods such as `Ord_I64.<` are carried as unfoldings, read only under
-    `--interface-optimisations`. *Change:* `upstream/compiler/0001-*` and `0002-*` copy
-    the prims; reading the standard library's unfoldings at `--opt-level 2` by default is
-    upstream's choice (item 21 is the bug that path had). Say in reference 01 what is
-    inlined across modules. *Here:* [docs/performance-path.md](docs/performance-path.md)
+    `--interface-optimisations`. Functions that wrap one prim, and functions returning a
+    boxed value, stay calls even then. *Change:* `upstream/compiler/0006-*`: an optimised
+    build lowers the standard-library units it reaches instead of linking the prebuilt
+    object, as `CINCH_BASE_ARTIFACT=0` already does, and every one of those calls inlines.
+    Say in reference 01 what is inlined across modules. *Here:* [docs/performance-path.md](docs/performance-path.md)
     has the measurements and the path.
 21. **`--interface-optimisations` breaks a program that passes a function as a value.**
     Built with the stored standard library's `interfaces.cpk`, the bench's `sum` mode
@@ -586,21 +587,18 @@ commit `19f6497a8f86`; "reference 02" is `reference/02-lexical-structure.md`, an
 29. **`Nat` arithmetic compiles to calls, so proofs over positions cost speed.** Multi-byte
     bounds can be proved only over `Nat` (item 30), and every `Nat` `+`, `==` and `<=` is a
     call to its type-class method (`data/nat.Add_Nat.+`, `Ord_Nat.<=.app` through a
-    dictionary): 20 to 25% of cinch-flatbuffers' reader under perf, and our patches 0001 and
-    0002, which inline machine prims, do not reach them. A reader on `Nat` positions with
+    dictionary): 20 to 25% of cinch-flatbuffers' reader under perf, linked from the
+    prebuilt standard-library object (item 20). A reader on `Nat` positions with
     plain return values took 1.27 s for a workload the `I64` reader runs in 0.93 s (0.53 s
     with the patched compiler). A `Result` from every read costs more again: its heap
-    allocation and release were 36% of a 1.57 s run. The calls go at whole-program lowering:
-    `--lowering-scope whole` inlines the instance methods, and the plain-value `Nat` reader
-    then runs as fast as the `I64` one. *Change:* `upstream/compiler/0005-*` makes that the
-    default at `--opt-level 2`: with patches 0001 to 0005 the proved reader took 0.43 s and
-    the `I64` one 0.39 s in one program, but 0.55 s against 0.42 s in cinch-flatbuffers'
-    checked-in bench, whose proved reader is the same text; why the rest of the program
-    changes it is not yet found. On the pinned compiler the two run alike (0.90 against
-    0.89 s), so the patch series still favours unchecked code. What remains is `Nat`'s overflow guard on every addition; a
-    position bounded by a buffer's length cannot overflow, and a compiler that used that
-    fact would close the gap. *Here:* the reader stays on `I64` until the proved form is as
-    fast; a `Result` per read stays out of hot paths whatever the compiler does.
+    allocation and release were 36% of a 1.57 s run. The calls go once the standard library is lowered with the
+    program (`upstream/compiler/0006-*`): with 0003, 0004 and 0006, cinch-flatbuffers'
+    bench runs the proved reader in 0.21 s and the `I64` one in 0.09 s, from 0.49 and
+    0.47 s pinned. Neither allocates or calls the runtime. What remains is `Nat` itself:
+    each operation tests the tag and guards against overflow into a big number. A
+    position bounded by a buffer's length can never overflow, and a compiler that used
+    that fact would close the gap. *Here:* the reader stays on `I64` until the proved form
+    is as fast; a `Result` per read stays out of hot paths whatever the compiler does.
 30. **A bound on an `I64` position cannot be stated for a multi-byte load.**
     `bytes-load-le32-at` demands `i + 4 <= bytes-len-i64 b`. Branch facts in `I64`
     (`i <= wrapping-sub-i64 (bytes-len-i64 b) 4`, three spellings tried) do not discharge it,

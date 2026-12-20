@@ -3,12 +3,12 @@
 The question behind this page: is there a path for Cinch to be performant at Arrow work, or
 is it a dead end? The answer from what is below: **there is a path, and the language is
 not what stands in it.** Cinch source written as tail recursion compiles to the same
-vectorised loops arrow-rs gets. What blocks it is how the compiler links the standard
-library: with our compiler patches (`upstream/compiler/`) and the compiler's existing
-`--interface-optimisations` naming the stored standard library, a loop written entirely
-with standard-library operations runs as fast as Arrow C++. Our library kernel, which takes
-its loaders as function values, runs 8 times slower than that: the closures are what is
-left to remove.
+vectorised loops arrow-rs gets. What blocked it is how the compiler links the standard
+library: built at `--opt-level 2` without the prebuilt standard-library object
+(`CINCH_BASE_ARTIFACT=0` today; `upstream/compiler/0006-*` makes that the default there),
+a loop written entirely with standard-library operations runs as fast as Arrow C++. Our
+library kernel, which takes its loaders as function values, runs 8 times slower than that:
+the closures are what is left to remove.
 
 This is reconnaissance in the sense of the maintainers' rule: it generalises from one kernel (an
 int64 column sum over a mapped file) on one machine (the VM, 4 cores, x86-64 baseline
@@ -47,10 +47,9 @@ memory bandwidth. Cinch at `--opt-level 2`:
 | The masked sum reading validity a 64-bit word at a time (`lab-word`) | 0.7 |
 | The unmasked sum, local primitives (`lab-plain`) | 0.3 |
 | `lab-word` written with standard-library operations (`std`), pinned compiler | 12.6 |
-| `std`, with patches 0001 to 0003 | 3.0 |
-| `std`, with patches 0001 to 0004 and `--interface-optimisations` | 0.4 (pyarrow 0.4 in the same run) |
-| `column-sum`, with the patches | 5.7 |
-| `column-sum`, with patches 0001 to 0004 and `--interface-optimisations` | 3.3 |
+| `std`, pinned compiler, `CINCH_BASE_ARTIFACT=0` | 0.5 |
+| `std`, with patches 0003, 0004 and 0006 | 0.4 (pyarrow 0.4 in the same run) |
+| `column-sum`, with patches 0003, 0004 and 0006 | 3.2 |
 
 The three lab loops are ordinary Cinch tail recursion. Compiled, `lab-word`'s inner loop
 is SSE2 `paddq`, `pand` and `pandn` on two lanes with two accumulators: LLVM vectorised it,
@@ -60,7 +59,7 @@ masking included, with no hint. So against the table above:
 | --- | --- | --- |
 | A non-trapping integer add | Yes: `wrapping-add-i64` is LLVM `add` | `prim/machine.cinch` |
 | No per-element bounds check | Yes, by design of the kernel: one range check per buffer, then unchecked `prim` loads | `arrow/buf.cinch` `buf-sum-ints` |
-| The step inlined into the loop | **Only for primitives the module declares itself**; standard-library primitives arrive as `declare` | the `.ll` beside each build |
+| The step inlined into the loop | Yes, once an optimised build lowers the standard-library units it reaches (0006); linked from the prebuilt object, only primitives the module declares itself inline | the `.ll` beside each build |
 | 64-bit word masks, select without a branch | Yes: `bit-and-i64`, shifts, `0 - bit` as a mask | `lab-word` |
 | Fixed trip counts, several accumulators | LLVM supplies them from a counted tail loop | `lab-word`'s disassembly |
 | Target CPU features | Not tried here: the build used the x86-64 baseline (SSE2) | |
@@ -72,12 +71,17 @@ masking included, with no hint. So against the table above:
 Three things, each found and patched:
 
 An executable built at `--opt-level 2` links the standard library as a prebuilt base
-artifact. A standard-library `prim` (`wrapping-add-i64`, `Ord_I64.<=`) reaches the program as
-a `declare`, its body compiled elsewhere, so LLVM cannot inline it and every arithmetic step
-in a loop is a call. The compiler already copies such bodies into an **object** build
-(`linkonce_odr`); an executable against a base artifact does not take that branch.
-`upstream/compiler/0002-*` makes it do so, on `0001-*`, which only lets a prim's units be built
-from its plan when the program carries no definition of it.
+artifact, an object LLVM cannot see into. Everything the program uses from it is a call: a
+`prim` such as `wrapping-add-i64`, a function wrapping one prim such as
+`wrapping-u8-to-u16`, an instance method such as `Ord_I64.<=`, and a function that returns a
+value, such as `checked-nat-from-i64`'s `Option`, boxes it on the heap. The compiler can
+instead lower the standard-library units a program reaches along with it (the closed build
+prunes to those), which `CINCH_BASE_ARTIFACT=0` already does; `upstream/compiler/0006-*`
+does it by default at `--opt-level 2` and above. That build is also quicker: the column
+bench builds in 13.5 s at 291 MB rather than 21.3 s at 385 MB. Two earlier patches copied
+the standard library's prims into the program instead, and a third lowered the whole program
+so instance methods inline; 0006 does the work of all three, and they are kept in
+`upstream/superseded/` as the record.
 
 A second compiler bug matters for performance work, because it appears only when
 optimising: a function defined in another module is treated as touching no memory when its
