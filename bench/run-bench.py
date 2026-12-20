@@ -36,8 +36,10 @@ import sys
 import time
 from pathlib import Path
 
-ROWS = 8_000_000
-BATCH = 1_000_000
+# A batch is not a whole number of 64-slot validity words (999,999 = 15,624 x 64 + 63),
+# so a kernel's word loop and its tail both run on every batch.
+BATCH = 999_999
+ROWS = 8 * BATCH
 COLUMNS = 4
 REPEATS = 7
 

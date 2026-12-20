@@ -350,9 +350,58 @@ buf-sum-ints values validity masked width is-signed n =
       Err (Malformed "an integer column needs 8, 16, 32 or 64 bits")
     else if not (in-range values 0 size) then Err (Truncated size)
     else if masked && not (in-range validity 0 vsize) then Err (Truncated vsize)
-    else Ok (with-int-loader values width is-signed (\ld ->
+    else case (eq-i64 width 64, values, validity, masked) of
+      (True, Raw m off _, Raw vm voff _, True) ->
+        Ok (at-mapped m off (\a -> at-mapped vm voff (\v -> sum-i64-words a v (nat-of (wrapping-shr-i64 n 6)) 0 n 0)))
+      (True, Raw m off _, _, False) ->
+        Ok (at-mapped m off (\a -> sum-i64-words a 0 (nat-of (wrapping-shr-i64 n 6)) 0 n 0))
+      _ -> Ok (with-int-loader values width is-signed (\ld ->
                if masked then with-u8-loader validity (\vb -> sum-bytes ld vb (nat-of vsize) 0 n 0)
                  else sum-bytes ld (\_ -> 255) (nat-of vsize) 0 n 0))
+
+-- | The int64 kernel over mappings: values at address `a`, validity at `v` (0 when
+-- the column has no nulls, so every slot counts). Each validity word governs 64
+-- slots, summed as one straight-line block of masked loads that LLVM turns into
+-- vector adds; the loop over words counts down a `Nat`, so it terminates by proof.
+-- The slots after the last whole word go through `sum-i64-tail`.
+#[decreases(k)]
+sum-i64-words: I64 -> I64 -> Nat -> I64 -> I64 -> I64 -> I64
+sum-i64-words a v k word n acc =
+  if k == 0 then sum-i64-tail a v (nat-of (wrapping-sub-i64 n (wrapping-shl-i64 word 6))) (wrapping-shl-i64 word 6) acc
+    else
+      let w = if eq-i64 v 0 then wrapping-sub-i64 0 1 else wrapping-u64-to-i64 (raw-le64 v (wrapping-shl-i64 word 3)) in
+      sum-i64-words a v (k - 1) (wrapping-add-i64 word 1) n (wrapping-add-i64 acc (sum-i64-block a w (wrapping-shl-i64 word 6)))
+
+-- | Slot `base + b` of an int64 buffer at `a`, masked by bit `b` of `w`.
+masked-i64: I64 -> I64 -> I64 -> I64 -> I64
+masked-i64 a w base b =
+  bit-and-i64 (wrapping-u64-to-i64 (raw-le64 a (wrapping-shl-i64 (wrapping-add-i64 base b) 3)))
+              (wrapping-sub-i64 0 (bit-and-i64 (wrapping-shr-i64 w (wrapping-i64-to-u32 b)) 1))
+
+-- | Eight slots from `base + b`, masked by bits `b` to `b + 7` of `w`.
+sum-i64-eight: I64 -> I64 -> I64 -> I64 -> I64
+sum-i64-eight a w base b =
+  wrapping-add-i64 (wrapping-add-i64 (wrapping-add-i64 (masked-i64 a w base b) (masked-i64 a w base (wrapping-add-i64 b 1)))
+                                     (wrapping-add-i64 (masked-i64 a w base (wrapping-add-i64 b 2)) (masked-i64 a w base (wrapping-add-i64 b 3))))
+                   (wrapping-add-i64 (wrapping-add-i64 (masked-i64 a w base (wrapping-add-i64 b 4)) (masked-i64 a w base (wrapping-add-i64 b 5)))
+                                     (wrapping-add-i64 (masked-i64 a w base (wrapping-add-i64 b 6)) (masked-i64 a w base (wrapping-add-i64 b 7))))
+
+-- | The 64 slots from `base`, masked by `w`.
+sum-i64-block: I64 -> I64 -> I64 -> I64
+sum-i64-block a w base =
+  wrapping-add-i64 (wrapping-add-i64 (wrapping-add-i64 (sum-i64-eight a w base 0) (sum-i64-eight a w base 8))
+                                     (wrapping-add-i64 (sum-i64-eight a w base 16) (sum-i64-eight a w base 24)))
+                   (wrapping-add-i64 (wrapping-add-i64 (sum-i64-eight a w base 32) (sum-i64-eight a w base 40))
+                                     (wrapping-add-i64 (sum-i64-eight a w base 48) (sum-i64-eight a w base 56)))
+
+-- | The last `k` slots from `i`, each masked by its validity bit (all valid when `v` is 0).
+#[decreases(k)]
+sum-i64-tail: I64 -> I64 -> Nat -> I64 -> I64 -> I64
+sum-i64-tail a v k i acc =
+  if k == 0 then acc
+    else
+      let byte = if eq-i64 v 0 then 255 else u8-to-i64 (raw-u8 v (wrapping-shr-i64 i 3)) in
+      sum-i64-tail a v (k - 1) (wrapping-add-i64 i 1) (wrapping-add-i64 acc (masked-i64 a byte (bit-and-i64 i (wrapping-sub-i64 0 8)) (bit-and-i64 i 7)))
 
 -- | `k` given a loader of slot `i` of a `width`-bit buffer, chosen once:
 -- unchecked loads inside a mapping, checked reads of heap bytes. Callers

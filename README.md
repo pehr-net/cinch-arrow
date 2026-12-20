@@ -278,45 +278,37 @@ differently from a direct parse. The gold values have three decimals and stay be
 Reconnaissance: nothing is chosen on these numbers. They say where a Cinch reader's time
 goes on one machine (the VM, 4 cores) and one shape of data, against Arrow's own C++
 through pyarrow. `python3 infra/check.py bench` runs it: pyarrow writes 4 int64 columns of
-8,000,000 rows in 8 batches, every tenth slot null, 248 MiB uncompressed; each side maps
-it, reads it in place and adds up every column, and the two sums must agree. Cinch is
-built at `--opt-level 2`; times are medians of 7 runs after a warm-up, with the page
-cache warm.
+7,999,992 rows in 8 batches of 999,999 (each ending in a partial validity word), every
+tenth slot null, 248 MiB uncompressed; each side maps it, reads it in place and adds up
+every column, and the sums must agree. Cinch is built at `--opt-level 2`; times are
+medians of 7 runs after a warm-up, page cache warm. 2026-12-20, ns per value:
 
-| side | what it does | ms | ns per value |
+| side | what it does | pinned | patched |
 | --- | --- | ---: | ---: |
-| Cinch | map and read the table, no values | 0.1 | |
-| pyarrow | the same | 0.8 | |
-| Cinch | sum, `column-sum`: the kernel, nulls masked | 489 | 15.3 |
-| Cinch | sum through `arr-int`, slot by slot (`column-sum-slots`) | 9,000 | 281 |
-| Cinch | sum the values buffers, one `rd-i64` each | 4,000 | 125 |
-| Cinch | sum the values buffers, `buf-sum-i64` | 215 | 6.7 |
-| Cinch | the same loop counted in `I64`, unproved | 147 | 4.6 |
-| pyarrow | sum, `pyarrow.compute.sum` | 19 | 0.6 |
+| Cinch | sum, `column-sum`: the kernel, nulls masked | 7.9 | 0.3 |
+| Cinch | sum through `arr-int`, slot by slot (`column-sum-slots`) | | 139 |
+| Cinch | sum the values buffers, one `rd-i64` each | | 51 |
+| Cinch | sum the values buffers, `buf-sum-i64` | | 0.4 |
+| pyarrow | sum, `pyarrow.compute.sum` | 0.4 | 0.4 |
 
-The last three Cinch rows add nulls' values too, so their sum differs; the first two
-and pyarrow's must agree, and do. Runs vary by about 10% from one to the next. What
-they show:
+Patched is cinch-arrow's compiler series, 0003, 0004, 0006 and 0007
+([upstream/README.md](upstream/README.md)). Opening the file costs nothing on either side.
+What they show:
 
-- **Opening a file costs nothing on either side.** Both read the footer and schema and
-  make views; no value is touched until asked for.
-- **A column kernel is 18 times the per-value accessors.** `arr-int` finds the width,
-  checks validity through `rd-u8`, then reads through `rd-i64`, which bounds-checks,
-  allocates a `Result` and enters the mapping through `with-managed` for every value.
-  `buf-sum-ints` checks each buffer once, enters each mapping once, skips a validity
-  byte of nulls and masks a full byte's eight values without branching. Masking
-  costs it about twice the bare loop, as each value still passes through a loader
-  closure and a masking call. Whole-column work belongs in such kernels; the
-  per-value accessors stay for reading a slot.
-- **The termination proof costs little.** Counting the loop down a `Nat`, which the
-  proof needs, is 1.3 times the `I64` loop marked `#[diverges]`.
-- **Cinch's tightest loop is 8 to 10 times Arrow C++, and the kernel 25 times.** Even at `--opt-level 2` its
-  primitive arithmetic and comparisons stay calls (`wrapping-add-i64`, `Ord_I64.<=`),
-  so the loop makes three calls per value where C++ adds vectors (friction item 20).
-- **Memory is the mapping.** Cinch's peak resident set is 252 MiB, the file it
-  touched; pyarrow's is 302 MiB, the file and its interpreter.
-
-At the default `--opt-level` 0 the same Cinch rows take 1.0 to 1.6 times as long.
+- **The kernel runs at Arrow C++'s speed, which is memory bandwidth.** For int64 over a
+  mapping, `buf-sum-ints` sums each validity word's 64 slots as one straight-line block
+  of direct loads, which LLVM vectorises; the loop over words counts down a `Nat`, so it
+  terminates by proof, and a partial last word goes slot by slot. Building for the host
+  CPU (`--target-cpu=native`, AVX-512) changes nothing: the sum is already reading
+  memory as fast as it arrives. Narrower widths still take loaders as closures, at
+  3.2 ns. docs/performance-path.md has the full ladder.
+- **Per-value accessors stay for reading a slot.** `arr-int` checks validity, bounds and
+  width for each value and is 400 times the kernel.
+- **The pinned compiler links the standard library as an object LLVM cannot see into**,
+  so every standard-library operation stays a call (friction item 20); patch 0006 lowers
+  it with the program at `--opt-level 2`.
+- **Memory is the mapping.** Cinch's peak resident set is 252 MiB, the file it touched;
+  pyarrow's is 301 MiB, the file and its interpreter.
 
 ## Friction log
 

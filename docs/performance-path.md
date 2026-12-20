@@ -6,9 +6,13 @@ not what stands in it.** Cinch source written as tail recursion compiles to the 
 vectorised loops arrow-rs gets. What blocked it is how the compiler links the standard
 library: built at `--opt-level 2` without the prebuilt standard-library object
 (`CINCH_BASE_ARTIFACT=0` today; `upstream/compiler/0006-*` makes that the default there),
-a loop written entirely with standard-library operations runs as fast as Arrow C++. Our
-library kernel, which takes its loaders as function values, runs 8 times slower than that:
-the closures are what is left to remove.
+a loop written entirely with standard-library operations runs as fast as Arrow C++, and so
+does the library's own kernel, `column-sum`, at 0.3 ns a value against pyarrow's 0.4. The
+kernel got there by its shape, not by SIMD primitives: for int64 over a mapping it sums
+each validity word's 64 slots as one straight-line block of direct loads, which LLVM
+vectorises, and counts words down a `Nat`, so it still terminates by proof. At that speed
+the sum reads memory as fast as the machine delivers it, about 22 GB/s, so wider vectors
+(`--target-cpu=native`, AVX-512 on the VM) change nothing.
 
 This is reconnaissance in the sense of the maintainers' rule: it generalises from one kernel (an
 int64 column sum over a mapped file) on one machine (the VM, 4 cores, x86-64 baseline
@@ -36,7 +40,8 @@ that LLVM's loop vectoriser can do the work:
 
 ## What Cinch has, measured
 
-The kernel is the sum of 4 int64 columns of 8,000,000 rows, every tenth slot null, from a
+The kernel is the sum of 4 int64 columns of 7,999,992 rows (8 batches of 999,999, so every
+batch ends in a partial validity word), every tenth slot null, from a
 248 MiB mapped file; pyarrow (Arrow C++) sums it at 0.5 to 0.6 ns a value, which is
 memory bandwidth. Cinch at `--opt-level 2`:
 
@@ -49,7 +54,10 @@ memory bandwidth. Cinch at `--opt-level 2`:
 | `lab-word` written with standard-library operations (`std`), pinned compiler | 12.6 |
 | `std`, pinned compiler, `CINCH_BASE_ARTIFACT=0` | 0.5 |
 | `std`, with patches 0003, 0004 and 0006 | 0.4 (pyarrow 0.4 in the same run) |
-| `column-sum`, with patches 0003, 0004 and 0006 | 3.2 |
+| `column-sum`, loaders passed as closures, with patches 0003, 0004 and 0006 | 3.2 |
+| `column-sum`, int64 word kernel (`sum-i64-words`), pinned compiler | 7.9 |
+| `column-sum`, int64 word kernel, with patches 0003, 0004, 0006 and 0007 | 0.3 (pyarrow 0.4) |
+| The same, built `--target-cpu=native` (AVX-512 host) | 0.3 |
 
 The three lab loops are ordinary Cinch tail recursion. Compiled, `lab-word`'s inner loop
 is SSE2 `paddq`, `pand` and `pandn` on two lanes with two accumulators: LLVM vectorised it,
@@ -62,7 +70,7 @@ masking included, with no hint. So against the table above:
 | The step inlined into the loop | Yes, once an optimised build lowers the standard-library units it reaches (0006); linked from the prebuilt object, only primitives the module declares itself inline | the `.ll` beside each build |
 | 64-bit word masks, select without a branch | Yes: `bit-and-i64`, shifts, `0 - bit` as a mask | `lab-word` |
 | Fixed trip counts, several accumulators | LLVM supplies them from a counted tail loop | `lab-word`'s disassembly |
-| Target CPU features | Not tried here: the build used the x86-64 baseline (SSE2) | |
+| Target CPU features | `--target-cpu=native` and `#[multiversion]` exist; at memory bandwidth they buy nothing on this kernel | `--target-cpu=native` timed against the baseline build |
 | Mapped memory without a copy | Yes: `Managed Mapping`, views into it | `arrow/mapped.cinch` |
 | Monomorphised generic kernels | Not tried: our kernel takes the width as a value and picks a loader once | |
 
@@ -111,10 +119,9 @@ agree, and the 91 gold cases pass.
 
 ## Not yet known
 
-- How to get the closure-taking kernel (`buf-sum-ints`, loaders passed as functions) from
-  3.3 ns a value to the `std` form's 0.4: whether specialising the kernel per loader is
-  something the compiler can be led to, or the library should carry one kernel per width
-  with no closures, as `std` is.
+- Whether the 8, 16 and 32-bit widths, which still take the closure loaders (3.2 ns a
+  value), get word kernels of their own or one generic kernel specialised per width.
 - Whether a generic kernel over element types can be written once and specialised, as
   arrow-rs's generics are, or needs one copy per width.
-- What `-march` support Cinch's driver has; the lab ran at the baseline target.
+- Whether a kernel that is not memory-bound (a filter writing a selection, a dictionary
+  decode, a hash) gains from `#[multiversion]` where this sum does not.
