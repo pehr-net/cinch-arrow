@@ -30,6 +30,7 @@ import foreign/managed
 export ArrowError (..), count-i64, i64-text, nat-of, pair-one, pair-two
 export Mapping (..), Buf, buf-of, buf-mapped, buf-len, buf-slice, buf-bytes, buf-pinned, buf-equals
 export rd-u8, rd-u16, rd-u32, rd-i32, rd-u64, rd-i64, sign-extend, buf-sum-ints, buf-sum-i64, buf-sum-i64-unproved, lab-sum
+export IntSlots, with-int-slots, int-slot, int-slot-valid
 
 data ArrowError
   | Truncated I64
@@ -433,6 +434,48 @@ sum-words-by width is-signed a v n =
     else if eq-i64 width 32 then (if is-signed then sum-words 1 a v k 0 n 0 else sum-words 2 a v k 0 n 0)
     else if eq-i64 width 16 then (if is-signed then sum-words 3 a v k 0 n 0 else sum-words 4 a v k 0 n 0)
     else if is-signed then sum-words 5 a v k 0 n 0 else sum-words 6 a v k 0 n 0
+
+-- | The load kind `slot-of` takes for a `width`-bit integer, signed or not.
+kind-of: I64 -> Bool -> I64
+kind-of width is-signed =
+  if eq-i64 width 64 then 0
+    else if eq-i64 width 32 then (if is-signed then 1 else 2)
+    else if eq-i64 width 16 then (if is-signed then 3 else 4)
+    else if is-signed then 5 else 6
+
+-- | Reading slots of a mapped integer array one at a time, with the mappings entered
+-- once: the load kind (`slot-of`), the values' address, the validity bitmap's address
+-- (0 when every slot is valid) and the slot count. Made only by `with-int-slots`, whose
+-- continuation it must not leave: the addresses are live only inside it.
+data IntSlots = { kind: I64, vals: I64, valid: I64, count: I64 }
+
+-- | `k` given a reader of `n` slots of a `width`-bit integer buffer, `validity`
+-- counted when `masked`: both ranges are checked here once, and each mapping entered
+-- once. `None` when a buffer is too short or not a mapping; read those through the
+-- checked accessors.
+with-int-slots: forall r. Buf -> Buf -> Bool -> I64 -> Bool -> I64 -> (Option IntSlots -> r) -> r
+with-int-slots values validity masked width is-signed n k =
+  let size = wrapping-mul-i64 n (wrapping-shr-i64 width 3) in
+  let vsize = wrapping-shr-i64 (wrapping-add-i64 n 7) 3 in
+  if n < 0 || not (eq-i64 width 8 || eq-i64 width 16 || eq-i64 width 32 || eq-i64 width 64)
+       || not (in-range values 0 size) || (masked && not (in-range validity 0 vsize)) then k None
+    else case (values, validity, masked) of
+      (Raw m off _, Raw vm voff _, True) ->
+        at-mapped m off (\a -> at-mapped vm voff (\v -> k (Some (IntSlots (kind-of width is-signed) a v n))))
+      (Raw m off _, _, False) -> at-mapped m off (\a -> k (Some (IntSlots (kind-of width is-signed) a 0 n)))
+      _ -> k None
+
+-- | Whether slot `i` is in range and valid.
+int-slot-valid: IntSlots -> I64 -> Bool
+int-slot-valid s i =
+  0 <= i && i < s.count
+    && (eq-i64 s.valid 0
+        || eq-i64 (bit-and-i64 (wrapping-shr-i64 (u8-to-i64 (raw-u8 s.valid (wrapping-shr-i64 i 3))) (wrapping-i64-to-u32 (bit-and-i64 i 7))) 1) 1)
+
+-- | Slot `i`'s value, extended to 64 bits as its type says; 0 when the slot is null
+-- or out of range, so pair it with `int-slot-valid` where a null must be told apart.
+int-slot: IntSlots -> I64 -> I64
+int-slot s i = if int-slot-valid s i then slot-of s.kind s.vals i else 0
 
 -- | Slot `i` at `a` as `kind` reads it: 0 int64, 1 int32, 2 uint32, 3 int16, 4 uint16,
 -- 5 int8, 6 uint8.

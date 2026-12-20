@@ -52,7 +52,7 @@ export arr-valid, arr-int, arr-float, arr-bool, arr-fixed, arr-utf8, arr-utf8-ra
 export arr-offset, arr-range, arr-union, arr-run, arr-dict-slot, union-position
 export half-to-f64, f64-to-half
 export arr-from-ints, arr-from-bools, arr-from-strings, arr-build, bitmap
-export table-column, table-rows, column-sum, column-sum-slots
+export table-column, table-rows, column-sum, column-sum-slots, column-sum-reader, with-int-array
 export max-depth, too-deep
 export Dicts (..), dict-fields, plain-field, with-dict, with-children, attach, attach-all, add-dict, each-slot, id-lookup
 
@@ -806,6 +806,29 @@ column-sum t col = sum-batches array-sum t col
 -- kernel is checked against.
 column-sum-slots: Table -> Nat -> I64
 column-sum-slots t col = sum-batches (\a -> sum-ints a (nat-of a.len) 0 0) t col
+
+-- | `k` given a reader of integer array `a`'s slots (`int-slot`, `int-slot-valid`) that
+-- enters its mappings once, where a read through `arr-int` enters them per slot and
+-- allocates its answer. `None` for an array not of integers or not in a mapping:
+-- read that one through `arr-int`.
+with-int-array: forall r. ArrowArray -> (Option IntSlots -> r) -> r
+with-int-array a k = case int-width a.kind of
+  None -> k None
+  Some (width, is-signed) ->
+    with-int-slots a.values a.validity (not (eq-i64 a.nulls 0) && has-validity a.kind) width is-signed a.len k
+
+-- | `column-sum` read slot by slot through `with-int-array`, or `arr-int` where that
+-- gives no reader.
+column-sum-reader: Table -> Nat -> I64
+column-sum-reader t col = sum-batches (\a -> with-int-array a (\r -> case r of
+  Some s -> sum-int-slots s (nat-of a.len) 0 0
+  None -> sum-ints a (nat-of a.len) 0 0)) t col
+
+#[decreases(k)]
+sum-int-slots: IntSlots -> Nat -> I64 -> I64 -> I64
+sum-int-slots s k i acc =
+  if k == 0 then acc
+    else sum-int-slots s (k - 1) (wrapping-add-i64 i 1) (wrapping-add-i64 acc (int-slot s i))
 
 sum-batches: (ArrowArray -> I64) -> Table -> Nat -> I64
 sum-batches f t col =

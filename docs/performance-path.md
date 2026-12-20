@@ -60,6 +60,8 @@ memory bandwidth. Cinch at `--opt-level 2`:
 | `column-sum`, int64 word kernel, with patches 0003, 0004, 0006 and 0007 | 0.3 (pyarrow 0.4) |
 | The same, built `--target-cpu=native` (AVX-512 host) | 0.3 |
 | `column-sum` on int8, uint16, int32, the same loop per width, patched | 0.4, 0.4, 0.5 (pyarrow 0.7, 0.4, 0.4) |
+| Slot by slot through `arr-int` (`column-sum-slots`), patched | 134 |
+| Slot by slot through `with-int-array`, mappings entered once (`column-sum-reader`), patched | 1.1 |
 
 The three lab loops are ordinary Cinch tail recursion. Compiled, `lab-word`'s inner loop
 is SSE2 `paddq`, `pand` and `pandn` on two lanes with two accumulators: LLVM vectorised it,

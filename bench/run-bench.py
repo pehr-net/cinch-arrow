@@ -15,6 +15,8 @@ in these modes:
   sum    scan, then add up every column, nulls as zero (Cinch: column-sum,
          the bulk kernel)
   slots  (Cinch) the same through column-sum-slots, slot by slot
+  reader (Cinch) slot by slot through column-sum-reader, each array's mappings
+         entered once
   values (Cinch) scan, then add up the values buffers, one checked read per
          value, nulls not masked
   bulk   (Cinch) the same, one loop of raw reads per buffer
@@ -129,16 +131,16 @@ def main():
         print(f"{COLUMNS} int64 columns x {ROWS:,} rows, {ROWS // BATCH} batches, 10% null: {size:.0f} MiB")
         start = measure([cinch, "start", str(path)], inner=False)[0]
         rows = []
-        for mode in ("scan", "sum", "slots", "values", "bulk", "bulk64") + tuple(os.environ.get("LAB_MODES", "").split()):
+        for mode in ("scan", "sum", "slots", "reader", "values", "bulk", "bulk64") + tuple(os.environ.get("LAB_MODES", "").split()):
             t, mib, out = measure([cinch, mode, str(path)], inner=False)
             rows.append(("cinch", mode, t - start, mib, out))
         for mode in ("scan", "sum"):
             t, mib, out = measure([sys.executable, "-I", __file__, "--pyarrow", mode, str(path)], inner=True)
             rows.append(("pyarrow", mode, t, mib, out))
         sums = {(side, mode): out for side, mode, _, _, out in rows}
-        if not sums[("cinch", "sum")] == sums[("cinch", "slots")] == sums[("pyarrow", "sum")]:
+        if not sums[("cinch", "sum")] == sums[("cinch", "slots")] == sums[("cinch", "reader")] == sums[("pyarrow", "sum")]:
             sys.exit(f"the sums disagree: cinch {sums[('cinch', 'sum')]}, cinch slots {sums[('cinch', 'slots')]}, "
-                     f"pyarrow {sums[('pyarrow', 'sum')]}")
+                     f"cinch reader {sums[('cinch', 'reader')]}, pyarrow {sums[('pyarrow', 'sum')]}")
         print(f"cinch start-up {start * 1e3:.1f} ms; both sums read {sums[('cinch', 'sum')][0]} rows to "
               f"{sums[('cinch', 'sum')][1]}")
         print(f"{'side':8} {'mode':7} {'ms':>9} {'ns/slot':>8} {'peak MiB':>9}  sum")
@@ -159,12 +161,13 @@ def narrow(cinch, path, kind, start):
     subprocess.run([sys.executable, "-I", __file__, "--write", str(path), kind], check=True)
     t, _, out = measure([cinch, "sum", str(path)], inner=False)
     ts, _, outs = measure([cinch, "slots", str(path)], inner=False)
+    tr, _, outr = measure([cinch, "reader", str(path)], inner=False)
     tp, _, outp = measure([sys.executable, "-I", __file__, "--pyarrow", "sum", str(path)], inner=True)
-    if not out == outs == outp:
-        sys.exit(f"{kind}: the sums disagree: cinch {out}, cinch slots {outs}, pyarrow {outp}")
+    if not out == outs == outr == outp:
+        sys.exit(f"{kind}: the sums disagree: cinch {out}, cinch slots {outs}, cinch reader {outr}, pyarrow {outp}")
     slots = ROWS * COLUMNS
     print(f"{kind:8} sum to {out[1]}: cinch {(t - start) * 1e9 / slots:.1f} ns/slot, "
-          f"slots {(ts - start) * 1e9 / slots:.1f}, pyarrow {tp * 1e9 / slots:.1f}")
+          f"slots {(ts - start) * 1e9 / slots:.1f}, reader {(tr - start) * 1e9 / slots:.1f}, pyarrow {tp * 1e9 / slots:.1f}")
 
 
 if __name__ == "__main__":

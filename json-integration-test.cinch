@@ -9,8 +9,9 @@
 -- compressed bodies through `arrow/compress`), reads the JSON file, and
 -- requires the two tables to hold the same data. SUMS, a mode of ours that
 -- the runner does not know, maps and reads the Arrow file and requires every
--- top-level column's `column-sum` to equal `column-sum-slots`: the bulk kernel
--- against the slot-by-slot reference. The driver links the codecs'
+-- top-level column's `column-sum` and `column-sum-reader` to equal
+-- `column-sum-slots`: the bulk kernel and the one-entry slot reader against the
+-- slot-by-slot reference. The driver links the codecs'
 -- shared library, which it finds at run time through LD_LIBRARY_PATH
 -- (`infra/check.py driver`). The runner
 -- crosses implementations with these two modes: one writes a file from JSON,
@@ -134,7 +135,8 @@ validate a = do
 sums-differ: Table -> Nat -> I64 -> Option (Nat, I64)
 sums-differ t k at =
   if k == 0 then None
-    else if eq-i64 (column-sum t (k - 1)) (column-sum-slots t (k - 1)) then sums-differ t (k - 1) (wrapping-sub-i64 at 1)
+    else if eq-i64 (column-sum t (k - 1)) (column-sum-slots t (k - 1))
+              && eq-i64 (column-sum-reader t (k - 1)) (column-sum-slots t (k - 1)) then sums-differ t (k - 1) (wrapping-sub-i64 at 1)
     else Some (k - 1, wrapping-sub-i64 at 1)
 
 sums: Args -> [IO r, Foreign Codec] Int
@@ -151,7 +153,8 @@ sums a = do
           Some (k, at) -> do
             _ <- say (string-concat "column " (string-concat (i64-text at)
                        (string-concat ": kernel " (string-concat (i64-text (column-sum t k))
-                         (string-concat ", slots " (i64-text (column-sum-slots t k)))))))
+                         (string-concat ", reader " (string-concat (i64-text (column-sum-reader t k))
+                           (string-concat ", slots " (i64-text (column-sum-slots t k)))))))))
             1
 
 run: Args -> [IO r, Foreign Codec] Int

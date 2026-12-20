@@ -254,8 +254,9 @@ Schema.fbs does not fix them, and the `map_non_canonical` streams store the cano
 names where their JSON and files have others.
 
 The driver has one mode of ours besides archery's two. `--mode=SUMS` reads an Arrow file
-and requires every top-level integer column's `column-sum`, the kernel, to equal
-`column-sum-slots`, read slot by slot. `run-gold.py` runs it on each gold file and on
+and requires every top-level integer column's `column-sum`, the kernel, and
+`column-sum-reader`, slot by slot through one entry into the mappings, to equal
+`column-sum-slots`, read slot by slot through `arr-int`. `run-gold.py` runs it on each gold file and on
 our own file of the same case. The gold files hold zero under every null slot, so on
 them it checks widths, signs and the big-endian swap; our writer keeps the JSON's values
 under nulls, so on our files it checks the masking too. A kernel with its mask removed
@@ -289,7 +290,8 @@ medians of 7 runs after a warm-up, page cache warm. 2026-12-20, ns per value:
 | Cinch | sum, `column-sum`: the kernel, nulls masked | 7.9 | 0.3 |
 | Cinch | the kernel on int8, uint16, int32 columns | 12.7, 12.1, 8.6 | 0.4, 0.4, 0.5 |
 | pyarrow | the same three | 0.6, 0.4, 0.5 | 0.7, 0.4, 0.4 |
-| Cinch | sum through `arr-int`, slot by slot (`column-sum-slots`) | | 139 |
+| Cinch | sum through `arr-int`, slot by slot (`column-sum-slots`) | 167 | 134 |
+| Cinch | slot by slot through `with-int-array` (`column-sum-reader`) | 14.8 | 1.1 |
 | Cinch | sum the values buffers, one `rd-i64` each | | 51 |
 | Cinch | sum the values buffers, `buf-sum-i64` | | 0.4 |
 | pyarrow | sum, `pyarrow.compute.sum` | 0.4 | 0.4 |
@@ -306,8 +308,14 @@ What they show:
   per width. Building for the host CPU (`--target-cpu=native`, AVX-512) changes nothing:
   the int64 sum is already reading memory as fast as it arrives. docs/performance-path.md
   has the full ladder.
-- **Per-value accessors stay for reading a slot.** `arr-int` checks validity, bounds and
-  width for each value and is 400 times the kernel.
+- **A slot read costs about a nanosecond once the mappings are entered once.** `arr-int`
+  enters the mapping on every read (an effect handler) and builds a closure, a copy of the
+  mapping record, a `Result` and an `Option` for each answer: a profile puts 70% of its
+  134 ns in allocation and reference counting and 15% in the handler. `with-int-array`
+  enters an array's mappings once and hands its continuation an `IntSlots` reader, whose
+  `int-slot` and `int-slot-valid` check bounds and validity with branches and return plain
+  values: 1.1 ns a slot on int64, 0.9 to 1.0 on the narrower widths. `arr-int` stays for
+  an array not in a mapping and for a one-off read.
 - **The pinned compiler links the standard library as an object LLVM cannot see into**,
   so every standard-library operation stays a call (friction item 20); patch 0006 lowers
   it with the program at `--opt-level 2`.
