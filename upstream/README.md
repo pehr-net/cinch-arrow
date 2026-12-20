@@ -15,8 +15,9 @@ work, we expect that branch to land, and offer nothing that would compete with i
   bound evidence) and not the proved form of the same code widens the price of a proof, and
   a production team then picks the unchecked one. Every speed patch is measured on both
   forms of one workload, and the series is extended until the proved form is within noise of
-  the unchecked one, or the gap is named with its cause as the next item. The workload here
-  is cinch-flatbuffers' table reader in both forms (`micro.cinch`, below 0005).
+  the unchecked one, or the gap is named with its cause as the next item. The workload so far
+  is cinch-flatbuffers' table reader in both forms, 2M table reads (0005's evidence); it
+  is not yet a checked-in bench, so the next speed patch makes it one.
 - **Fetch upstream every few hours while working on a patch** (`python3 infra/upstream.py
   --watch`). Main merges dozens of compiler changes a day; a patch is checked against
   today's main, and against any branch doing the same work, before it is called ours to
