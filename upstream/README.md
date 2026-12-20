@@ -14,13 +14,13 @@ full story of each item; the numbers below are its item numbers.
 
 | Patch | Item | What it changes | Evidence | Why upstream would want it |
 | --- | --- | --- | --- | --- |
-| `compiler/0001-*` | 20 | An executable built against a prebuilt base artifact copies each standard-library `prim` it calls, `linkonce_odr`, with its closure accessor, as an object build already does, so LLVM can inline it | A masked sum written with standard-library operations: 12.6 ns a value pinned, 3.0 patched, under 1 patched with `--interface-optimisations` (Arrow C++: 0.5 to 0.6). All 91 gold cases pass at `--opt-level 2` ([docs/performance-path.md](../docs/performance-path.md)) | Reference 01 promises SIMD at `--opt-level 2`; without this, any loop over standard-library arithmetic makes a call per operation and cannot vectorise |
-| `compiler/0002-*` | 18 | A callee the module does not define is taken as the worst case when inferring a caller's `memory`, `speculatable`, `willreturn` and `nofree` | A 9-line program exits 1 at `--opt-level` 1 to 3 and 0 at 0: `twice.j` is marked `memory(none) speculatable` though it calls `string-concat`, and LLVM merges two calls, freeing one string twice | A wrong answer, then a use-after-free, only in optimised builds |
+| `compiler/0001-*` | 20 | Refactor, no change in output: a prim's units are built from its plan, so a caller can build them for a prim whose definition the program does not carry | Compiles alone on the pinned source and as 0002's base (`--series`); it moves code and changes no decision | Makes 0002 a small change |
+| `compiler/0002-*` | 20 | An executable built against a prebuilt base artifact copies each standard-library `prim` it calls, `linkonce_odr`, with its closure accessor, as an object build already does, so LLVM can inline it | A masked sum written with standard-library operations: 12.6 ns a value pinned, 3.0 with 0001 to 0003, 0.4 with all four and `--interface-optimisations`, the same as Arrow C++ (pyarrow) in the same run. All 91 gold cases pass at `--opt-level 2` ([docs/performance-path.md](../docs/performance-path.md)) | Reference 01 promises SIMD at `--opt-level 2`; without this, any loop over standard-library arithmetic makes a call per operation and cannot vectorise |
+| `compiler/0003-*` | 18 | A callee the module does not define is taken as the worst case when inferring a caller's `memory`, `speculatable`, `willreturn` and `nofree` | A 9-line program exits 1 at `--opt-level` 1 to 3 and 0 at 0: `twice.j` is marked `memory(none) speculatable` though it calls `string-concat`, and LLVM merges two calls, freeing one string twice | A wrong answer, then a use-after-free, only in optimised builds. Stands alone on the pinned source |
+| `compiler/0004-*` | 21 | Closure-set lowering keeps out every closure created in a body its scan skips, a specialised clone of an imported unfolding among them | With `--interface-optimisations`, the bench's `sum` mode exited 71 ("reference count operation on a freed or corrupt block") and `slots` segfaulted, pinned compiler included; with 0004 every mode agrees with pyarrow and all 91 gold cases pass. The clone `data/list.foldr@OR.sp37.sp128` was traced after each pass: the rewrite turned the `array-sum` closure it passes to itself into the tag `0` | Memory corruption from a documented flag on ordinary higher-order code. Stands alone on the pinned source |
 
-Found, not patched: `--interface-optimisations` with the stored standard library makes
-programs that pass a function as a value fail with a reference-count error, with the pinned
-compiler too. Reproducer and status in [docs/performance-path.md](../docs/performance-path.md);
-a small reproducer is the next step before it can be offered.
+`python3 infra/upstream.py --series` checks that the series compiles a patch at a time and
+says which patches stand alone on the pinned source.
 
 ## Documentation and doc comments
 

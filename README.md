@@ -419,7 +419,9 @@ commit `19f6497a8f86`; "reference 02" is `reference/02-lexical-structure.md`, an
     - A `#[decreases]` measure is arithmetic over parameters: `buf-len b - at` is
       refused ("must be an integer arithmetic expression or structural parameter").
       An `I64` measure such as `n - at` is accepted when each step is
-      `wrapping-add-i64` and provably exact: a literal step passes, a step by a
+      `wrapping-add-i64` and provably exact: a literal step passes when the branch's
+      guard bounds the counter strictly below another `I64` (`if i < end`; `if i <= last`
+      is refused, since `last` may be the maximum), a step by a
       parameter is refused until a guard proves the addition cannot overflow ("a
       truncating step whose exactness ... is not proved"), and `+` on `I64` is "not a
       decidable arithmetic expression". A `Nat` counted down avoids all three; the
@@ -496,7 +498,7 @@ commit `19f6497a8f86`; "reference 02" is `reference/02-lexical-structure.md`, an
     only on asking for speed. *Cause:* inferring `j`'s LLVM attributes, `classify_units`
     skips a callee the module does not define (`string-concat`, in the base artifact),
     so `j` is marked `memory(none) speculatable` and LLVM merges the two calls and frees
-    the one result twice. *Change:* `upstream/compiler/0002-*`, which takes such a callee
+    the one result twice. *Change:* `upstream/compiler/0003-*`, which takes such a callee
     as the worst case; the program then exits 0 at every level. *Here:* every heap value
     is a function of `Unit`, and `infra/check.py --opt-level 2` runs the suite optimised.
 19. **A second definition of a name is reported as an arity error.** Adding a helper
@@ -513,11 +515,40 @@ commit `19f6497a8f86`; "reference 02" is `reference/02-lexical-structure.md`, an
     the standard library is a prebuilt base artifact, and its prims reach the program
     as `declare`s; an object build copies them, an executable did not. Instance
     methods such as `Ord_I64.<` are carried as unfoldings, read only under
-    `--interface-optimisations`. *Change:* `upstream/compiler/0001-*` copies the prims;
-    reading the standard library's unfoldings at `--opt-level 2` by default is upstream's
-    choice, and that path has a bug of its own. Say in reference 01 what is inlined
-    across modules. *Here:* [docs/performance-path.md](docs/performance-path.md) has the
-    measurements and the path.
+    `--interface-optimisations`. *Change:* `upstream/compiler/0001-*` and `0002-*` copy
+    the prims; reading the standard library's unfoldings at `--opt-level 2` by default is
+    upstream's choice (item 21 is the bug that path had). Say in reference 01 what is
+    inlined across modules. *Here:* [docs/performance-path.md](docs/performance-path.md)
+    has the measurements and the path.
+21. **`--interface-optimisations` breaks a program that passes a function as a value.**
+    Built with the stored standard library's `interfaces.cpk`, the bench's `sum` mode
+    stopped with "compiler bug: reference count operation on a freed or corrupt block"
+    (exit 71) and `slots` segfaulted, with the pinned compiler too; a direct call of the
+    same kernel ran. *Cause:* closure-set lowering (`lambda_set.rs`, `specialize_webs`)
+    scans only bodies the analyzer counts as local, and a specialised clone of an imported
+    unfolding keeps its origin's module name, so it is counted external; the rewrite still
+    visits it, and lowered a closure it passed to itself into an integer tag while its call
+    of that closure was left alone. Found by tracing the clone after each simplifier pass,
+    then each phase of `devirtualize`. *Change:* `upstream/compiler/0004-*`, which keeps
+    every closure such a body creates out of lowering; all modes then agree and the gold
+    suite passes. *Here:* the flag stays off in `infra/check.py`; the patched compiler is
+    opt-in through `--patched`.
+22. **A keyword used as a parameter name is reported as a missing `=`.** In
+    cinch-flatbuffers, `create-byte-string b0 data =` gave "expected `=`, found Data":
+    `data` is a keyword (reference 02 lists it), but the message names a token kind, not
+    the word, and not that it is reserved. *Change:* "`data` is a keyword and cannot name
+    a parameter". *Here:* renamed to `content`.
+23. **`+` on `I64` reports a missing instance.** `wrapping-add-i64 i 1` is the spelling;
+    `i + 1` gives "no instance for Add I64". Reference 05 says fixed-width integers have
+    no `+`, but the message does not lead there. *Change:* for a machine integer, name the
+    three families (`checked-add-i64`, `wrapping-add-i64`, `saturating-add-i64`) in the
+    error. *Here:* `wrapping-add-i64` throughout.
+24. **A `case` as a `let` binding's value must indent its alternatives past the binding.**
+    `let (b3, final) = case ... of` with its alternatives two columns in gave "layout
+    block must indent farther than its enclosing block at column 15": the column is the
+    binding's pattern, which the message does not say. *Change:* name the token the
+    enclosing block starts at. *Here:* such a `case` moves into a helper function, which
+    also reads better.
 
 ## Licence
 

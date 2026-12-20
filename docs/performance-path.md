@@ -4,10 +4,11 @@ The question behind this page: is there a path for Cinch to be performant at Arr
 is it a dead end? The answer from what is below: **there is a path, and the language is
 not what stands in it.** Cinch source written as tail recursion compiles to the same
 vectorised loops arrow-rs gets. What blocks it is how the compiler links the standard
-library: with our first compiler patch (`upstream/compiler/0001-*`) and the compiler's
-existing `--interface-optimisations` naming the stored standard library, a loop written
-entirely with standard-library operations runs as fast as Arrow C++. One more compiler bug,
-in that unfolding path, stands between this and our library kernel.
+library: with our compiler patches (`upstream/compiler/`) and the compiler's existing
+`--interface-optimisations` naming the stored standard library, a loop written entirely
+with standard-library operations runs as fast as Arrow C++. Our library kernel, which takes
+its loaders as function values, runs 8 times slower than that: the closures are what is
+left to remove.
 
 This is reconnaissance in the sense of the maintainers' rule: it generalises from one kernel (an
 int64 column sum over a mapped file) on one machine (the VM, 4 cores, x86-64 baseline
@@ -46,10 +47,10 @@ memory bandwidth. Cinch at `--opt-level 2`:
 | The masked sum reading validity a 64-bit word at a time (`lab-word`) | 0.7 |
 | The unmasked sum, local primitives (`lab-plain`) | 0.3 |
 | `lab-word` written with standard-library operations (`std`), pinned compiler | 12.6 |
-| `std`, with patches 0001 and 0002 | 3.0 |
-| `std`, with the patches and `--interface-optimisations` | under 1 (30 ms for 32M values, process start included; `lab-word` the same) |
+| `std`, with patches 0001 to 0003 | 3.0 |
+| `std`, with patches 0001 to 0004 and `--interface-optimisations` | 0.4 (pyarrow 0.4 in the same run) |
 | `column-sum`, with the patches | 5.7 |
-| `column-sum`, with the patches and `--interface-optimisations` | crashes (below) |
+| `column-sum`, with patches 0001 to 0004 and `--interface-optimisations` | 3.3 |
 
 The three lab loops are ordinary Cinch tail recursion. Compiled, `lab-word`'s inner loop
 is SSE2 `paddq`, `pand` and `pandn` on two lanes with two accumulators: LLVM vectorised it,
@@ -68,19 +69,20 @@ masking included, with no hint. So against the table above:
 
 ## What blocks it
 
-Three things, each found and two patched:
+Three things, each found and patched:
 
 An executable built at `--opt-level 2` links the standard library as a prebuilt base
 artifact. A standard-library `prim` (`wrapping-add-i64`, `Ord_I64.<=`) reaches the program as
 a `declare`, its body compiled elsewhere, so LLVM cannot inline it and every arithmetic step
 in a loop is a call. The compiler already copies such bodies into an **object** build
 (`linkonce_odr`); an executable against a base artifact does not take that branch.
-`upstream/compiler/0001-*` makes it do so.
+`upstream/compiler/0002-*` makes it do so, on `0001-*`, which only lets a prim's units be built
+from its plan when the program carries no definition of it.
 
 A second compiler bug matters for performance work, because it appears only when
 optimising: a function defined in another module is treated as touching no memory when its
 caller's attributes are inferred, so a top-level heap constant is marked `memory(none)` and
-LLVM merges two reads of it into one, freeing the value twice. `upstream/compiler/0002-*`
+LLVM merges two reads of it into one, freeing the value twice. `upstream/compiler/0003-*`
 treats an unknown callee as the worst case.
 
 With the first patch, the remaining calls in the loop are instance methods such as
@@ -91,20 +93,24 @@ is given; nothing passes the stored standard library's `interfaces.cpk` by defau
 Passed by hand, the loop has no calls left. Upstream's choice whether a base-artifact
 build at `--opt-level 2` should read them by default.
 
-But `--interface-optimisations` breaks programs that pass a function as a value: the
-bench's `sum` and `slots` modes, which call `sum-columns column-sum ...`, stop with
-`cinchruntime: compiler bug: reference count operation on a freed or corrupt block`
-(exit 71) or a segfault, with the pinned compiler as with the patched one; the other
-modes run and agree. Not reduced to a small reproducer yet; reproduce with
-`cinch build bench.cinch --opt-level 2 --interface-optimisations <store>/interfaces.cpk`
-then `bench sum bench.arrow`.
+`--interface-optimisations` also broke programs that pass a function as a value: the
+bench's `sum` and `slots` modes stopped with `cinchruntime: compiler bug: reference count
+operation on a freed or corrupt block` (exit 71) or a segfault, with the pinned compiler as
+with the patched one. The cause is in closure-set lowering (`seed/src/lambda_set.rs`,
+`specialize_webs`). A clone of an imported unfolding, here `data/list.foldr@OR.sp37.sp128`,
+keeps its origin's module prefix, so the analyzer counts it as external and the scan that
+decides which closures may become plain tags skips its body; the rewrite then visits that
+body anyway, and turned the `array-sum` closure it passes to itself into the tag `0` while
+its own call `f x` still expected a closure. `upstream/compiler/0004-*` excludes from
+lowering every closure such an unscanned body creates; the bench's modes then all run and
+agree, and the 91 gold cases pass.
 
 ## Not yet known
 
-- Whether the closure-taking kernel (`buf-sum-ints`, loaders passed as functions) also
-  vectorises once the unfolding bug is fixed; meanwhile a kernel in the `std` form, one
-  per width with no closures, would get the speed with patches 0001 and 0002 alone plus
-  the flag.
+- How to get the closure-taking kernel (`buf-sum-ints`, loaders passed as functions) from
+  3.3 ns a value to the `std` form's 0.4: whether specialising the kernel per loader is
+  something the compiler can be led to, or the library should carry one kernel per width
+  with no closures, as `std` is.
 - Whether a generic kernel over element types can be written once and specialised, as
   arrow-rs's generics are, or needs one copy per width.
 - What `-march` support Cinch's driver has; the lab ran at the baseline target.

@@ -1,0 +1,63 @@
+Subject: [PATCH] codegen: build a prim's units from its plan
+
+prim_decl_units looks up a prim's plan from its definition and builds
+its implementation units and wrapper; the wrapper read only the
+definition's hints. Split out prim_plan_units, which takes the plan and
+the hints, so a prim's units can be built for a program that carries
+its plan but not its definition, and pass the wrapper the hints alone.
+No change in output.
+
+---
+diff --git a/seed/src/codegen.rs b/seed/src/codegen.rs
+index 8ef9015..d5f83dc 100644
+--- a/seed/src/codegen.rs
++++ b/seed/src/codegen.rs
+@@ -23364,6 +23390,20 @@ fn prim_decl_units(
+         .ok_or_else(|| {
+             crate::Error::plain(format!("internal error: no prim plan for unit {}", f.id))
+         })?;
++    prim_plan_units(units, cx, reg, plan, f.hints)
++}
++
++/// A `prim` declaration's implementation units and wrapper, from its plan:
++/// for a definition this program carries (`prim_decl_units`), or for a
++/// `prim` of a module a prebuilt base artifact defines, copied so LLVM can
++/// inline it.
++fn prim_plan_units(
++    units: &mut Vec<EmittedUnit>,
++    cx: &LowerCx,
++    reg: &Registry,
++    plan: &PrimPlan,
++    hints: crate::core::FnHints,
++) -> Result<()> {
+     let mut impl_names: Vec<String> = Vec::new();
+     for (fam, bi) in &plan.family_units {
+         let asm = fam == "asm";
+@@ -23406,7 +23446,7 @@ fn prim_decl_units(
+             rt_dispatch.push((rv.required_isa, variant_name));
+         }
+     }
+-    units.push(prim_wrapper_unit(cx, reg, plan, f, &impl_names, &rt_dispatch)?);
++    units.push(prim_wrapper_unit(cx, reg, plan, hints, &impl_names, &rt_dispatch)?);
+     Ok(())
+ }
+ 
+@@ -23578,7 +23618,7 @@ fn prim_wrapper_unit(
+     _cx: &LowerCx,
+     reg: &Registry,
+     plan: &PrimPlan,
+-    f: &FnDef,
++    hints: crate::core::FnHints,
+     impl_names: &[String],
+     rt_dispatch: &[(u64, String)],
+ ) -> Result<EmittedUnit> {
+@@ -23649,7 +23689,7 @@ fn prim_wrapper_unit(
+         scan.callees.insert(target.clone());
+         scan.refs.insert(target.clone());
+     }
+-    let mut wrapper_hints = f.hints;
++    let mut wrapper_hints = hints;
+     wrapper_hints.required_isa |= plan.required_isa;
+     if wrapper_hints.inline.is_none() {
+         if plan.required_isa != 0 || !rt_dispatch.is_empty() {
+ 
