@@ -593,11 +593,15 @@ commit `19f6497a8f86`; "reference 02" is `reference/02-lexical-structure.md`, an
     with the patched compiler). A `Result` from every read costs more again: its heap
     allocation and release were 36% of a 1.57 s run. The calls go once the standard library is lowered with the
     program (`upstream/compiler/0006-*`): with 0003, 0004 and 0006, cinch-flatbuffers'
-    bench runs the proved reader in 0.21 s and the `I64` one in 0.09 s, from 0.49 and
-    0.47 s pinned. Neither allocates or calls the runtime. What remains is `Nat` itself:
-    each operation tests the tag and guards against overflow into a big number. A
-    position bounded by a buffer's length can never overflow, and a compiler that used
-    that fact would close the gap. *Here:* the reader stays on `I64` positions, which are proved in bounds
+    bench runs the `Nat` reader in 0.16 s and the `I64` one in 0.07 s (its bounds
+    written as `if`, item 35). Neither allocates or calls the runtime. What remains is
+    `Nat`'s tagged representation: every value is tagged (`lea 1(,x,2)`), tag-tested
+    (`test $1`) and untagged (`shr $1`) around each operation, a buffer's length included,
+    and the values cross function boundaries where their ranges are lost.
+    `#[inline(always)]` on the small readers and `--case-of-case` change nothing. A
+    compiler that kept a `Nat` known to be small (from `u32-to-nat`, a length, a sum of
+    two such) as a plain machine word would close the gap; that is a representation
+    change, not a flag. *Here:* the reader stays on `I64` positions, which are proved in bounds
     just as well (item 30: every load is guarded by the branch that discharges it), and
     moves to `Nat` once exact positions cost nothing; a `Result` per read stays out of hot
     paths whatever the compiler does.
@@ -638,6 +642,17 @@ commit `19f6497a8f86`; "reference 02" is `reference/02-lexical-structure.md`, an
     therefore reads worse than code that is not. *Change:* let the proof kernel unfold an
     instance whose method is one prim, as the simplifier already does at
     `--interface-optimisations`.
+35. **`case decide` costs a run-time test that `if` does not, and the messages offer
+    `decide` first.** A bound discharged by `case decide (p + 4 <= bytes-len b) of Yes _ ->
+    ...; No _ -> ...` compiles to: compute the comparison, pick the static `Yes` or `No`
+    object, then read that object's header with an atomic load and switch on its
+    constructor. LLVM does not fold the atomic load, so the round trip survives `-O2`.
+    `if p + 4 <= bytes-len b then ... else ...` discharges the same obligation as a branch
+    fact and compiles to the comparison alone: cinch-flatbuffers' `Nat` reader went from
+    0.21 to 0.16 s. The refusal for a missing bound suggests "`case decide (...) of Yes w
+    -> ...`" before the branch fact, and `--case-of-case` does not remove the test.
+    *Change:* lower a `case` on `decide` whose evidence is unused to a branch; until then,
+    list the `if` form first in the message and in reference 06.
 
 ## Licence
 
