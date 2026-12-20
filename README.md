@@ -597,18 +597,21 @@ commit `19f6497a8f86`; "reference 02" is `reference/02-lexical-structure.md`, an
     0.47 s pinned. Neither allocates or calls the runtime. What remains is `Nat` itself:
     each operation tests the tag and guards against overflow into a big number. A
     position bounded by a buffer's length can never overflow, and a compiler that used
-    that fact would close the gap. *Here:* the reader stays on `I64` until the proved form
-    is as fast; a `Result` per read stays out of hot paths whatever the compiler does.
-30. **A bound on an `I64` position cannot be stated for a multi-byte load.**
-    `bytes-load-le32-at` demands `i + 4 <= bytes-len-i64 b`. Branch facts in `I64`
-    (`i <= wrapping-sub-i64 (bytes-len-i64 b) 4`, three spellings tried) do not discharge it,
-    and `case decide (i + 4 <= bytes-len-i64 b)` is refused: "runtime arithmetic needs an
-    actual checked mathematical implementation before it can appear in a dependent type or
-    refinement fact". The library's own callers convert to `Nat` (`nat-from-i64 off4 <= n -
-    4`), which item 29 prices. One-byte loads are fine: `if 0 <= i && i < bytes-len-i64 b`
-    discharges `bytes-get-u8-at`. *Change:* a checked addition on `I64` usable in a
-    `decide`, or the `-at` loads taking an `I64` end position (`i <= len - 4`) as their
-    precondition.
+    that fact would close the gap. *Here:* the reader stays on `I64` positions, which are proved in bounds
+    just as well (item 30: every load is guarded by the branch that discharges it), and
+    moves to `Nat` once exact positions cost nothing; a `Result` per read stays out of hot
+    paths whatever the compiler does.
+30. **How to bound an `I64` position for a multi-byte load is not written down, and the
+    obvious forms fail.** `bytes-load-le32-at` demands `0 <= i, i + 4 <= bytes-len-i64 b`.
+    Branch facts in `I64` (`i <= wrapping-sub-i64 (bytes-len-i64 b) 4`, three spellings
+    tried) do not discharge it, and `case decide (i + 4 <= bytes-len-i64 b)` is refused:
+    "runtime arithmetic needs an actual checked mathematical implementation before it can
+    appear in a dependent type or refinement fact". The form that works is the standard
+    library's own, found only by reading `data/bytes`: `if 0 <= i && 4 <= n then (if
+    nat-from-i64 i <= n - 4 then ... bytes-load-le32-at b i ...)` with `n = bytes-len b`.
+    It costs one comparison: cinch-flatbuffers' reader, with each `u32` read so instead of
+    as four guarded bytes, went from 0.10 to 0.07 s. *Change:* show that form in reference
+    06 beside the branch-fact rules, and have the refusal above suggest it.
 31. **No law over an index times a stride can be proved on `I64`.** `bv_decide` refuses
     64-bit multiplication ("bit-blasting 64-bit multiplication exceeds SAT width limit
     (32)"), and `omega` does not take wrapping machine integers, so `base + size * i`, the

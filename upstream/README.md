@@ -10,14 +10,15 @@ work, we expect that branch to land, and offer nothing that would compete with i
 
 ## Rules for a compiler patch
 
-- **A speed patch must not leave provable code behind.** Cinch's point is code whose safety
-  the checker proves, so a patch that speeds up unchecked code (wrapping `I64` positions, no
-  bound evidence) and not the proved form of the same code widens the price of a proof, and
-  a production team then picks the unchecked one. Every speed patch is measured on both
-  forms of one workload, and the series is extended until the proved form is within noise of
-  the unchecked one, or the gap is named with its cause as the next item. The workload is
-  cinch-flatbuffers' reader bench: `python3 infra/run.py --bench --patched` there times
-  the shipped `I64` reader against one proved in bounds, 2M table reads each.
+- **A speed patch must not leave the more strongly stated form behind.** Cinch's point is
+  code whose properties the checker proves, so a patch that speeds up code in its cheapest
+  form (wrapping `I64` positions) and not the same code stated more strongly (exact `Nat`
+  positions, bounds as evidence) widens the price of stating it, and a production team then
+  picks the cheap form. Every speed patch is measured on both forms of one workload, and
+  the series is extended until the strong form is within noise of the cheap one, or the gap
+  is named with its cause as the next item. The workload is cinch-flatbuffers' reader
+  bench: `python3 infra/run.py --bench --patched` there times the shipped reader on `I64`
+  positions against one on `Nat` positions, 2M table reads each; both are proved in bounds.
 - **Fetch upstream every few hours while working on a patch** (`python3 infra/upstream.py
   --watch`). Main merges dozens of compiler changes a day; a patch is checked against
   today's main, and against any branch doing the same work, before it is called ours to
@@ -48,7 +49,7 @@ mentions any item.
 | `compiler/0004-*` | 21 | Closure-set lowering keeps out every closure created in a body its scan skips, a specialised clone of an imported unfolding among them | With `--interface-optimisations`, the bench's `sum` mode exited 71 ("reference count operation on a freed or corrupt block") and `slots` segfaulted, pinned compiler included; with 0004 every mode agrees with pyarrow and all 91 gold cases pass. The clone `data/list.foldr@OR.sp37.sp128` was traced after each pass: the rewrite turned the `array-sum` closure it passes to itself into the tag `0` | Memory corruption from a documented flag on ordinary higher-order code. Stands alone on the pinned source |
 
 
-| `compiler/0006-*` | 20, 29 | At `--opt-level 2` and above a native build lowers the standard-library units it reaches with the program instead of linking the prebuilt base artifact, as `CINCH_BASE_ARTIFACT=0` already does; below that the artifact keeps unoptimised builds fast | With 0003, 0004 and 0006: the Arrow bench's `std` sum 0.4 ns a value (pinned 9.6; pyarrow 0.4), `column-sum` 3.2; cinch-flatbuffers' reader bench 0.09 s unchecked and 0.21 s proved in bounds (pinned 0.82 and 0.79). The column bench builds in 13.5 s at 291 MB rather than 21.3 s at 385 MB. All 91 gold cases pass at `--opt-level 2`; the flatbuffers suite passes at 0 and 2. Stands alone on the pinned source | The prebuilt object makes every standard-library call opaque at the levels meant for speed: a prim, a wrapper of one prim, an instance method, and a returned `Option` boxed on the heap. One condition in one function removes all of it |
+| `compiler/0006-*` | 20, 29 | At `--opt-level 2` and above a native build lowers the standard-library units it reaches with the program instead of linking the prebuilt base artifact, as `CINCH_BASE_ARTIFACT=0` already does; below that the artifact keeps unoptimised builds fast | With 0003, 0004 and 0006: the Arrow bench's `std` sum 0.4 ns a value (pinned 9.6; pyarrow 0.4), `column-sum` 3.2; cinch-flatbuffers' reader bench 0.09 s on `I64` positions and 0.21 s on `Nat` positions (pinned 0.82 and 0.79). The column bench builds in 13.5 s at 291 MB rather than 21.3 s at 385 MB. All 91 gold cases pass at `--opt-level 2`; the flatbuffers suite passes at 0 and 2. Stands alone on the pinned source | The prebuilt object makes every standard-library call opaque at the levels meant for speed: a prim, a wrapper of one prim, an instance method, and a returned `Option` boxed on the heap. One condition in one function removes all of it |
 
 `superseded/` keeps 0001 and 0002 (copy the standard library's prims into the executable)
 and 0005 (whole-program lowering at `--opt-level 2`): each worked around the prebuilt object
