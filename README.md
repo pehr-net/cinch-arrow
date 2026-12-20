@@ -590,9 +590,14 @@ commit `19f6497a8f86`; "reference 02" is `reference/02-lexical-structure.md`, an
     0002, which inline machine prims, do not reach them. A reader on `Nat` positions with
     plain return values took 1.27 s for a workload the `I64` reader runs in 0.93 s (0.53 s
     with the patched compiler). A `Result` from every read costs more again: its heap
-    allocation and release were 36% of a 1.57 s run. *Change:* inline `Nat`'s small-value
-    fast path for the operators (upstream's aegraph lane flows prims through type classes,
-    which may be the route). *Here:* the reader stays on `I64`.
+    allocation and release were 36% of a 1.57 s run. The calls go at whole-program lowering:
+    `--lowering-scope whole` inlines the instance methods, and the plain-value `Nat` reader
+    then runs as fast as the `I64` one. *Change:* `upstream/compiler/0005-*` makes that the
+    default at `--opt-level 2`: with patches 0001 to 0005 the proved reader takes 0.43 s and
+    the `I64` one 0.39 s. What remains is `Nat`'s overflow guard on every addition; a
+    position bounded by a buffer's length cannot overflow, and a compiler that used that
+    fact would close the gap. *Here:* the reader stays on `I64` until the proved form is as
+    fast; a `Result` per read stays out of hot paths whatever the compiler does.
 30. **A bound on an `I64` position cannot be stated for a multi-byte load.**
     `bytes-load-le32-at` demands `i + 4 <= bytes-len-i64 b`. Branch facts in `I64`
     (`i <= wrapping-sub-i64 (bytes-len-i64 b) 4`, three spellings tried) do not discharge it,

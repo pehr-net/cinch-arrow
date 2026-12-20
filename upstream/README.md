@@ -8,6 +8,20 @@ is written beside it, because a finished patch is not by itself a reason.
 **Every item is held** (Pehr, 2026-12-20). Where a branch upstream already does the same
 work, we expect that branch to land, and offer nothing that would compete with it.
 
+## Rules for a compiler patch
+
+- **A speed patch must not leave provable code behind.** Cinch's point is code whose safety
+  the checker proves, so a patch that speeds up unchecked code (wrapping `I64` positions, no
+  bound evidence) and not the proved form of the same code widens the price of a proof, and
+  a production team then picks the unchecked one. Every speed patch is measured on both
+  forms of one workload, and the series is extended until the proved form is within noise of
+  the unchecked one, or the gap is named with its cause as the next item. The workload here
+  is cinch-flatbuffers' table reader in both forms (`micro.cinch`, below 0005).
+- **Fetch upstream every few hours while working on a patch** (`python3 infra/upstream.py
+  --watch`). Main merges dozens of compiler changes a day; a patch is checked against
+  today's main, and against any branch doing the same work, before it is called ours to
+  offer.
+
 ## Where each item stands, 2026-12-20
 
 Checked against main `f73e3d019` and every upstream branch with commits not on main
@@ -24,6 +38,7 @@ mentions any item.
 | 13, docs 0001 (`#[diverges]` on a foreign import) | Main's compiler still refuses all three of reference 15's examples | None | Yes, rebased as `main/docs-0001-*` |
 | docs 0002 to 0009 | Apply unchanged; the three examples they add run on main; the `<=` termination rule is unchanged | None (branches touching the same words change only test fixtures or add a warning) | Yes |
 | 22, 23, 24 (three diagnostics) | Same messages on main | None | Yes; no patch yet |
+| 29, compiler 0005 (proved code pays for instance-method calls) | Main `f5cb1c017` (fetched 2026-12-20 11:15) still defaults to module scope; 0005 applies unchanged | None found | Yes |
 
 ## Compiler
 
@@ -33,6 +48,8 @@ mentions any item.
 | `compiler/0002-*` | 20 | An executable built against a prebuilt base artifact copies each standard-library `prim` it calls, `linkonce_odr`, with its closure accessor, as an object build already does, so LLVM can inline it | A masked sum written with standard-library operations: 12.6 ns a value pinned, 3.0 with 0001 to 0003, 0.4 with all four and `--interface-optimisations`, the same as Arrow C++ (pyarrow) in the same run. All 91 gold cases pass at `--opt-level 2` ([docs/performance-path.md](../docs/performance-path.md)) | Reference 01 promises SIMD at `--opt-level 2`; without this, any loop over standard-library arithmetic makes a call per operation and cannot vectorise |
 | `compiler/0003-*` | 18 | A callee the module does not define is taken as the worst case when inferring a caller's `memory`, `speculatable`, `willreturn` and `nofree` | A 9-line program exits 1 at `--opt-level` 1 to 3 and 0 at 0: `twice.j` is marked `memory(none) speculatable` though it calls `string-concat`, and LLVM merges two calls, freeing one string twice | A wrong answer, then a use-after-free, only in optimised builds. Stands alone on the pinned source |
 | `compiler/0004-*` | 21 | Closure-set lowering keeps out every closure created in a body its scan skips, a specialised clone of an imported unfolding among them | With `--interface-optimisations`, the bench's `sum` mode exited 71 ("reference count operation on a freed or corrupt block") and `slots` segfaulted, pinned compiler included; with 0004 every mode agrees with pyarrow and all 91 gold cases pass. The clone `data/list.foldr@OR.sp37.sp128` was traced after each pass: the rewrite turned the `array-sum` closure it passes to itself into the tag `0` | Memory corruption from a documented flag on ordinary higher-order code. Stands alone on the pinned source |
+
+| `compiler/0005-*` | 29 | A build at `--opt-level 2` or above defaults to `--lowering-scope whole`, so instance methods (`Add_Nat.+`, `Ord_I64.<`) inline; an explicit scope still wins, and checking is unchanged | cinch-flatbuffers' reader, 2M table reads, with 0001 to 0004: a reader whose every load is proved in bounds over `Nat` goes from 0.73 to 0.43 s; the same reader on unchecked `I64` positions from 0.52 to 0.39 s. Build time and memory unchanged (8.4 against 7.8 s, 400 MB). All 91 gold cases pass at `--opt-level 2`; the proved reader's 51 tests pass. The remaining 10% is `Nat`'s overflow guard on each addition | Without it, stating a bound over `Nat`, as reference 06 teaches, costs a call per operation, and proved code loses to unchecked code by 40% |
 
 `python3 infra/upstream.py --series` checks that the series compiles a patch at a time and
 says which patches stand alone on the pinned source.
