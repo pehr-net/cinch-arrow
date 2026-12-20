@@ -110,8 +110,9 @@ Anything refused comes back as `Err (Unsupported ...)`, never as wrong data.
   body. `arrow/compress` decodes a scan's buffers between them, so the `Foreign Codec`
   effect, and the need to link native code, reach only programs that import it, and
   every check the reader makes runs on decoded data.
-- **Codecs in Rust, through the C ABI, without C.** Cinch has no LZ4 or Zstandard, and
-  writing one is the hand-written general-purpose code we avoid. `codecs/` wraps
+- **Codecs in Rust, through the C ABI, without C.** The pinned standard library carries
+  pure-Cinch LZ4 frame and Zstandard (`text/lz4`, `text/zstd`), which the generated
+  library docs do not list; until both decode Arrow's compressed gold files, `codecs/` wraps
   lz4_flex and ruzstd, both MIT and pure Rust (the usual `zstd` crate compiles the C
   library), in one `extern "C"` function that decodes into a buffer Cinch allocates at
   the length the buffer's prefix states, and fails on any other length. It is built
