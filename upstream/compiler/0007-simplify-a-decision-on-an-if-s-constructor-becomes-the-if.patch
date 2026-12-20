@@ -1,0 +1,102 @@
+Subject: [PATCH] simplify: a decision on an if's constructor becomes the if
+
+`case decide P of Yes _ -> a; No _ -> b` lowers to `let t = if P then
+Yes else No in case t of ...`. The decision then reads the header of a
+static Yes or No block with an atomic load and switches on its tag, and
+LLVM does not fold the atomic load, so the test survives -O2. A new rule,
+case-of-if, rewrites the shape to `if P then a else b` when t is read
+once, as the scrutinee, and the two field-less constructors select
+different alternatives without field binders: nothing is copied or
+renamed. It is on by default, unlike case-of-case, which it does not
+need.
+
+Measured at --opt-level 2, x86-64, with the compiler as built from
+19f6497a8 plus three patches of ours: a FlatBuffers table reader on Nat
+positions, 2M reads, its bounds written `case decide`, 0.21 s before
+and 0.16 s after, the same as the reader written with `if` (0.16 s,
+unchanged). In a small program the rewritten function becomes small
+enough to inline, and no Yes or No block is left in the Core. An Arrow
+column bench is unchanged within noise (sum 3.4 ns a value either way).
+Gold conformance (91 files) and a 51-case FlatBuffers suite pass at
+-O0 and -O2. Applies to main ef24169a4.
+---
+diff --git a/seed/src/simplify.rs b/seed/src/simplify.rs
+--- a/seed/src/simplify.rs	2026-12-20 14:15:44.303559804 -0600
++++ b/seed/src/simplify.rs	2026-12-20 14:15:44.305759443 -0600
+@@ -141,3 +141,3 @@
+ use crate::core::{
+-    child_slots, child_slots_imm, alpha_eq, ArithMode, ArithOp, BitOp, BitScanOp, BytesOp, CAlt,
++    child_slots, child_slots_imm, alpha_eq, ArithMode, ArithOp, BitOp, BitScanOp, BytesOp, CAlt, CBranch,
+     CmpOp, ConvMode, CPat, Class, Core, FnDef, GlobalId, IntOp, JoinId, LocalId, NatOp, PrimOp,
+@@ -3373,6 +3373,8 @@
+             }
+             *e = repl;
+             Some(Rule::PrimFold)
++        } else if case_of_if(e, tables) {
++            Some(Rule::KnownConstructor)
+         } else if case_of_case(e, classes, opts, tables, fresh, t) {
+             Some(Rule::CaseOfCase)
+         } else if sink_partial_escape(e, tables, fresh) {
+@@ -4974,6 +4976,62 @@
+     *e = out;
+     true
+ }
++
++/// `case-of-if`: a decision on a value that an `if` chose between two
++/// field-less constructors (`let t = if c then Yes else No in case t of
++/// Yes -> a; No -> b`, the shape `case decide` lowers to) becomes the branch
++/// itself, `if c then a else b`, so the constructor is never built or read
++/// back. It fires only when `t` is read once, as the scrutinee, and the two
++/// constructors select different alternatives with no field binders, so no
++/// alternative is copied and no binder renamed.
++fn case_of_if(e: &mut Core, tables: &Tables) -> bool {
++    let (cond, k1, k2, alts) = match &*e {
++        Core::Case { scrut, alts } => match &**scrut {
++            Core::If(c, a, b) => (c, &*a.body, &*b.body, alts),
++            _ => return false,
++        },
++        Core::Let(x, _, value, body) => {
++            let Core::Case { scrut, alts } = &**body else { return false };
++            if !matches!(&**scrut, Core::Var(y) if y == x) || uses_of(body, *x) != 1 {
++                return false;
++            }
++            let Core::If(c, a, b) = &**value else { return false };
++            (c, &*a.body, &*b.body, alts)
++        }
++        _ => return false,
++    };
++    if !matches!(k1, Core::Ctor(..)) || !matches!(k2, Core::Ctor(..)) {
++        return false;
++    }
++    let (Some(t1), Some(t2)) = (pure_ctor_app(k1, tables), pure_ctor_app(k2, tables)) else {
++        return false;
++    };
++    let pick = |tag: usize| {
++        alts.iter().position(|a| match &a.pat {
++            CPat::Con { tag: at, .. } => *at == tag,
++            CPat::Wild => true,
++            CPat::Var(..) => true,
++        })
++    };
++    let (Some(i1), Some(i2)) = (pick(t1), pick(t2)) else { return false };
++    if i1 == i2 {
++        return false;
++    }
++    for i in [i1, i2] {
++        match &alts[i].pat {
++            CPat::Con { fields, .. } if fields.is_empty() => {}
++            CPat::Wild => {}
++            _ => return false,
++        }
++    }
++    let out = Core::If(
++        cond.clone(),
++        CBranch::weighted(alts[i1].weight, (*alts[i1].body).clone()),
++        CBranch::weighted(alts[i2].weight, (*alts[i2].body).clone()),
++    );
++    *e = out;
++    true
++}
+ 
+ /// How many times `e` reads the local `l`, application heads included.
+ #[crate::grows_stack]

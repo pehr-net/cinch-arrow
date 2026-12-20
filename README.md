@@ -629,7 +629,10 @@ commit `19f6497a8f86`; "reference 02" is `reference/02-lexical-structure.md`, an
     function argument carrier ... type mismatch: expected Bool, got [] Bool". Splitting it
     into one hypothesis per condition works, and so does one proof per conjunct. *Change:*
     accept `&&` there, or say in the proof reference that each condition is its own
-    hypothesis, and word the error for a proof's author.
+    hypothesis, and word the error for a proof's author. The site's proofs chapter
+    (https://cinch.systems/learn/25-proving-programs-and-math/) uses `&&` in proof statements,
+    so either the docs are ahead of our pin (19f6497a8) or that form works only for `Bool`
+    propositions over exact numbers, not over machine-integer prims; item 38.
 33. **A proof named like `x-in-range-1` is a parse error far from its cause.**
     `proof sign-extend-i32-in-range-1: ...` gives "expected `=`, found `:`": the name parses
     as a subtraction. The identifier rule in reference 02 says so, but the message points
@@ -651,8 +654,46 @@ commit `19f6497a8f86`; "reference 02" is `reference/02-lexical-structure.md`, an
     fact and compiles to the comparison alone: cinch-flatbuffers' `Nat` reader went from
     0.21 to 0.16 s. The refusal for a missing bound suggests "`case decide (...) of Yes w
     -> ...`" before the branch fact, and `--case-of-case` does not remove the test.
-    *Change:* lower a `case` on `decide` whose evidence is unused to a branch; until then,
-    list the `if` form first in the message and in reference 06.
+    *Change:* lower a `case` on `decide` whose evidence is unused to a branch: compiler
+    patch 0007 does, and with it the `decide` form runs as fast as the `if` form (0.16 s).
+    The site's refinements chapter says branch facts work "without allocating `Dec`" but not
+    that `decide` costs more; until 0007 or its like lands, say so there and list the `if`
+    form first in the message.
+36. **The website's install gives a different compiler from the one the docs describe.**
+    https://cinch.systems/downloads/ installs "the latest checked Stage 3 nightly" (the
+    self-hosted compiler) with `curl ... install.sh | sh`. The documentation says its
+    chapters track the Rust compiler in `seed/`, and reference 16
+    (https://cinch.systems/reference/16-support-and-roadmap/) lists features that exist only
+    there (`cinch cxx`, `build --shared`, the REPL, `cinch watch`, `cinch pkg`, the JIT), some
+    of which the homepage advertises. Building from source is given two ways that differ:
+    `tooling/bootstrap.sh check` on the downloads page, `cargo build --manifest-path
+    seed/Cargo.toml` in tutorial 01, which also assumes a checkout that install.sh does not
+    make. The install's SHA-256 is served from the same host as the binary, so it catches a
+    bad download, not a bad host. *Here:* we build `seed/` from a pinned commit on the VM,
+    which is the compiler the docs describe. *Change:* say on the downloads page which
+    compiler install.sh gives and which chapters do not apply to it; one build-from-source
+    route; a signature from a key published elsewhere.
+37. **Counts, versions and syntax disagree between pages.** The homepage says 22 tutorial
+    and 29 reference chapters; the documentation index says 24 and 31, and its navigation
+    lists 25 and 33. Clang is required at 20 (downloads), 19 or later (reference 19, for
+    WebAssembly) and at no stated version (tutorial 01). The homepage writes a refinement as
+    `refine (pct :: Int) with ...`, reference 06 as `{ x: T | P }`. The homepage says "no
+    libc needed" on Linux and macOS; the downloads page says the macOS binaries use system
+    libraries. *Change:* generate the counts and the clang version from one source; one
+    refinement syntax on the homepage, the reference's.
+38. **What the proof system can do is stated three ways.** Reference 06 lists "broader proof
+    automation ... a tactic surface" as Coming soon; reference 16 and tutorial 25 document a
+    tactic surface as current. Tutorial 25 shows `&&` in proof statements, which our pin
+    refuses over machine-integer prims (item 32). `bv_decide`'s 64-bit multiplication limit
+    (item 31) is stated nowhere. *Change:* one status per feature, and the limits of each
+    tactic beside its description.
+39. **No page says what type a position should have.** Reference 05
+    (https://cinch.systems/reference/05-numbers-and-primitives/) lists `Usize` for "sizes,
+    indices, pointer offsets", while `bytes-get` takes `Nat` and tutorial 13 uses `Fin n` or a
+    refined `Nat`. Reference 05 says `Nat` is a tagged immediate, but no page prices it
+    against `I64` (item 29: 0.16 against 0.07 s on our reader) or shows how to bound an
+    `I64` position for a multi-byte load (item 30). *Change:* a short section in reference
+    05 on choosing a position type, with the cost and the bound idiom for each.
 
 ## Licence
 
