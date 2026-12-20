@@ -30,7 +30,10 @@ import foreign/managed
 export ArrowError (..), count-i64, i64-text, nat-of, pair-one, pair-two
 export Mapping (..), Buf, buf-of, buf-mapped, buf-len, buf-slice, buf-bytes, buf-pinned, buf-equals
 export rd-u8, rd-u16, rd-u32, rd-i32, rd-u64, rd-i64, sign-extend, buf-sum-ints, buf-sum-i64, buf-sum-i64-unproved, lab-sum
-export IntSlots, with-int-slots, int-slot, int-slot-valid
+export IntSlots, with-int-slots, int-slots-len, int-slot-at, int-valid-at, int-slot
+export FloatSlots, with-float-slots, float-slots-len, float-slots-width, float-bits-at, float-valid-at
+export BoolSlots, with-bool-slots, bool-slots-len, bool-slot-at, bool-valid-at
+export StrSlots, with-str-slots, str-slots-len, str-data-len, str-start-at, str-end-at, str-byte-at, str-valid-at
 
 data ArrowError
   | Truncated I64
@@ -443,17 +446,24 @@ kind-of width is-signed =
     else if eq-i64 width 16 then (if is-signed then 3 else 4)
     else if is-signed then 5 else 6
 
--- | Reading slots of a mapped integer array one at a time, with the mappings entered
--- once: the load kind (`slot-of`), the values' address, the validity bitmap's address
--- (0 when every slot is valid) and the slot count. Made only by `with-int-slots`, whose
--- continuation it must not leave: the addresses are live only inside it.
-data IntSlots = { kind: I64, vals: I64, valid: I64, count: I64 }
+-- | A view of a mapped integer array's slots: the load kind (`slot-of`), the values'
+-- address, the validity bitmap's address (0 when every slot is valid) and the slot
+-- count. `s` is the region of the `with-int-slots` continuation that made it, so the
+-- view cannot leave that continuation, outside which its addresses may be unmapped.
+data IntSlots (s: Region) = { kind: I64, vals: I64, valid: I64, count: I64 }
 
--- | `k` given a reader of `n` slots of a `width`-bit integer buffer, `validity`
--- counted when `masked`: both ranges are checked here once, and each mapping entered
--- once. `None` when a buffer is too short or not a mapping; read those through the
+-- | The number of slots a view reads: the bound `int-slot-at` and `int-valid-at` take
+-- as evidence.
+int-slots-len: forall {s: Region}. IntSlots s -> I64
+int-slots-len rd = rd.count
+
+-- | `k` given a view of `n` slots of a `width`-bit integer buffer, `validity` counted
+-- when `masked`. This is the one trusted step of the view: it checks here that the
+-- values hold `n` slots and the bitmap `n` bits, and enters each mapping once, so a
+-- load at a slot below `n` stays inside both. Every read then proves its slot below
+-- `n`. `None` when a buffer is too short or not a mapping: read those through the
 -- checked accessors.
-with-int-slots: forall r. Buf -> Buf -> Bool -> I64 -> Bool -> I64 -> (Option IntSlots -> r) -> r
+with-int-slots: forall r. Buf -> Buf -> Bool -> I64 -> Bool -> I64 -> (forall s. Option (IntSlots s) -> r) -> r
 with-int-slots values validity masked width is-signed n k =
   let size = wrapping-mul-i64 n (wrapping-shr-i64 width 3) in
   let vsize = wrapping-shr-i64 (wrapping-add-i64 n 7) 3 in
@@ -465,17 +475,145 @@ with-int-slots values validity masked width is-signed n k =
       (Raw m off _, _, False) -> at-mapped m off (\a -> k (Some (IntSlots (kind-of width is-signed) a 0 n)))
       _ -> k None
 
--- | Whether slot `i` is in range and valid.
-int-slot-valid: IntSlots -> I64 -> Bool
-int-slot-valid s i =
-  0 <= i && i < s.count
-    && (eq-i64 s.valid 0
-        || eq-i64 (bit-and-i64 (wrapping-shr-i64 (u8-to-i64 (raw-u8 s.valid (wrapping-shr-i64 i 3))) (wrapping-i64-to-u32 (bit-and-i64 i 7))) 1) 1)
+-- | Slot `i`'s value, extended to 64 bits as its type says, whether or not the slot
+-- is valid (Arrow leaves a null slot's value unspecified).
+int-slot-at: forall {s: Region}. (0 <= i, i < int-slots-len rd) => (rd: IntSlots s) -> (i: I64) -> I64
+int-slot-at rd i = slot-of rd.kind rd.vals i
 
--- | Slot `i`'s value, extended to 64 bits as its type says; 0 when the slot is null
--- or out of range, so pair it with `int-slot-valid` where a null must be told apart.
-int-slot: IntSlots -> I64 -> I64
-int-slot s i = if int-slot-valid s i then slot-of s.kind s.vals i else 0
+-- | Whether slot `i` holds a value.
+int-valid-at: forall {s: Region}. (0 <= i, i < int-slots-len rd) => (rd: IntSlots s) -> (i: I64) -> Bool
+int-valid-at rd i = bit-of rd.valid i
+
+-- | Bit `i` of the bitmap at address `v`, every bit set when `v` is 0. Callers keep
+-- `i` inside the bitmap a view checked.
+bit-of: I64 -> I64 -> Bool
+bit-of v i =
+  eq-i64 v 0
+    || eq-i64 (bit-and-i64 (wrapping-shr-i64 (u8-to-i64 (raw-u8 v (wrapping-shr-i64 i 3))) (wrapping-i64-to-u32 (bit-and-i64 i 7))) 1) 1
+
+-- | `k` given the address of `values` and, when `masked`, of `validity` (0 when not),
+-- each mapping entered once; `None` when a buffer it needs is not a mapping. Callers
+-- check the ranges first.
+with-addresses: forall r. Buf -> Buf -> Bool -> (Option (I64, I64) -> r) -> r
+with-addresses values validity masked k = case (values, validity, masked) of
+  (Raw m off _, Raw vm voff _, True) -> at-mapped m off (\a -> at-mapped vm voff (\v -> k (Some (a, v))))
+  (Raw m off _, _, False) -> at-mapped m off (\a -> k (Some (a, 0)))
+  _ -> k None
+
+-- Float views ---------------------------------------------------------------
+
+-- | A view of a mapped floating-point array's slots, as `IntSlots`: the width in bits
+-- (64, 32 or 16), the values' address, the validity bitmap's address (0 when every
+-- slot is valid) and the slot count.
+data FloatSlots (s: Region) = { fwidth: I64, fvals: I64, fvalid: I64, fcount: I64 }
+
+float-slots-len: forall {s: Region}. FloatSlots s -> I64
+float-slots-len rd = rd.fcount
+
+float-slots-width: forall {s: Region}. FloatSlots s -> I64
+float-slots-width rd = rd.fwidth
+
+-- | `k` given a view of `n` slots of a `width`-bit float buffer: the one trusted step,
+-- as `with-int-slots`.
+with-float-slots: forall r. Buf -> Buf -> Bool -> I64 -> I64 -> (forall s. Option (FloatSlots s) -> r) -> r
+with-float-slots values validity masked width n k =
+  let size = wrapping-mul-i64 n (wrapping-shr-i64 width 3) in
+  let vsize = wrapping-shr-i64 (wrapping-add-i64 n 7) 3 in
+  if n < 0 || not (eq-i64 width 16 || eq-i64 width 32 || eq-i64 width 64)
+       || not (in-range values 0 size) || (masked && not (in-range validity 0 vsize)) then k None
+    else with-addresses values validity masked (\ad -> case ad of
+      Some (a, v) -> k (Some (FloatSlots width a v n))
+      None -> k None)
+
+-- | Slot `i`'s bits, zero-extended to 64: `float-slot-at` in arrow/array decodes them.
+float-bits-at: forall {s: Region}. (0 <= i, i < float-slots-len rd) => (rd: FloatSlots s) -> (i: I64) -> I64
+float-bits-at rd i =
+  if eq-i64 rd.fwidth 64 then slot-i64 rd.fvals i
+    else if eq-i64 rd.fwidth 32 then slot-u32 rd.fvals i
+    else slot-u16 rd.fvals i
+
+float-valid-at: forall {s: Region}. (0 <= i, i < float-slots-len rd) => (rd: FloatSlots s) -> (i: I64) -> Bool
+float-valid-at rd i = bit-of rd.fvalid i
+
+-- Boolean views -------------------------------------------------------------
+
+-- | A view of a mapped boolean array's slots: its values bitmap's address, its
+-- validity bitmap's address (0 when every slot is valid) and the slot count.
+data BoolSlots (s: Region) = { bvals: I64, bvalid: I64, bcount: I64 }
+
+bool-slots-len: forall {s: Region}. BoolSlots s -> I64
+bool-slots-len rd = rd.bcount
+
+-- | `k` given a view of `n` slots of a boolean bitmap: the one trusted step, as
+-- `with-int-slots`.
+with-bool-slots: forall r. Buf -> Buf -> Bool -> I64 -> (forall s. Option (BoolSlots s) -> r) -> r
+with-bool-slots values validity masked n k =
+  let vsize = wrapping-shr-i64 (wrapping-add-i64 n 7) 3 in
+  if n < 0 || not (in-range values 0 vsize) || (masked && not (in-range validity 0 vsize)) then k None
+    else with-addresses values validity masked (\ad -> case ad of
+      Some (a, v) -> k (Some (BoolSlots a v n))
+      None -> k None)
+
+bool-slot-at: forall {s: Region}. (0 <= i, i < bool-slots-len rd) => (rd: BoolSlots s) -> (i: I64) -> Bool
+bool-slot-at rd i = bit-of rd.bvals i
+
+bool-valid-at: forall {s: Region}. (0 <= i, i < bool-slots-len rd) => (rd: BoolSlots s) -> (i: I64) -> Bool
+bool-valid-at rd i = bit-of rd.bvalid i
+
+-- String views --------------------------------------------------------------
+
+-- | A view of a mapped string or binary array with offsets: the offset width in bytes
+-- (4 or 8), the offsets' address, the data's address and length in bytes, the
+-- validity bitmap's address (0 when every slot is valid) and the slot count. The
+-- offsets are the file's data, not checked: a slot's bytes are read through
+-- `str-byte-at`, whose position is proved inside the data, not inside the slot.
+data StrSlots (s: Region) = { owidth: I64, offs: I64, sdata: I64, dlen: I64, svalid: I64, scount: I64 }
+
+str-slots-len: forall {s: Region}. StrSlots s -> I64
+str-slots-len rd = rd.scount
+
+str-data-len: forall {s: Region}. StrSlots s -> I64
+str-data-len rd = rd.dlen
+
+-- | `k` given a view of `n` slots whose `owidth`-byte offsets (n + 1 of them) are in
+-- `offsets` and bytes in `bytes`: the one trusted step, as `with-int-slots`; it checks
+-- the offsets' and the bitmap's lengths and takes the data's length from its buffer.
+with-str-slots: forall r. Buf -> Buf -> Buf -> Bool -> I64 -> I64 -> (forall s. Option (StrSlots s) -> r) -> r
+with-str-slots offsets bytes validity masked owidth n k =
+  let osize = wrapping-mul-i64 (wrapping-add-i64 n 1) owidth in
+  let vsize = wrapping-shr-i64 (wrapping-add-i64 n 7) 3 in
+  if n < 0 || not (eq-i64 owidth 4 || eq-i64 owidth 8)
+       || not (in-range offsets 0 osize) || (masked && not (in-range validity 0 vsize)) then k None
+    else with-addresses offsets validity masked (\ad -> case ad of
+      None -> k None
+      Some (o, v) -> case bytes of
+        Raw dm doff dl -> at-mapped dm doff (\d -> k (Some (StrSlots owidth o d dl v n)))
+        _ -> if eq-i64 (buf-len bytes) 0 then k (Some (StrSlots owidth o 0 0 v n)) else k None)
+
+-- | Offset `j`, for `j` from 0 to the slot count: the view checked that many.
+str-offset: forall {s: Region}. StrSlots s -> I64 -> I64
+str-offset rd j = if eq-i64 rd.owidth 8 then slot-i64 rd.offs j else slot-s32 rd.offs j
+
+-- | Where slot `i`'s bytes start in the data, as the file says.
+str-start-at: forall {s: Region}. (0 <= i, i < str-slots-len rd) => (rd: StrSlots s) -> (i: I64) -> I64
+str-start-at rd i = str-offset rd i
+
+-- | Where slot `i`'s bytes end in the data, as the file says.
+str-end-at: forall {s: Region}. (0 <= i, i < str-slots-len rd) => (rd: StrSlots s) -> (i: I64) -> I64
+str-end-at rd i = str-offset rd (wrapping-add-i64 i 1)
+
+-- | Byte `j` of the data, proved inside it.
+str-byte-at: forall {s: Region}. (0 <= j, j < str-data-len rd) => (rd: StrSlots s) -> (j: I64) -> I64
+str-byte-at rd j = u8-to-i64 (raw-u8 rd.sdata j)
+
+str-valid-at: forall {s: Region}. (0 <= i, i < str-slots-len rd) => (rd: StrSlots s) -> (i: I64) -> Bool
+str-valid-at rd i = bit-of rd.svalid i
+
+-- | Slot `i`'s value, or 0 when it is null or out of range: `int-slot-at` with its
+-- bound checked here.
+int-slot: forall {s: Region}. IntSlots s -> I64 -> I64
+int-slot rd i =
+  if 0 <= i && i < int-slots-len rd then (if int-valid-at rd i then int-slot-at rd i else 0) else 0
 
 -- | Slot `i` at `a` as `kind` reads it: 0 int64, 1 int32, 2 uint32, 3 int16, 4 uint16,
 -- 5 int8, 6 uint8.

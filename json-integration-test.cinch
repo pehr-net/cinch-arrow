@@ -11,7 +11,8 @@
 -- the runner does not know, maps and reads the Arrow file and requires every
 -- top-level column's `column-sum` and `column-sum-reader` to equal
 -- `column-sum-slots`: the bulk kernel and the one-entry slot reader against the
--- slot-by-slot reference. The driver links the codecs'
+-- slot-by-slot reference. It also requires every top-level array's view (integer,
+-- float, boolean or string) to read each slot as the checked accessors do. The driver links the codecs'
 -- shared library, which it finds at run time through LD_LIBRARY_PATH
 -- (`infra/check.py driver`). The runner
 -- crosses implementations with these two modes: one writes a file from JSON,
@@ -32,6 +33,7 @@ import arrow/mapped
 import data/bool
 import data/bytes
 import data/core
+import data/float (f64-bits)
 import data/json
 import data/list
 import data/nat
@@ -130,6 +132,87 @@ validate a = do
             Err e -> fail-with e
             Ok got -> compare-tables want got
 
+-- | Whether every top-level array of every batch reads the same through its view
+-- (`with-int-array`, `with-float-array`, `with-bool-array`, `with-str-array`) as through
+-- the checked accessors, slot by slot, nulls included.
+views-agree: Table -> Bool
+views-agree t = all (\b -> all array-views-agree b.columns) t.batches
+
+array-views-agree: ArrowArray -> Bool
+array-views-agree a =
+  let n = nat-of a.len in
+  with-int-array a (\r -> case r of
+    Some rd -> int-view-agrees a rd n 0
+    None -> True)
+  && with-float-array a (\r -> case r of
+    Some rd -> float-view-agrees a rd n 0
+    None -> True)
+  && with-bool-array a (\r -> case r of
+    Some rd -> bool-view-agrees a rd n 0
+    None -> True)
+  && with-str-array a (\r -> case r of
+    Some rd -> str-view-agrees a rd n 0
+    None -> True)
+
+#[decreases(k)]
+int-view-agrees: forall {s: Region}. ArrowArray -> IntSlots s -> Nat -> I64 -> Bool
+int-view-agrees a rd k i =
+  if k == 0 then True
+    else if 0 <= i && i < int-slots-len rd then
+      (let same = case arr-int a i of
+                    None -> not (int-valid-at rd i)
+                    Some v -> int-valid-at rd i && eq-i64 v (int-slot-at rd i) in
+       if same then int-view-agrees a rd (k - 1) (wrapping-add-i64 i 1) else False)
+    else False
+
+#[decreases(k)]
+float-view-agrees: forall {s: Region}. ArrowArray -> FloatSlots s -> Nat -> I64 -> Bool
+float-view-agrees a rd k i =
+  if k == 0 then True
+    else if 0 <= i && i < float-slots-len rd then
+      (let same = case arr-float a i of
+                    None -> not (float-valid-at rd i)
+                    Some v -> float-valid-at rd i && eq-u64 (f64-bits v) (f64-bits (float-slot-at rd i)) in
+       if same then float-view-agrees a rd (k - 1) (wrapping-add-i64 i 1) else False)
+    else False
+
+#[decreases(k)]
+bool-view-agrees: forall {s: Region}. ArrowArray -> BoolSlots s -> Nat -> I64 -> Bool
+bool-view-agrees a rd k i =
+  if k == 0 then True
+    else if 0 <= i && i < bool-slots-len rd then
+      (let same = case arr-bool a i of
+                    None -> not (bool-valid-at rd i)
+                    Some v -> bool-valid-at rd i && v == bool-slot-at rd i in
+       if same then bool-view-agrees a rd (k - 1) (wrapping-add-i64 i 1) else False)
+    else False
+
+#[decreases(k)]
+str-view-agrees: forall {s: Region}. ArrowArray -> StrSlots s -> Nat -> I64 -> Bool
+str-view-agrees a rd k i =
+  if k == 0 then True
+    else if 0 <= i && i < str-slots-len rd then
+      (let same = case arr-binary a i of
+                    None -> not (str-valid-at rd i)
+                    Some b -> str-valid-at rd i
+                                && eq-i64 (buf-len b) (wrapping-sub-i64 (str-end-at rd i) (str-start-at rd i))
+                                && bytes-agree b rd (str-start-at rd i) (nat-of (buf-len b)) 0 in
+       if same then str-view-agrees a rd (k - 1) (wrapping-add-i64 i 1) else False)
+    else False
+
+-- | Whether bytes `j` onward of `b`, `k` of them, equal the view's data from `start + j`.
+#[decreases(k)]
+bytes-agree: forall {s: Region}. Buf -> StrSlots s -> I64 -> Nat -> I64 -> Bool
+bytes-agree b rd start k j =
+  if k == 0 then True
+    else
+      let p = wrapping-add-i64 start j in
+      if 0 <= p && p < str-data-len rd then
+        (case rd-u8 b j of
+           Ok v -> if eq-i64 (u8-to-i64 v) (str-byte-at rd p) then bytes-agree b rd start (k - 1) (wrapping-add-i64 j 1) else False
+           Err _ -> False)
+      else False
+
 -- | The first of columns k-1 .. 0 whose two sums differ, with its number
 -- as `at`, which counts down beside `k`.
 sums-differ: Table -> Nat -> I64 -> Option (Nat, I64)
@@ -149,7 +232,9 @@ sums a = do
       case read of
         Err e -> fail-with e
         Ok t -> case sums-differ t (list-length t.schema) (count-i64 t.schema) of
-          None -> 0
+          None -> if views-agree t then 0 else do
+            _ <- say "a view reads differently from the checked accessors"
+            1
           Some (k, at) -> do
             _ <- say (string-concat "column " (string-concat (i64-text at)
                        (string-concat ": kernel " (string-concat (i64-text (column-sum t k))

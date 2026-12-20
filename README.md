@@ -123,6 +123,32 @@ Anything refused comes back as `Err (Unsupported ...)`, never as wrong data.
   `linux-munmap` and the `terminal-ui` package do. Freeing a mapping nothing can reach
   is invisible to the program, as freeing a heap block is.
 
+### Views
+
+`with-int-array`, `with-float-array`, `with-bool-array` and `with-str-array` hand their
+continuation a view of one array's slots (`IntSlots s`, `FloatSlots s`, `BoolSlots s`,
+`StrSlots s`), each mapping entered once. What the checker proves about a view:
+
+- **It cannot leave the continuation.** `s` is the continuation's own region
+  (`forall s. Option (IntSlots s) -> r`), so returning a view, or anything holding one,
+  is refused ("the polymorphic type variable `s` would escape its `forall`"). Outside the
+  continuation its addresses may be unmapped.
+- **Every read is in range.** `int-slot-at`, `float-bits-at`, `bool-slot-at`,
+  `str-start-at` and the rest take `(0 <= i, i < int-slots-len rd)` and so on as
+  preconditions, discharged by an `if` at the call; a read without one is refused at
+  compile time. Positions are `I64`, so the proof costs no `Nat` arithmetic.
+- **A string's bytes are proved inside the data, not inside the string.** Offsets are
+  the file's data, so `str-byte-at` takes `j < str-data-len rd`: a malformed offset
+  reads the wrong bytes of the buffer, never outside it.
+
+What is trusted, and checked by review and by gold: each `with-*-slots` constructor in
+arrow/buf, which checks once that the buffers hold the slots the view claims, and each
+accessor's one-line body, a load the precondition keeps inside them. Each kind has its
+own view type, so a float cannot be read through an int8 view's narrower bounds. Gold's
+SUMS mode reads every top-level array of every gold file through its view and through
+the checked accessors and requires them to agree slot by slot; a view broken on purpose
+(a float width, a bitmap, a string end, an offset width) fails 3 to 11 files.
+
 ## Where Cinch runs
 
 Cinch is weeks old, has no licence, and builds from a crate graph and a JavaScript parser
@@ -308,14 +334,14 @@ What they show:
   per width. Building for the host CPU (`--target-cpu=native`, AVX-512) changes nothing:
   the int64 sum is already reading memory as fast as it arrives. docs/performance-path.md
   has the full ladder.
-- **A slot read costs about a nanosecond once the mappings are entered once.** `arr-int`
-  enters the mapping on every read (an effect handler) and builds a closure, a copy of the
-  mapping record, a `Result` and an `Option` for each answer: a profile puts 70% of its
-  134 ns in allocation and reference counting and 15% in the handler. `with-int-array`
-  enters an array's mappings once and hands its continuation an `IntSlots` reader, whose
-  `int-slot` and `int-slot-valid` check bounds and validity with branches and return plain
-  values: 1.1 ns a slot on int64, 0.9 to 1.0 on the narrower widths. `arr-int` stays for
-  an array not in a mapping and for a one-off read.
+- **A slot read costs about a nanosecond through a view, and the view is proved.**
+  `arr-int` enters the mapping on every read (an effect handler) and builds a closure, a
+  copy of the mapping record, a `Result` and an `Option` for each answer: a profile puts
+  70% of its 134 ns in allocation and reference counting and 15% in the handler. A view
+  enters an array's mappings once and reads plain values: 1.2 ns a slot on every integer
+  width. The width is chosen on each read (a jump table, about 0.3 ns of it; a loop
+  hard-wired to int64 runs 0.7), and generic code cannot shed it: a width class is passed
+  as a dictionary at run time (friction item 40). See "Views" under Design choices.
 - **The pinned compiler links the standard library as an object LLVM cannot see into**,
   so every standard-library operation stays a call (friction item 20); patch 0006 lowers
   it with the program at `--opt-level 2`.
@@ -698,6 +724,22 @@ commit `19f6497a8f86`; "reference 02" is `reference/02-lexical-structure.md`, an
     against `I64` (item 29: 0.16 against 0.07 s on our reader) or shows how to bound an
     `I64` position for a multi-byte load (item 30). *Change:* a short section in reference
     05 on choosing a position type, with the cost and the bound idiom for each.
+40. **Generic code over a closed set of types is dispatched at run time.** A view generic
+    over a width class (`signature Slot (w: Type)`, an instance per width, the
+    continuation `forall s w. Slot w => View s w -> r`) compiles to a loop that calls
+    through the dictionary on every read: six indirect calls in the loop, slower than a
+    jump table on a width code. The dictionary is a constant at each of the call sites that
+    picks it, but a function passed into a continuation is not specialised per constant
+    or per dictionary, so the loop arrow-rs would monomorphise exists once. Reference 12
+    lists `dictionary-specialize` without saying it stops at a continuation. *Change:*
+    specialise a known lambda per constant argument or static dictionary it is called
+    with, as the simplifier does for direct calls (`.sp` clones); until then, say in
+    reference 12 where dictionary specialisation reaches.
+41. **Two parse errors that name the wrong thing.** `data W64 = W64`, a type with one
+    nullary constructor, gives "expected `{` starting the record fields": `=` starts a
+    record, and the form is `data W64 | W64`. A parameter named `data` gives "expected `=`,
+    found Data" at the start of the definition. *Change:* for the first, suggest `|`; for
+    the second, say that `data` is a keyword.
 
 ## Licence
 
