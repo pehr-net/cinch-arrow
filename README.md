@@ -574,6 +574,15 @@ commit `19f6497a8f86`; "reference 02" is `reference/02-lexical-structure.md`, an
     Upstream's own `bv_decide` tests compare same-width round trips only. *Here:* open;
     the decision it affects is whether the readers' widening can be proved rather than
     tested.
+28. **Whether an imported module's `bv_decide` proof checks depends on the rest of the
+    program.** cinch-flatbuffers' reader proves `low-byte (join16 lo hi) == lo` by
+    `bv_decide`, where `join16` calls `wrapping-u8-to-u16`. Its test suite builds and runs,
+    but an entry of three lines that only imports the reader fails: "source byte proof could
+    not be attached ... unresolved global value `data/machine.wrapping-u8-to-u16` in Core
+    TV". Of eleven imports tried beside the reader, only the test module `tests/verify`
+    makes it pass. *Cause:* not found; the proof's checked body seems to need the conversion
+    to be instantiated by some other use in the program. *Alternative:* import a module that
+    uses it. *Change:* resolve a proof's globals from the module that states it.
 
 ## Licence
 
