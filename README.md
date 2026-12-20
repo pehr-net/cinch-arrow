@@ -593,8 +593,11 @@ commit `19f6497a8f86`; "reference 02" is `reference/02-lexical-structure.md`, an
     allocation and release were 36% of a 1.57 s run. The calls go at whole-program lowering:
     `--lowering-scope whole` inlines the instance methods, and the plain-value `Nat` reader
     then runs as fast as the `I64` one. *Change:* `upstream/compiler/0005-*` makes that the
-    default at `--opt-level 2`: with patches 0001 to 0005 the proved reader takes 0.43 s and
-    the `I64` one 0.39 s. What remains is `Nat`'s overflow guard on every addition; a
+    default at `--opt-level 2`: with patches 0001 to 0005 the proved reader took 0.43 s and
+    the `I64` one 0.39 s in one program, but 0.55 s against 0.42 s in cinch-flatbuffers'
+    checked-in bench, whose proved reader is the same text; why the rest of the program
+    changes it is not yet found. On the pinned compiler the two run alike (0.90 against
+    0.89 s), so the patch series still favours unchecked code. What remains is `Nat`'s overflow guard on every addition; a
     position bounded by a buffer's length cannot overflow, and a compiler that used that
     fact would close the gap. *Here:* the reader stays on `I64` until the proved form is as
     fast; a `Result` per read stays out of hot paths whatever the compiler does.
