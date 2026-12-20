@@ -556,6 +556,24 @@ commit `19f6497a8f86`; "reference 02" is `reference/02-lexical-structure.md`, an
     `types.rs` `mentions_task`), not by the standard library's `Task` it means, so any
     module's `Task` is caught. *Change:* compare the resolved name, the standard library's
     `Task` alone. *Here:* renamed to `Job`.
+26. **`%` is refused inside a proof over naturals.** Reference 08 says `omega` closes
+    linear integer arithmetic, and remainder by a constant is within it, but
+    `proof (used: Nat) -> (used + (4 - used % 4) % 4) % 4 == 0 = by omega` fails before the
+    tactic runs: "index function `algebra/arithmetic.%`: index literal needs a numeric
+    carrier, got { r: Nat | NonZero r }". The literal divisor is given its refined type,
+    which the proof's index language does not accept. *Alternatives:* state the rule over
+    machine words with bit operations and `by bv_decide` (proved: `pad4 used =
+    bit-and-u32 (wrapping-sub-u32 0 used) 3` aligns and is below 4), or introduce the
+    quotient as a hypothesis (`u == 4 * q + r`, `r < 4`). *Change:* give a literal in an
+    index position its plain carrier, or say in reference 08 which operators a proof
+    accepts.
+27. **`bv_decide` refuses an equation whose sides come from different widths.** Proving our
+    reader's sign extension, `sign-extend 16 (u16-to-i64 (wrapping-i16-to-u16 x)) ==
+    i16-to-i64 x` for `x: I16`, fails with "source byte proof could not be attached: source
+    proof equality compares different actual carriers", though both sides are `I64`.
+    Upstream's own `bv_decide` tests compare same-width round trips only. *Here:* open;
+    the decision it affects is whether the readers' widening can be proved rather than
+    tested.
 
 ## Licence
 
