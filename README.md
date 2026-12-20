@@ -611,6 +611,32 @@ commit `19f6497a8f86`; "reference 02" is `reference/02-lexical-structure.md`, an
     discharges `bytes-get-u8-at`. *Change:* a checked addition on `I64` usable in a
     `decide`, or the `-at` loads taking an `I64` end position (`i <= len - 4`) as their
     precondition.
+31. **No law over an index times a stride can be proved on `I64`.** `bv_decide` refuses
+    64-bit multiplication ("bit-blasting 64-bit multiplication exceeds SAT width limit
+    (32)"), and `omega` does not take wrapping machine integers, so `base + size * i`, the
+    arithmetic of every vector and array, is out of reach of both. cinch-flatbuffers' law
+    that vector elements do not overlap is tested, not proved, for this reason; `2 * id`
+    had to be rewritten `id + id` for the field-slot law. *Change:* say the width limit in
+    the `bv_decide` reference with its workaround, or lift it for multiplication by a
+    bounded operand; a linear-arithmetic tactic for `I64` under range hypotheses.
+32. **`&&` is refused in a proof's statement, with a carrier message.**
+    `(r: (le-i64 0 v && lt-i64 v 128) == True)` gives "index function `data/bool.&&`: index
+    function argument carrier ... type mismatch: expected Bool, got [] Bool". Splitting it
+    into one hypothesis per condition works, and so does one proof per conjunct. *Change:*
+    accept `&&` there, or say in the proof reference that each condition is its own
+    hypothesis, and word the error for a proof's author.
+33. **A proof named like `x-in-range-1` is a parse error far from its cause.**
+    `proof sign-extend-i32-in-range-1: ...` gives "expected `=`, found `:`": the name parses
+    as a subtraction. The identifier rule in reference 02 says so, but the message points
+    at the colon. *Change:* name the rule in the message (an identifier cannot end in
+    `-` and a digit).
+34. **A proof cannot see through an instance operator, so proved code is written with
+    prims.** `sign-extend-i32 v = if 2147483648 <= v then ...` could not be proved: "proof
+    could not be attached ... actual callee `data/machine.Ord_I64.<=` parameter 0", and
+    `bv_decide` over it failed until `<=` was written `le-i64`. Code meant to be proved
+    therefore reads worse than code that is not. *Change:* let the proof kernel unfold an
+    instance whose method is one prim, as the simplifier already does at
+    `--interface-optimisations`.
 
 ## Licence
 
