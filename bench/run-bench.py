@@ -6,7 +6,9 @@ from Arrow's own C++ on the same work, on one machine (the VM, 4 cores), for
 one shape of data. Nothing chooses between them on this number yet.
 
 The file: COLUMNS int64 columns of ROWS rows in batches of BATCH, every tenth
-slot null, written uncompressed by pyarrow. Each side runs as its own process,
+slot null, written uncompressed by pyarrow. Then, for each narrower type in
+NARROW, a file of the same shape in that type, timed in the sum and slots modes
+only: the kernel's per-width paths, signed and unsigned. Each side runs as its own process,
 in these modes:
 
   scan   map the file and read its table in place, touching no values
@@ -42,9 +44,12 @@ BATCH = 999_999
 ROWS = 8 * BATCH
 COLUMNS = 4
 REPEATS = 7
+# A narrower column type, and the values it holds: (i % modulus) - offset, so the
+# signed types hold negatives and every value fits.
+NARROW = {"int8": (200, 100), "uint16": (60_000, 0), "int32": (2_000_000, 1_000_000)}
 
 
-def write_file(path):
+def write_file(path, kind="int64"):
     import numpy as np  # noqa: PLC0415 - only the writer needs them
     import pyarrow as pa  # noqa: PLC0415
     import pyarrow.ipc as ipc  # noqa: PLC0415
@@ -52,7 +57,7 @@ def write_file(path):
     mask = np.arange(BATCH) % 10 == 9
     batches = [
         pa.record_batch(
-            [pa.array((np.arange(BATCH, dtype=np.int64) + b * BATCH + c) % 1000, mask=mask) for c in range(COLUMNS)],
+            [column(np, pa, b, c, kind, mask) for c in range(COLUMNS)],
             names=[f"c{c}" for c in range(COLUMNS)],
         )
         for b in range(ROWS // BATCH)
@@ -60,6 +65,15 @@ def write_file(path):
     with ipc.new_file(str(path), batches[0].schema) as w:
         for batch in batches:
             w.write_batch(batch)
+
+
+def column(np, pa, b, c, kind, mask):
+    """Column `c` of batch `b`: int64 values below 1000, or a NARROW type's range."""
+    i = np.arange(BATCH, dtype=np.int64) + b * BATCH + c
+    if kind == "int64":
+        return pa.array(i % 1000, mask=mask)
+    modulus, offset = NARROW[kind]
+    return pa.array(((i % modulus) - offset).astype(kind), mask=mask)
 
 
 def pyarrow_side(mode, path):
@@ -97,8 +111,8 @@ def measure(argv, inner):
 
 
 def main():
-    if len(sys.argv) == 3 and sys.argv[1] == "--write":
-        write_file(sys.argv[2])
+    if len(sys.argv) in (3, 4) and sys.argv[1] == "--write":
+        write_file(sys.argv[2], *sys.argv[3:])
         return
     if len(sys.argv) == 4 and sys.argv[1] == "--pyarrow":
         pyarrow_side(sys.argv[2], sys.argv[3])
@@ -134,8 +148,23 @@ def main():
             print(f"{side:8} {mode:7} {t * 1e3:9.1f} {per} {mib:9.0f}  {out[1]}")
         ratio = {s: t for s, m, t, _, _ in rows if m == "sum"}
         print(f"sum, cinch / pyarrow: {ratio['cinch'] / ratio['pyarrow']:.0f}x")
+        for kind in NARROW:
+            narrow(cinch, path, kind, start)
     finally:
         path.unlink(missing_ok=True)
+
+
+def narrow(cinch, path, kind, start):
+    """Sum a file of `kind` columns: Cinch's kernel and slot reads against pyarrow."""
+    subprocess.run([sys.executable, "-I", __file__, "--write", str(path), kind], check=True)
+    t, _, out = measure([cinch, "sum", str(path)], inner=False)
+    ts, _, outs = measure([cinch, "slots", str(path)], inner=False)
+    tp, _, outp = measure([sys.executable, "-I", __file__, "--pyarrow", "sum", str(path)], inner=True)
+    if not out == outs == outp:
+        sys.exit(f"{kind}: the sums disagree: cinch {out}, cinch slots {outs}, pyarrow {outp}")
+    slots = ROWS * COLUMNS
+    print(f"{kind:8} sum to {out[1]}: cinch {(t - start) * 1e9 / slots:.1f} ns/slot, "
+          f"slots {(ts - start) * 1e9 / slots:.1f}, pyarrow {tp * 1e9 / slots:.1f}")
 
 
 if __name__ == "__main__":

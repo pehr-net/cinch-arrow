@@ -7,7 +7,8 @@ vectorised loops arrow-rs gets. What blocked it is how the compiler links the st
 library: built at `--opt-level 2` without the prebuilt standard-library object
 (`CINCH_BASE_ARTIFACT=0` today; `upstream/compiler/0006-*` makes that the default there),
 a loop written entirely with standard-library operations runs as fast as Arrow C++, and so
-does the library's own kernel, `column-sum`, at 0.3 ns a value against pyarrow's 0.4. The
+does the library's own kernel, `column-sum`, at 0.3 ns a value against pyarrow's 0.4, and
+at pyarrow's speed on 8, 16 and 32-bit columns too. The
 kernel got there by its shape, not by SIMD primitives: for int64 over a mapping it sums
 each validity word's 64 slots as one straight-line block of direct loads, which LLVM
 vectorises, and counts words down a `Nat`, so it still terminates by proof. At that speed
@@ -58,6 +59,7 @@ memory bandwidth. Cinch at `--opt-level 2`:
 | `column-sum`, int64 word kernel (`sum-i64-words`), pinned compiler | 7.9 |
 | `column-sum`, int64 word kernel, with patches 0003, 0004, 0006 and 0007 | 0.3 (pyarrow 0.4) |
 | The same, built `--target-cpu=native` (AVX-512 host) | 0.3 |
+| `column-sum` on int8, uint16, int32, the same loop per width, patched | 0.4, 0.4, 0.5 (pyarrow 0.7, 0.4, 0.4) |
 
 The three lab loops are ordinary Cinch tail recursion. Compiled, `lab-word`'s inner loop
 is SSE2 `paddq`, `pand` and `pandn` on two lanes with two accumulators: LLVM vectorised it,
@@ -72,7 +74,7 @@ masking included, with no hint. So against the table above:
 | Fixed trip counts, several accumulators | LLVM supplies them from a counted tail loop | `lab-word`'s disassembly |
 | Target CPU features | `--target-cpu=native` and `#[multiversion]` exist; at memory bandwidth they buy nothing on this kernel | `--target-cpu=native` timed against the baseline build |
 | Mapped memory without a copy | Yes: `Managed Mapping`, views into it | `arrow/mapped.cinch` |
-| Monomorphised generic kernels | Not tried: our kernel takes the width as a value and picks a loader once | |
+| Monomorphised generic kernels | Yes, by constant arguments: one loop takes the load kind as a value, each width calls it with a constant, and the compiler specialises a copy per width | `sum-words` and its `.sp` copies in the disassembly |
 
 ## What blocks it
 
@@ -119,8 +121,6 @@ agree, and the 91 gold cases pass.
 
 ## Not yet known
 
-- Whether the 8, 16 and 32-bit widths, which still take the closure loaders (3.2 ns a
-  value), get word kernels of their own or one generic kernel specialised per width.
 - Whether a generic kernel over element types can be written once and specialised, as
   arrow-rs's generics are, or needs one copy per width.
 - Whether a kernel that is not memory-bound (a filter writing a selection, a dictionary

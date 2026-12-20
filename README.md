@@ -280,12 +280,15 @@ goes on one machine (the VM, 4 cores) and one shape of data, against Arrow's own
 through pyarrow. `python3 infra/check.py bench` runs it: pyarrow writes 4 int64 columns of
 7,999,992 rows in 8 batches of 999,999 (each ending in a partial validity word), every
 tenth slot null, 248 MiB uncompressed; each side maps it, reads it in place and adds up
-every column, and the sums must agree. Cinch is built at `--opt-level 2`; times are
+every column, and the sums must agree. It then sums files of the same shape in int8,
+uint16 and int32, the kernel's narrower paths. Cinch is built at `--opt-level 2`; times are
 medians of 7 runs after a warm-up, page cache warm. 2026-12-20, ns per value:
 
 | side | what it does | pinned | patched |
 | --- | --- | ---: | ---: |
 | Cinch | sum, `column-sum`: the kernel, nulls masked | 7.9 | 0.3 |
+| Cinch | the kernel on int8, uint16, int32 columns | 12.7, 12.1, 8.6 | 0.4, 0.4, 0.5 |
+| pyarrow | the same three | 0.6, 0.4, 0.5 | 0.7, 0.4, 0.4 |
 | Cinch | sum through `arr-int`, slot by slot (`column-sum-slots`) | | 139 |
 | Cinch | sum the values buffers, one `rd-i64` each | | 51 |
 | Cinch | sum the values buffers, `buf-sum-i64` | | 0.4 |
@@ -295,13 +298,14 @@ Patched is cinch-arrow's compiler series, 0003, 0004, 0006 and 0007
 ([upstream/README.md](upstream/README.md)). Opening the file costs nothing on either side.
 What they show:
 
-- **The kernel runs at Arrow C++'s speed, which is memory bandwidth.** For int64 over a
-  mapping, `buf-sum-ints` sums each validity word's 64 slots as one straight-line block
-  of direct loads, which LLVM vectorises; the loop over words counts down a `Nat`, so it
-  terminates by proof, and a partial last word goes slot by slot. Building for the host
-  CPU (`--target-cpu=native`, AVX-512) changes nothing: the sum is already reading
-  memory as fast as it arrives. Narrower widths still take loaders as closures, at
-  3.2 ns. docs/performance-path.md has the full ladder.
+- **The kernel runs at Arrow C++'s speed, which is memory bandwidth.** Over a mapping,
+  `buf-sum-ints` sums each validity word's 64 slots as one straight-line block of direct
+  loads, which LLVM vectorises; the loop over words counts down a `Nat`, so it terminates
+  by proof, and a partial last word goes slot by slot. One generic loop serves every
+  width: each width calls it with a constant load kind, and the compiler makes a copy
+  per width. Building for the host CPU (`--target-cpu=native`, AVX-512) changes nothing:
+  the int64 sum is already reading memory as fast as it arrives. docs/performance-path.md
+  has the full ladder.
 - **Per-value accessors stay for reading a slot.** `arr-int` checks validity, bounds and
   width for each value and is 400 times the kernel.
 - **The pinned compiler links the standard library as an object LLVM cannot see into**,
