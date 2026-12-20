@@ -583,6 +583,26 @@ commit `19f6497a8f86`; "reference 02" is `reference/02-lexical-structure.md`, an
     makes it pass. *Cause:* not found; the proof's checked body seems to need the conversion
     to be instantiated by some other use in the program. *Alternative:* import a module that
     uses it. *Change:* resolve a proof's globals from the module that states it.
+29. **`Nat` arithmetic compiles to calls, so proofs over positions cost speed.** Multi-byte
+    bounds can be proved only over `Nat` (item 30), and every `Nat` `+`, `==` and `<=` is a
+    call to its type-class method (`data/nat.Add_Nat.+`, `Ord_Nat.<=.app` through a
+    dictionary): 20 to 25% of cinch-flatbuffers' reader under perf, and our patches 0001 and
+    0002, which inline machine prims, do not reach them. A reader on `Nat` positions with
+    plain return values took 1.27 s for a workload the `I64` reader runs in 0.93 s (0.53 s
+    with the patched compiler). A `Result` from every read costs more again: its heap
+    allocation and release were 36% of a 1.57 s run. *Change:* inline `Nat`'s small-value
+    fast path for the operators (upstream's aegraph lane flows prims through type classes,
+    which may be the route). *Here:* the reader stays on `I64`.
+30. **A bound on an `I64` position cannot be stated for a multi-byte load.**
+    `bytes-load-le32-at` demands `i + 4 <= bytes-len-i64 b`. Branch facts in `I64`
+    (`i <= wrapping-sub-i64 (bytes-len-i64 b) 4`, three spellings tried) do not discharge it,
+    and `case decide (i + 4 <= bytes-len-i64 b)` is refused: "runtime arithmetic needs an
+    actual checked mathematical implementation before it can appear in a dependent type or
+    refinement fact". The library's own callers convert to `Nat` (`nat-from-i64 off4 <= n -
+    4`), which item 29 prices. One-byte loads are fine: `if 0 <= i && i < bytes-len-i64 b`
+    discharges `bytes-get-u8-at`. *Change:* a checked addition on `I64` usable in a
+    `decide`, or the `-at` loads taking an `I64` end position (`i <= len - 4`) as their
+    precondition.
 
 ## Licence
 
