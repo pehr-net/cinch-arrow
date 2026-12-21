@@ -19,6 +19,13 @@ work, we expect that branch to land, and offer nothing that would compete with i
   is named with its cause as the next item. The workload is cinch-flatbuffers' reader
   bench: `python3 infra/run.py --bench --patched` there times the shipped reader on `I64`
   positions against one on `Nat` positions, 2M table reads each; both are proved in bounds.
+- **A speed gap that can be closed without weakening a proof is closed in the compiler,
+  not in every program.** Where today's compiler is fast only when the author restructures
+  code by hand (a branch per width so constant-argument clones fire, `if` in place of
+  `case decide`), and a compiler change can give the plainly written form the same speed
+  with the same proofs, that change is a patch here. A workaround a library documents is
+  paid again by every developer who writes the next loop; a patch is paid once. The hand
+  form stays only until the patch lands, and the patch is measured against it.
 - **Fetch upstream every few hours while working on a patch** (`python3 infra/upstream.py
   --watch`). Main merges dozens of compiler changes a day; a patch is checked against
   today's main, and against any branch doing the same work, before it is called ours to
