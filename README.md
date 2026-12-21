@@ -600,7 +600,10 @@ this one only once they reproduce on Stage 3.
     effect label has an unknown identity or region"); and a boundary named like a type,
     as ours was (`Foreign Codec`), is read as that type and refused as "a region identity
     cannot be used as a value type". The seed accepted our named form. *Here:*
-    `arrow/compress` declares `[IO r]`, the standard library's own form (`effect/clock`).
+    `arrow/compress` declares `[IO]`, the standard library's form for a foreign import that
+    names no boundary (`effect/clock`). `[IO r]`, which both compilers also accept, upstream
+    calls legacy, and it left upstream's compiler on 2026-12-21 (`df9366bb9`); Arrow and
+    FlatBuffers write `[IO]` throughout.
 18. **A comparison passed as a value once failed in lowering.** `opt-eq eq-i64 ...` in
     `arrow/integration` was refused by Stage 3's runtime lowering ("foreign call must
     supply every checked ABI argument: ... eq-i64"); wrapped as `(\x y -> eq-i64 x y)` it

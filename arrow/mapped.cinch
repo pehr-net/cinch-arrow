@@ -68,27 +68,27 @@ c-path p =
 
 -- | Map `size` bytes of the open descriptor `fd`, then close it either way:
 -- the mapping holds its own reference to the file.
-map-fd: I64 -> I64 -> [IO r] Result ArrowError Buf
+map-fd: I64 -> I64 -> [IO] Result ArrowError Buf
 map-fd fd size = do
   addr <- sys-mmap 0 size prot-read map-private fd 0
   closed <- sys-close fd
   if is-errno addr then Err (OsError "mmap" (wrapping-sub-i64 0 addr))
     else Ok (buf-mapped (managed-new (Mapping { maddr = addr, msize = size }) release) size)
 
-close-with: I64 -> ArrowError -> [IO r] Result ArrowError Buf
+close-with: I64 -> ArrowError -> [IO] Result ArrowError Buf
 close-with fd e = do
   closed <- sys-close fd
   Err e
 
 -- | The file's size, read from the descriptor itself, then the mapping. An
 -- empty file has nothing to map and is not an Arrow file.
-size-and-map: I64 -> [IO r] Result ArrowError Buf
+size-and-map: I64 -> [IO] Result ArrowError Buf
 size-and-map fd = do
   size <- sys-lseek fd 0 seek-end
   if is-errno size then close-with fd (OsError "lseek" (wrapping-sub-i64 0 size)) else if eq-i64 size 0 then close-with fd (Truncated 0) else map-fd fd size
 
 -- | The whole file at `path`, mapped, as one `Buf` that owns the mapping.
-map-file: Path -> [IO r] Result ArrowError Buf
+map-file: Path -> [IO] Result ArrowError Buf
 map-file path = do
   let name = c-path path
   fd <- sys-openat at-fdcwd (bytes-data name) (bit-or-i64 o-rdonly o-cloexec) 0

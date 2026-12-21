@@ -146,7 +146,7 @@ foreign import needs to the link, as the seed's `--native-object` does.
   Getting there took four changes to our code, each to the form upstream's own code uses
   (README friction 15 to 18): proved reads stay in the module that proves them, with
   checked readers exported instead; a conversion moves out of a `let`-bound lambda; the
-  codecs' foreign import declares `[IO r]`; two comparisons passed as values are wrapped.
+  codecs' foreign import declares `[IO]`; two comparisons passed as values are wrapped.
 - Speed, one run each on the VM, `--opt-level 2`, the bench of README "Speed": Stage 3's
   build sums the int64 file through the view kernel (`reader`) at 9.3 ns/slot, the seed's
   at 15.2; `bulk` 3.2 against 5.9, `sum` 8.7 against 7.9, the per-slot `slots` path 208

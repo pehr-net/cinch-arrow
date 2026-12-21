@@ -4,7 +4,7 @@
 -- The decompressors are Rust, `codecs/` beside this package (lz4_flex and
 -- ruzstd, both pure Rust), reached through one C-ABI function. This is the
 -- one module with foreign code, so its decoding carries `IO`, the effect the
--- standard library's own foreign imports declare (`[Foreign, IO]` and a named
+-- standard library's foreign imports declare when they name no boundary (`[Foreign, IO]` and a named
 -- `Foreign` boundary do not compile or do not cross a module on Stage 3), and a
 -- program importing it links the codecs' static library:
 --
@@ -41,7 +41,7 @@ export decode-scan, ipc-read-compressed, ipc-read-buf-compressed
 -- | cinch_arrow_decompress(codec, src, src_len, dst, dst_len): decode
 -- `src_len` bytes at `src` into exactly `dst_len` bytes at `dst`. Codec 0 is an
 -- LZ4 frame, 1 Zstandard. Returns 0, or a negative code (`codec-error`).
-foreign import ccall "cinch_arrow_decompress" raw-decompress: U32 -> I64 -> I64 -> I64 -> I64 -> [IO r] I64
+foreign import ccall "cinch_arrow_decompress" raw-decompress: U32 -> I64 -> I64 -> I64 -> I64 -> [IO] I64
 
 codec-code: Codec -> U32
 codec-code c = case c of
@@ -64,7 +64,7 @@ stored-as-is = wrapping-sub-i64 0 1
 -- | `src`, decoded by `codec` into a new buffer of exactly `n` bytes. The
 -- result also requires `owner` after the call, so the storage `src` is in is
 -- held until the call has returned.
-decompress: Codec -> Buf -> I64 -> [IO r] Result ArrowError Buf
+decompress: Codec -> Buf -> I64 -> [IO] Result ArrowError Buf
 decompress codec src n = do
   let held = buf-pinned src
   let (owner, start) = held
@@ -74,7 +74,7 @@ decompress codec src n = do
 
 -- | One buffer as stored, decoded: empty stays empty; otherwise its 8-byte
 -- length, then its data.
-decode-buf: Codec -> Buf -> [IO r] Result ArrowError Buf
+decode-buf: Codec -> Buf -> [IO] Result ArrowError Buf
 decode-buf codec b =
   if eq-i64 (buf-len b) 0 then Ok b
     else case rd-i64 b 0 of
@@ -86,7 +86,7 @@ decode-buf codec b =
             else if n < 0 then Err (Malformed "negative uncompressed buffer length")
             else decompress codec rest n
 
-decode-bufs: Codec -> List Buf -> List Buf -> [IO r] Result ArrowError (List Buf)
+decode-bufs: Codec -> List Buf -> List Buf -> [IO] Result ArrowError (List Buf)
 decode-bufs codec bufs acc = case bufs of
   Nil -> Ok (reverse acc)
   Cons b rest -> do
@@ -96,7 +96,7 @@ decode-bufs codec bufs acc = case bufs of
       Ok d -> decode-bufs codec rest (Cons d acc)
 
 -- | A body with its buffers decoded, now stored plain.
-decode-body: Body -> [IO r] Result ArrowError Body
+decode-body: Body -> [IO] Result ArrowError Body
 decode-body b = case b.bcodec of
   Plain -> Ok b
   _ -> do
@@ -105,7 +105,7 @@ decode-body b = case b.bcodec of
       Err e -> Err e
       Ok bufs -> Ok (Body { bversion = b.bversion, btable = b.btable, bcodec = Plain, bbufs = bufs })
 
-decode-bodies: List Body -> List Body -> [IO r] Result ArrowError (List Body)
+decode-bodies: List Body -> List Body -> [IO] Result ArrowError (List Body)
 decode-bodies bodies acc = case bodies of
   Nil -> Ok (reverse acc)
   Cons b rest -> do
@@ -114,7 +114,7 @@ decode-bodies bodies acc = case bodies of
       Err e -> Err e
       Ok d -> decode-bodies rest (Cons d acc)
 
-decode-dicts: List DictBody -> List DictBody -> [IO r] Result ArrowError (List DictBody)
+decode-dicts: List DictBody -> List DictBody -> [IO] Result ArrowError (List DictBody)
 decode-dicts dicts acc = case dicts of
   Nil -> Ok (reverse acc)
   Cons d rest -> do
@@ -124,7 +124,7 @@ decode-dicts dicts acc = case dicts of
       Ok body -> decode-dicts rest (Cons (DictBody { dkey = d.dkey, ddelta = d.ddelta, dbody = body }) acc)
 
 -- | Every body of the scan stored plain, ready for `ipc-assemble`.
-decode-scan: Scan -> [IO r] Result ArrowError Scan
+decode-scan: Scan -> [IO] Result ArrowError Scan
 decode-scan s = do
   dicts <- decode-dicts s.sdicts Nil
   batches <- decode-bodies s.sbatches Nil
@@ -134,7 +134,7 @@ decode-scan s = do
     (_, Err e) -> Err e
 
 -- | Read a file or a stream held in any `Buf`, compressed or not.
-ipc-read-buf-compressed: Buf -> [IO r] Result ArrowError Table
+ipc-read-buf-compressed: Buf -> [IO] Result ArrowError Table
 ipc-read-buf-compressed file = case ipc-scan-any file of
   Err e -> Err e
   Ok s -> do
@@ -144,5 +144,5 @@ ipc-read-buf-compressed file = case ipc-scan-any file of
       Ok plain -> ipc-assemble plain
 
 -- | Read a file held in memory, compressed or not.
-ipc-read-compressed: Bytes -> [IO r] Result ArrowError Table
+ipc-read-compressed: Bytes -> [IO] Result ArrowError Table
 ipc-read-compressed file = ipc-read-buf-compressed (buf-of file)

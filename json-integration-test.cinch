@@ -48,7 +48,7 @@ import text/parse (ParseOutcome, Parsed, Failed)
 
 data Args = { json: String, arrow: String, mode: String }
 
-say: String -> [IO r] Unit
+say: String -> [IO] Unit
 say s = ioWrite (string-to-bytes (string-concat s "\n"))
 
 -- | The text after `prefix` when `s` starts with it.
@@ -81,14 +81,14 @@ error-text e = case e of
   OsError call errno -> string-concat call (string-concat " failed, errno " (i64-text errno))
 
 -- | Report `e` and choose its exit status.
-fail-with: ArrowError -> [IO r] Int
+fail-with: ArrowError -> [IO] Int
 fail-with e = do
   _ <- say (error-text e)
   case e of
     Unsupported _ -> 3
     _ -> 2
 
-read-json: String -> [IO r] Result ArrowError Table
+read-json: String -> [IO] Result ArrowError Table
 read-json path = do
   raw <- fs-read (path-from-string path)
   case raw of
@@ -97,7 +97,7 @@ read-json path = do
       Failed _ -> Err (Malformed (string-concat "invalid JSON in " path))
       Parsed j _ -> json-table j
 
-json-to-arrow: Args -> [IO r] Int
+json-to-arrow: Args -> [IO] Int
 json-to-arrow a = do
   read <- read-json a.json
   case read of
@@ -110,14 +110,14 @@ json-to-arrow a = do
 
 -- | Both tables are read before comparing; the one from the Arrow file reads
 -- the mapping in place and unmaps it when dropped.
-compare-tables: Table -> Table -> [IO r] Int
+compare-tables: Table -> Table -> [IO] Int
 compare-tables expected got = case table-diff expected got of
   None -> 0
   Some d -> do
     _ <- say d
     1
 
-validate: Args -> [IO r] Int
+validate: Args -> [IO] Int
 validate a = do
   expected <- read-json a.json
   case expected of
@@ -213,7 +213,7 @@ sums-differ t k at =
               && eq-i64 (column-sum-reader t (k - 1)) (column-sum-slots t (k - 1)) then sums-differ t (k - 1) (wrapping-sub-i64 at 1)
     else Some (k - 1, wrapping-sub-i64 at 1)
 
-sums: Args -> [IO r] Int
+sums: Args -> [IO] Int
 sums a = do
   mapped <- map-file (path-from-string a.arrow)
   case mapped of
@@ -233,7 +233,7 @@ sums a = do
                            (string-concat ", slots " (i64-text (column-sum-slots t k)))))))))
             1
 
-run: Args -> [IO r] Int
+run: Args -> [IO] Int
 run a =
   if a.mode == "JSON_TO_ARROW" then json-to-arrow a
     else if a.mode == "VALIDATE" then validate a
@@ -242,7 +242,7 @@ run a =
       _ <- say (string-concat "unsupported mode: " a.mode)
       64
 
-main: [IO r] Int
+main: [IO] Int
 main = do
   words <- process-args
   case words of

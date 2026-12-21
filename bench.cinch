@@ -31,7 +31,7 @@ import data/result
 import data/string
 import effect/process
 
-say: String -> [IO r] Unit
+say: String -> [IO] Unit
 say s = ioWrite (string-to-bytes (string-concat s "\n"))
 
 -- | The sum of columns 0 .. k-1 by `f`, null slots counting as zero.
@@ -71,7 +71,7 @@ sum-arrays mode arrays acc = case arrays of
     sum-arrays mode rest (wrapping-add-i64 acc s)
 
 -- | Read the mapped file and add it up as `mode` says.
-report: String -> Result ArrowError Buf -> [IO r] Int
+report: String -> Result ArrowError Buf -> [IO] Int
 report mode mapped = case mapped of
   Err _ -> 2
   Ok file -> case ipc-read-buf file of
@@ -85,7 +85,7 @@ report mode mapped = case mapped of
       _ <- say (string-concat (i64-text (table-rows t)) (string-concat " " (i64-text total)))
       0
 
-main: [IO r] Int
+main: [IO] Int
 main = do
   words <- process-args
   case words of
