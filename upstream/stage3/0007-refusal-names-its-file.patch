@@ -19,7 +19,7 @@ still does; a line that already carries `(in ...)` is left alone.
 
 --- a/compiler/cinch/pipeline/cli.cinch
 +++ b/compiler/cinch/pipeline/cli.cinch
-@@ -45,13 +45,14 @@
+@@ -46,13 +46,14 @@ import cinch/document
  import data/bytes (bytes-compare, bytes-len)
  import data/bytes-builder (BytesBuilder, bb-with-capacity, bb-push-bytes, bb-finish)
  import data/hash-map (HashMap, hash-map-empty, hash-map-insert, hash-map-lookup)
@@ -37,7 +37,7 @@ still does; a line that already carries `(in ...)` is left alone.
  import text/parse (Bundle, Failed, ParseOutcome, Parsed, render-bundle)
  import text/show (int-to-string, nat-to-string)
  import text/string-builder (with-string-sink-file, sb-sink-push-str)
-@@ -89,7 +90,7 @@
+@@ -90,7 +91,7 @@ export pipeline-interface-failed, pipeline-ok, pipeline-parse-failed, pipeline-r
  export pipeline-write-failed, profile-tuning, provider-matches-profile, publish-object-client
  export StdinLine, EndOfInput, InvalidEncoding, InputLine
  export publish-object-client-tuned, read-stdin-line, rebuild-source-interface, recheck-indexed-overlays
@@ -46,7 +46,7 @@ still does; a line that already carries `(in ...)` is left alone.
  export replace-overlay-interface, report-target-refusal, retain-resolved-source, run-incremental-request-env
  export serialize-artifacts, serialize-artifacts-hashed, serialize-exported-hashed, serve-object-builds
  export serve-object-client, serve-object-client-tuned, serve-stream-client-tuned, serve-stream-loop
-@@ -243,6 +244,35 @@
+@@ -246,6 +247,35 @@ compile-source-profile-mode-tuned tuning inlining reclaim selection mode source
        Err e -> pipeline-read-failed
        Ok src -> after-parse-tuned tuning (effective-inlining tuning inlining) reclaim profile mode source src (parse-for-tuning tuning source src hash-map-empty) ir exe report
  
@@ -55,7 +55,7 @@ still does; a line that already carries `(in ...)` is left alone.
 +-- `-- source:` labels give, so the reader opens the line rather than
 +-- searching for it. A line that already names its file is kept as it is.
 +-- True when the refusal was rewritten.
-+label-refusal: forall r. String -> Path -> [IO r] Bool
++label-refusal: String -> Path -> [IO] Bool
 +label-refusal source ir = case fs-read (refusal-path ir) of
 +  Err e -> False
 +  Ok bytes -> case string-from-bytes bytes of
@@ -79,33 +79,33 @@ still does; a line that already carries `(in ...)` is left alone.
 +  [] -> False
 +  chars -> all is-ascii-digit chars
 +
- compile-source-with-manifest: forall r. Bool -> Bool -> String -> String -> Path -> Path -> Path -> [IO r] Int
+ compile-source-with-manifest: Bool -> Bool -> String -> String -> Path -> Path -> Path -> [IO] Int
  compile-source-with-manifest inlining reclaim manifest source ir exe report = compile-source-with-manifest-mode-at inlining reclaim None CompileAndRun manifest source ir exe report
  
 --- a/compiler/programs/Run.Pipeline.cinch
 +++ b/compiler/programs/Run.Pipeline.cinch
-@@ -23,7 +23,7 @@
+@@ -23,7 +23,7 @@ import cinch/epoch (compiler-epoch)
  import cinch/driver (read-argv)
  import cinch/report (render-diagnostic)
  import cinch/parallel (CompileStrategy, Latency, Throughput, Release, CompileTuning, tuning-with-proof-cache, parse-compile-strategy, parse-nat-word, apply-worker-budget)
--import cinch/pipeline/cli (PipelineMode, TypesOnly, CheckOnly, BodiesOnly, EmitCore, IrOnly, EmitOnly, EmitWithInterfaces, InterfacesOnly, ObjectOnly, CompileOnly, CompileAndRun, compile-source-profile-mode-tuned, compile-manifest-profile-mode-tuned, compile-source-with-object, compile-source-with-object-interfaces, four-words, pipeline-bad-args)
-+import cinch/pipeline/cli (label-refusal, PipelineMode, TypesOnly, CheckOnly, BodiesOnly, EmitCore, IrOnly, EmitOnly, EmitWithInterfaces, InterfacesOnly, ObjectOnly, CompileOnly, CompileAndRun, compile-source-profile-mode-tuned, compile-manifest-profile-mode-tuned, compile-source-with-object, compile-source-with-object-interfaces, four-words, pipeline-bad-args)
+-import cinch/pipeline/cli (PipelineMode, TypesOnly, CheckOnly, BodiesOnly, EmitCore, EmitCoreAt, IrOnly, EmitOnly, EmitWithInterfaces, InterfacesOnly, ObjectOnly, CompileOnly, CompileAndRun, compile-source-profile-mode-tuned, compile-manifest-profile-mode-tuned, compile-source-with-object, compile-source-with-object-interfaces, four-words, pipeline-bad-args)
++import cinch/pipeline/cli (label-refusal, PipelineMode, TypesOnly, CheckOnly, BodiesOnly, EmitCore, EmitCoreAt, IrOnly, EmitOnly, EmitWithInterfaces, InterfacesOnly, ObjectOnly, CompileOnly, CompileAndRun, compile-source-profile-mode-tuned, compile-manifest-profile-mode-tuned, compile-source-with-object, compile-source-with-object-interfaces, four-words, pipeline-bad-args)
  import cinch/pipeline (compile-source-library-object)
- import cinch/pipeline/cli (ServeIr, ServeStream, ServeObject, compile-object-profile-mode-tuned, compile-object-lss-stats-tuned, compile-source-lss-stats-tuned, report-target-refusal)
+ import cinch/pipeline/cli (ServeIr, ServeStream, ServeObject, compile-object-profile-mode-tuned, compile-project-object-ir-tuned, compile-object-lss-stats-tuned, compile-source-lss-stats-tuned, report-target-refusal)
  import cinch/pipeline/serve-object (serve-object-worker-tuned)
-@@ -1003,8 +1003,15 @@
+@@ -1096,8 +1096,15 @@ run-selected tuning mode manifest object-config wanted debug reclaim inlining ls
      None -> bad-args-with bad-args-msg
      Some (source, ir, exe, report) -> run-source tuning mode manifest object-config wanted debug reclaim inlining lss-stats source ir exe report
  
 +-- | A compile of `source`, whose refusal names `source` on each line.
- run-source: CompileTuning -> PipelineMode -> Option String -> Option String -> Result String TargetProfile -> Bool -> Bool -> Bool -> Bool -> String -> String -> String -> String -> [IO r, MVar] Int
+ run-source: CompileTuning -> PipelineMode -> Option String -> Option String -> Result String TargetProfile -> Bool -> Bool -> Bool -> Bool -> String -> String -> String -> String -> [IO] Int
 -run-source tuning mode manifest object-config wanted debug reclaim inlining lss-stats source ir exe report = case object-config of
 +run-source tuning mode manifest object-config wanted debug reclaim inlining lss-stats source ir exe report = do
 +  code <- run-source-unlabelled tuning mode manifest object-config wanted debug reclaim inlining lss-stats source ir exe report
 +  _ <- label-refusal source (path-from-string ir)
 +  code
 +
-+run-source-unlabelled: CompileTuning -> PipelineMode -> Option String -> Option String -> Result String TargetProfile -> Bool -> Bool -> Bool -> Bool -> String -> String -> String -> String -> [IO r, MVar] Int
++run-source-unlabelled: CompileTuning -> PipelineMode -> Option String -> Option String -> Result String TargetProfile -> Bool -> Bool -> Bool -> Bool -> String -> String -> String -> String -> [IO] Int
 +run-source-unlabelled tuning mode manifest object-config wanted debug reclaim inlining lss-stats source ir exe report = case object-config of
    Some configuration -> case (mode, manifest) of
      (IrOnly, Some file) ->

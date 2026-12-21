@@ -48,12 +48,16 @@ work, we expect that branch to land, and offer nothing that would compete with i
 ## Stage 3 compiler (`stage3/`)
 
 Patches to the self-hosted compiler (`compiler/`) and its build crate
-(`tools/cinch-bootstrap`), against main `f62aebdfa` (2026-12-21), built with
+(`tools/cinch-bootstrap`), against main `afc1a8f94` (2026-12-21), built with
 `python3 infra/stage3.py build --patched` (applies `stage3/*.patch` in order, in
 `work/cinch-stage3-up`, and stops at one that does not apply) and used with
-`infra/stage3.py program --patched` (whose driver links the patched crate). With all eight
-applied, Stages 2 and 3 build identically, and cinch-flatbuffers' suite passes on Stage 3:
-51 passed, 0 failed, as on the seed. No upstream branch touches these spots (0001 and 0002
+`infra/stage3.py program --patched` (whose driver links the patched crate).
+
+**Each patch is one change for one reason, and stands alone.** No two touch the same file;
+each applies by itself to main and in order (`git apply --check`, 2026-12-21). Where one
+patch's evidence needs another's, the row says so: 0009's region case needs 0003, its plain
+case does not. A patch that does two things is split, and a fix found while writing one is
+its own patch. No upstream branch touches these spots (0001 and 0002
 checked 2026-12-20 over the 80 most recent). The number 0005 is unused (its first form is in
 `superseded/`). `held/0010` is the export half of friction 9's fifth gap, not applied: alone
 it moves the refusal from the exporting module to every module that imports it. Arrow needs none of it: with 0001 to 0009, `main.cinch` runs and the
