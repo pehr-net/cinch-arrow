@@ -23,3 +23,19 @@ and `-j 3`, in the build sandbox (no network) on the VM (4 cores, 7.9 GB). Main 
 36 minutes from a cold cache; the Stage 3 binary is 28.6 MB. The peak is the Rust build of
 the seed, within 1 GB of the VM's memory; the self-hosted stages stay under 2 GB each. Not
 yet run: `bootstrap.sh check`, which also requires Stages 2 and 3 to agree byte for byte.
+
+## First use
+
+- The binary prints nothing and exits 1 for `--help` and with no arguments, as
+  `tooling/nightly-release.md` says it does; its forms are in `compiler/README.md`.
+- It needs the standard library's compiled interfaces named on every call:
+  `--interfaces build/bootstrap/stage3/base.cpk`, and for `build`, `--objects
+  base-objects.json`, `--clang` and the runtime archive. With them, a program importing
+  `data/core` builds in 1.7 s at 220 MB and runs.
+- It compiles one source file. A program's own modules (`arrow/buf` and the rest) are
+  not looked for beside it: each needs its interfaces emitted (`--emit-interfaces` or
+  `--emit-object`) and listed in a manifest, which is what upstream's `module_build` does
+  for the compiler's own modules. We have not yet driven that for our tree.
+- `arrow/buf.cinch` alone is refused: every proved view's precondition calls a
+  region-polymorphic function, which Stage 3 mis-sorts (README friction item 9, reduced
+  to five lines; the seed accepts it).

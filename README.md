@@ -438,6 +438,32 @@ this one only once they reproduce on Stage 3.
     `I64` position for a multi-byte load (item 30). *Change:* a short section in reference
     05 on choosing a position type, with the cost and the bound idiom for each.
     (Seed log item 39.)
+8. **No page says what a machine needs to build Stage 3.** `tooling/README.md` gives
+    `CINCH_HEAP_LIMIT=2G tooling/bootstrap.sh check -j 2` as an example and nothing else:
+    no minimum memory, cores or time. On our VM (4 cores, 7.9 GB, `-j 3`) a cold build of
+    main `d7a1b47e4` took 36 minutes, and its peak was 6.9 GB, in stage 0, the cargo
+    build of the Rust seed, within 1 GB of the machine; the self-hosted stages peaked at
+    3.2, 2.0 and 1.9 GB. *Change:* state a minimum (8 GB is the floor these figures
+    suggest, 12 GB comfortable) and the time to expect, beside the build command.
+9. **A precondition that calls a region-polymorphic function is refused as ill-sorted.**
+    Five lines reproduce it:
+
+    ```
+    data Box (s: Region) = { count: I64 }
+    len: forall {s: Region}. Box s -> I64
+    len b = b.count
+    get: forall {s: Region}. (0 <= i, i < len b) => (b: Box s) -> (i: I64) -> I64
+    get b i = i
+    ```
+
+    Stage 3 reports "type mismatch: expected Int, found I64" at `len b`, then "ill-sorted
+    proof predicate"; the seed accepts it. With `Box` not indexed by a region, or with the
+    bound a plain `I64` argument, Stage 3 accepts it too, so the region instantiation
+    inside a proof predicate is what goes wrong: the call's result seems to be read at the
+    default `Int` sort. Every proved view in `arrow/buf.cinch` has this shape (the bound is
+    `int-slots-len rd` on an `IntSlots s`), so none of them checks on Stage 3.
+    *Change:* instantiate the region before sorting the predicate; until then the
+    reduction above is the report.
 
 ### To recheck on Stage 3
 
