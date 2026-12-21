@@ -514,8 +514,14 @@ this one only once they reproduce on Stage 3.
     the position can always be found, but no line reads `lib/bump.cinch:6:14`, the form
     editors and terminals make into a link. Two later phases lose the position: the
     object pass's refusal (friction 11) has none, and the closure refusal is pinned at
-    `1:1`. *Alternative:* put the source path in the diagnostic's first field, as the
-    seed does, and carry the declaration's span into the closure and object refusals.
+    `1:1`. An exact `path:line:col` matters most to an AI agent working the code: with it,
+    the agent opens one line; without it, it searches a large tree for a short string,
+    which costs time and can land on the wrong match (a module name such as `lib/bump`
+    can be a file or a directory, and `bootstrap.check` is not a place at all). The same
+    holds for a message that refers to documentation: patch 0004 names the reference
+    file and its anchor, not a section to look for. *Alternative:* put the source path
+    in the diagnostic's first field, as the seed does, and carry the declaration's span
+    into the closure and object refusals.
 
 ### To recheck on Stage 3
 
