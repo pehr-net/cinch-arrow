@@ -5,6 +5,20 @@ building an Arrow implementation in Cinch taught us. Nothing here has been sent:
 goes upstream only when Pehr decides to send it, and the reason it would be valued upstream
 is written beside it, because a finished patch is not by itself a reason.
 
+**The compiler patches are parked** (Pehr, 2026-12-20) in `parked-seed/`. Each changes the
+Rust seed (`seed/`, Stage 0), which bootstraps Cinch; the compiler users install is Stage
+3, written in Cinch (`compiler/`), with an optimiser of its own. Every speed figure below
+was measured on the seed. Performance work starts again from an evaluation on Stage 3
+([docs/stage3-evaluation.md](../docs/stage3-evaluation.md)); a parked patch returns only
+where Stage 3 shows the same gap, then changed where Stage 3 has it.
+`parked-seed/compiler/0008-*` and `0009-*` (a literal reaching a callback through a join
+point; no literal clone of a parameter the recursion changes) were built and measured on
+main only and never entered the table below. `infra/upstream.py` still applies
+`upstream/compiler/`, now empty, and the documentation patches.
+
+- **A compiler patch states which compiler it changes, and is measured on Stage 3.** A
+  speed gap is real for users only where the compiler they install has it.
+
 **Every item is held** (Pehr, 2026-12-20). Where a branch upstream already does the same
 work, we expect that branch to land, and offer nothing that would compete with it.
 

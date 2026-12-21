@@ -306,6 +306,11 @@ differently from a direct parse. The gold values have three decimals and stay be
 
 ## Speed
 
+Every figure in this section was measured with the Rust seed compiler (Stage 0), patched
+or pinned. Users install Stage 3, the compiler written in Cinch; its evaluation is
+[docs/stage3-evaluation.md](docs/stage3-evaluation.md), and these figures stand until it
+replaces them.
+
 Reconnaissance: nothing is chosen on these numbers. They say where a Cinch reader's time
 goes on one machine (the VM, 4 cores) and one shape of data, against Arrow's own C++
 through pyarrow. `python3 infra/check.py bench` runs it: pyarrow writes 4 int64 columns of
