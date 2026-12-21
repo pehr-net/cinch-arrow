@@ -108,13 +108,14 @@ pinned compiler, and the patched chapters' examples otherwise behave as before (
 | --- | --- | --- |
 | `docs/0001-*` | 13 | `#[diverges]` comes off four foreign-import examples in reference 15, which the compiler refuses verbatim; reference 23's table names functions only |
 | `docs/0002-*` | 17 | Reference 15: Rust code links as a shared library; a static one clashes with the runtime's allocator symbols |
-| `docs/0003-*` | 6, 7, 8 | Reference 02: `try` and `catch` in the keyword table; what a contextual keyword at a line's start does; how to read a keyword reported as a token |
+| `docs/0003-*` | 13 (Stage 3) | Reference 02 against main `f62aebdfa`: the keyword table as the shared lexer reads it (`try`, `catch` in; `to`, `target` are names), the message a reserved name gives (with `stage3/0004`), and the retired words that cannot start a definition (with `stage3/0006`). Supersedes the seed-era 0003, now in `superseded/` |
 | `docs/0004-*` | 14 | Reference 09: the three types `main` accepts, and the spelling with two effects |
 | `docs/0005-*` | 11 | Reference 06: a branch fact attaches to a variable, not a projection, with a running example |
 | `docs/0006-*` | 5 | Reference 07: without a manifest, the source root is the entry file's directory |
 | `docs/0007-*` | 12 | Reference 08: a section on termination of executable recursion, its five rules, two running examples |
 | `docs/0008-*` | 15 | `Effect.Process`: `process-args` is a value, bound with `<-`, not called with `()` |
 | `docs/0009-*` | 16 | `Data.String`: which argument of `string-substring-index` is the needle |
+| `docs/0010-*` | 13 (Stage 3) | Learn 03, where a reader first writes definitions: why keywords are reserved wherever a name stands (no `def`), which ordinary words are among them, a link to the table, the message; learn 00 tells Haskell readers the reserved set is larger. Quotes `stage3/0004`'s message |
 
 ## Not patched
 

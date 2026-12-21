@@ -507,6 +507,15 @@ this one only once they reproduce on Stage 3.
     binding (reference/02, Identifiers and keywords)" at the token's line and column, in
     both the seed's and Stage 3's parsers; until then, the reference's keyword section
     could quote the messages each compiler gives, so a search for the message finds it.
+14. **A Stage 3 diagnostic gives the phase where the file name goes.** The seed writes
+    `cinch: main.cinch: 3:3: ...`; Stage 3 writes `bootstrap.check:6:14: type mismatch ...`.
+    In a multi-module build, upstream's build crate prefixes a library module's errors
+    with the module (`lib/bump:`) and an entry's with "the entry did not compile", so
+    the position can always be found, but no line reads `lib/bump.cinch:6:14`, the form
+    editors and terminals make into a link. Two later phases lose the position: the
+    object pass's refusal (friction 11) has none, and the closure refusal is pinned at
+    `1:1`. *Alternative:* put the source path in the diagnostic's first field, as the
+    seed does, and carry the declaration's span into the closure and object refusals.
 
 ### To recheck on Stage 3
 
