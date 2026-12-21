@@ -616,6 +616,18 @@ this one only once they reproduce on Stage 3.
     instance resolution failed: no instance for Add I64". `wrapping-add-i64` is the form
     that compiles.
 
+21. **A program built of modules calls the standard library's primitives out of line.**
+    Stage 3 compiles one module at a time, and each call into the prebuilt library object,
+    `wrapping-add-i64` included, stays an external call: Arrow's proved column sum ran at
+    9.3 ns a slot against pyarrow's 0.4, with 344 calls into `prim/machine` in the
+    executable. Upstream gives its own optimised build the library's scalar implementations
+    as bitcode at each call site (`CINCH_SCALAR_IMPORTS=1`, since `1f5110689`), but only
+    through a constructor a program's build cannot reach. *Patch:* `upstream/stage3/0011`,
+    `Base::import_scalars`; `cinch-project` uses it at `--opt` 1 or more. With it the same
+    sum runs at 0.5 ns a slot. Calls between a program's own modules stay out of line;
+    `--clang-flag -flto=thin` with `--link -flto=thin --link -fuse-ld=lld --link -no-pie`
+    links them with ThinLTO, which took cinch-flatbuffers' reader bench from 0.17 to 0.13 s.
+
 ### To recheck on Stage 3
 
 What the seed's parser and checker accepted or reported, which Stage 3 decides with its

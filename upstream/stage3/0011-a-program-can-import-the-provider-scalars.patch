@@ -1,0 +1,65 @@
+Subject: [PATCH] A program's build can import the provider's scalars
+
+Since 1f5110689, an optimised bootstrap build can give LLVM the library
+provider's scalar implementations at each call site
+(`CINCH_SCALAR_IMPORTS=1`, `Base::with_scalar_imports`), so a primitive
+such as `wrapping-add-i64`, or a one-block wrapper of one, inlines into
+the module that calls it while the library object still provides the
+symbol. That constructor takes a `ProviderInfo` and is `pub(crate)`, so
+a program built through `module_build::run_pass` from a stage
+directory (`Base::from_files`, the form upstream's own tests use) cannot
+have it: every such call stays an external call into the prebuilt
+library object.
+
+`Base::import_scalars` gives a base made by `from_files` the same
+imports. It reads the `library.ll` beside the base object and refuses it
+unless its content hash is the `ir_content_hash` the interface package
+records, the check `library_ir_bytes` makes for a provider; the bitcode
+is built by the same code (`Imports::from_ir`, split out of
+`Imports::build`), and reaches the object cache's key the same way. A
+caller opts in; nothing changes for a base that does not.
+
+Measured on an Arrow reader built at -O2 through `run_pass` on Stage 3:
+the column sum over 32M int64 slots goes from 0.31 s to 0.02 s (pyarrow,
+Arrow C++: 0.012 s), and the calls into `prim/machine` left in the
+executable from 344 to 3. Every sum is unchanged, and the program's
+integration suite passes as before (91 of 91 gold files).
+--- a/tools/cinch-bootstrap/src/module_build/scalars.rs
++++ b/tools/cinch-bootstrap/src/module_build/scalars.rs
+@@ -42,11 +42,34 @@ impl Base {
+     }
+ }
+ 
++impl Base {
++    /// This base with the provider's scalar implementations given to LLVM at
++    /// each call site of an optimised build, as `with_scalar_imports` gives a
++    /// provider's. They come from the `library.ll` beside the base object,
++    /// which must be the IR the interface package records; unchanged when the
++    /// library defines none.
++    pub fn import_scalars(mut self, clang: &str) -> Result<Self, String> {
++        let path = sys::resolve_path(&self.object.with_file_name("library.ll"));
++        let bytes = io(fs::read(&path))?;
++        if self.manifest.get_str("ir_content_hash")
++            != Some(crate::bootstrap_interfaces::content_hash(&bytes).as_str())
++        {
++            return Err(format!("{} is not the IR of the base's interfaces", path.display()));
++        }
++        self.scalar_imports = Imports::from_ir(&self.target, &bytes, clang)?.map(Arc::new);
++        Ok(self)
++    }
++}
++
+ impl Imports {
+     fn build(provider: &bootstrap::ProviderInfo, clang: &str) -> Result<Option<Self>, String> {
+         let target = text(field(&provider.configuration, "target")?)?;
+         let (_, bytes) = crate::base_artifact::library_ir_bytes(provider)?;
+-        let ir = std::str::from_utf8(&bytes).map_err(|e| e.to_string())?;
++        Self::from_ir(target, &bytes, clang)
++    }
++
++    fn from_ir(target: &str, bytes: &[u8], clang: &str) -> Result<Option<Self>, String> {
++        let ir = std::str::from_utf8(bytes).map_err(|e| e.to_string())?;
+         let source = scalar_definitions(ir);
+         if source.is_empty() {
+             return Ok(None);
+ 
