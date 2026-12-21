@@ -462,21 +462,34 @@ this one only once they reproduce on Stage 3.
     inside a proof predicate is what goes wrong: the call's result seems to be read at the
     default `Int` sort. Every proved view in `arrow/buf.cinch` has this shape (the bound is
     `int-slots-len rd` on an `IntSlots s`), so none of them checks on Stage 3.
-    It is four gaps in a row, found one at a time on main `f62aebdfa`:
+    It is six gaps in a row, found one at a time on main `f62aebdfa`:
     a. A call's `I64` result is converted at the predicate's `Int` sort and refused (this
-       message). `upstream/held/0003` converts it at its own type and promotes it.
-    b. The checker then turns the precondition into solver arithmetic, which has no
-       reading for an applied function ("function precondition has no checked argument
-       scope"). `upstream/held/0005` reads it as an uninterpreted call.
-    c. The scheme closure check then refuses the call as "an index is out of scope", at
-       `1:1`: a global function inside an index term is admitted only for `Bisim`. The
-       non-region call passes because it takes another form (`fn:len b`), so 0003 and
-       0005 should produce that form instead. Not yet done.
+       message), because the signature reader declines an arrow under `forall`.
+    b. Converted some other way, the call meets solver arithmetic with no reading for an
+       applied function, and
+    c. the scheme closure check, which admits a global inside an index only for `Bisim`.
+       The plain arrow avoids both by becoming an opaque application, `fn:len b`.
+       *Patch:* `upstream/stage3/0003` gives the quantified signature the same form, which
+       settles a to c: the declaration checks.
     d. Independent of regions: `if 2 < len b then get b 2` is refused whenever `len`
-       returns `I64`, though the seed accepts it, and Stage 3 accepts it when `len`
-       returns `Int` or the bound is a plain `I64` variable. The guard is read, but an
-       `I64` comparison over a call's result gives no fact. `arrow/buf.cinch:626` (`int-slot`)
-       is this shape. Not yet located in the checker.
+       returns `I64`, though the seed accepts it. The guard's reader admits a call only
+       through a strictness check that needs the function's retained source, which type
+       inference does not have, and whose scheme must equal the use's, which a region
+       instantiation never does. *Patch:* `upstream/stage3/0009` reads a pure call to a
+       defined value as the precondition's `fn:` application (a branch runs only after
+       the call returned, and the reading is identity, never the body).
+    e. A module exporting such a function is refused at export ("missing defining
+       nominal contract: fn:lib/box.len"), on stock Stage 3 too, region or not: the
+       exporter takes the `fn:` head for a type. `upstream/held/0010` skips it.
+    f. With e passed, every module that imports the signature is refused: "resolved
+       predicate needs checked mathematical operands", at a column of the imported
+       signature, pinned to line 1 of the importer's file. A predicate may call only a
+       *measure*, which an interface exports with its body for the client to unfold;
+       an opaque `I64` call has no such body. Accepting it needs an interface entry for
+       a function referenced by identity alone, through export, the loader's validation
+       and the predicate qualifier: a format decision for upstream, not a small patch.
+       Not done. `arrow/buf` exports its proved views to `arrow/array`, so this is what
+       now stops Arrow on Stage 3.
     The unproven-precondition message names the obligation and the call's position, but
     not whose precondition it is or where it is declared.
     *Change:* instantiate the region before sorting the predicate; until then the
