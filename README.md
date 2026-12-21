@@ -137,6 +137,10 @@ continuation a view of one array's slots (`IntSlots s`, `FloatSlots s`, `BoolSlo
   `str-start-at` and the rest take `(0 <= i, i < int-slots-len rd)` and so on as
   preconditions, discharged by an `if` at the call; a read without one is refused at
   compile time. Positions are `I64`, so the proof costs no `Nat` arithmetic.
+- **A read at a chosen width is proved to be at the view's width.** `int-slot-kind-at`
+  takes `kd == int-slots-kind rd`, since a wider kind would read past the buffer the view
+  checked; a loop that carries the kind takes the same precondition, and the branch that
+  picks the literal discharges it. The int8 branch passing the int64 kind is refused.
 - **A string's bytes are proved inside the data, not inside the string.** Offsets are
   the file's data, so `str-byte-at` takes `j < str-data-len rd`: a malformed offset
   reads the wrong bytes of the buffer, never outside it.
@@ -338,10 +342,13 @@ What they show:
   `arr-int` enters the mapping on every read (an effect handler) and builds a closure, a
   copy of the mapping record, a `Result` and an `Option` for each answer: a profile puts
   70% of its 134 ns in allocation and reference counting and 15% in the handler. A view
-  enters an array's mappings once and reads plain values: 1.2 ns a slot on every integer
-  width. The width is chosen on each read (a jump table, about 0.3 ns of it; a loop
-  hard-wired to int64 runs 0.7), and generic code cannot shed it: a width class is passed
-  as a dictionary at run time (friction item 40). See "Views" under Design choices.
+  enters an array's mappings once and reads plain values: 0.7 to 0.9 ns a slot, against
+  pyarrow's 0.4 to 0.7. The width is chosen once per array, not per slot:
+  `sum-int-view` branches on `int-slots-kind` and passes each branch's literal kind to
+  the loop, the compiler makes one copy of the loop per width, and
+  `int-slot-kind-at` requires the kind proved equal to the view's, which the branch
+  supplies. Chosen per read it cost 1.2 ns. A width class instead is passed as a
+  dictionary at run time (friction item 40). See "Views" under Design choices.
 - **The pinned compiler links the standard library as an object LLVM cannot see into**,
   so every standard-library operation stays a call (friction item 20); patch 0006 lowers
   it with the program at `--opt-level 2`.
@@ -730,11 +737,17 @@ commit `19f6497a8f86`; "reference 02" is `reference/02-lexical-structure.md`, an
     through the dictionary on every read: six indirect calls in the loop, slower than a
     jump table on a width code. The dictionary is a constant at each of the call sites that
     picks it, but a function passed into a continuation is not specialised per constant
-    or per dictionary, so the loop arrow-rs would monomorphise exists once. Reference 12
-    lists `dictionary-specialize` without saying it stops at a continuation. *Change:*
-    specialise a known lambda per constant argument or static dictionary it is called
-    with, as the simplifier does for direct calls (`.sp` clones); until then, say in
-    reference 12 where dictionary specialisation reaches.
+    or per dictionary, so the loop arrow-rs would monomorphise exists once. Neither does
+    LLVM split it, at `-O3` or with the view's fields passed as plain arguments: it keeps
+    the seven-way switch in the loop. What works is a literal at a direct call: branch on
+    the width once and call the loop with the branch's constant, and the simplifier's
+    `.sp` clones make one loop per width (`sum-int-view`, 0.7 to 0.9 ns against 1.2).
+    Reference 12 lists `dictionary-specialize` without saying it stops at a
+    continuation, and says nothing of constant-argument clones. *Change:* document the
+    constant-argument clones as the way to monomorphise, and where dictionary
+    specialisation reaches; specialising a known lambda per constant or static
+    dictionary would let a library offer the dispatch once instead of each loop writing
+    its seven branches.
 41. **Two parse errors that name the wrong thing.** `data W64 = W64`, a type with one
     nullary constructor, gives "expected `{` starting the record fields": `=` starts a
     record, and the form is `data W64 | W64`. A parameter named `data` gives "expected `=`,

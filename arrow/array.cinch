@@ -857,17 +857,33 @@ with-str-array a k = case a.kind of
 -- gives no reader.
 column-sum-reader: Table -> Nat -> I64
 column-sum-reader t col = sum-batches (\a -> with-int-array a (\r -> case r of
-  Some s -> sum-int-slots s (nat-of a.len) 0 0
+  Some s -> sum-int-view s
   None -> sum-ints a (nat-of a.len) 0 0)) t col
 
--- | Slots `i` onward, `k` of them, of a view: each read proves its slot in range.
+-- | The sum of a view's valid slots. The width is chosen once: each branch passes its
+-- literal kind to the loop, which the compiler specialises per width, and the branch
+-- proves the literal is the view's kind.
+sum-int-view: forall {s: Region}. IntSlots s -> I64
+sum-int-view rd =
+  let n = nat-of (int-slots-len rd) in
+  if 0 == int-slots-kind rd then sum-int-slots rd 0 n 0 0
+    else if 1 == int-slots-kind rd then sum-int-slots rd 1 n 0 0
+    else if 2 == int-slots-kind rd then sum-int-slots rd 2 n 0 0
+    else if 3 == int-slots-kind rd then sum-int-slots rd 3 n 0 0
+    else if 4 == int-slots-kind rd then sum-int-slots rd 4 n 0 0
+    else if 5 == int-slots-kind rd then sum-int-slots rd 5 n 0 0
+    else if 6 == int-slots-kind rd then sum-int-slots rd 6 n 0 0
+    else 0
+
+-- | Slots `i` onward, `k` of them, of a view read as kind `kd`: each read proves its
+-- slot in range and its kind the view's.
 #[decreases(k)]
-sum-int-slots: forall {s: Region}. IntSlots s -> Nat -> I64 -> I64 -> I64
-sum-int-slots rd k i acc =
+sum-int-slots: forall {s: Region}. (kd == int-slots-kind rd) => (rd: IntSlots s) -> (kd: I64) -> Nat -> I64 -> I64 -> I64
+sum-int-slots rd kd k i acc =
   if k == 0 then acc
     else
-      let v = if 0 <= i && i < int-slots-len rd then (if int-valid-at rd i then int-slot-at rd i else 0) else 0 in
-      sum-int-slots rd (k - 1) (wrapping-add-i64 i 1) (wrapping-add-i64 acc v)
+      let v = if 0 <= i && i < int-slots-len rd then (if int-valid-at rd i then int-slot-kind-at rd kd i else 0) else 0 in
+      sum-int-slots rd kd (k - 1) (wrapping-add-i64 i 1) (wrapping-add-i64 acc v)
 
 sum-batches: (ArrowArray -> I64) -> Table -> Nat -> I64
 sum-batches f t col =
