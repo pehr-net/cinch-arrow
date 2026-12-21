@@ -1,0 +1,30 @@
+Subject: [PATCH] Refuse `target rewrite`, not every declaration that starts with `target`
+
+`target` is not a reserved word: the lexer reads it as a name. The
+retired-form check refused any declaration starting with it, with a
+message about a form the program does not use:
+
+    target: Int -> Int     the parser cannot model this declaration:
+    target v = v           `target rewrite` is retired: put `#[rewrite]`
+                           on the equality lemma
+
+The refusal now needs the two words its message names, as the
+`implicit instance` refusal beside it does. `target rewrite ...` is
+refused as before; a function named `target` is a function.
+
+--- a/compiler/cinch/parse/retired.cinch
++++ b/compiler/cinch/parse/retired.cinch
+@@ -63,7 +63,12 @@
+   else if w == "macro" then Some (MkRetired sp "`macro` is retired: use `meta` declarations and `quote-*` templates")
+   else if w == "generate" then Some (MkRetired sp "`generate` is retired: use `meta rule` with `insert compiler/...`")
+   else if w == "rewrite" then Some (MkRetired sp "`rewrite` is retired: put `#[rewrite]` on the equality lemma")
+-  else if w == "target" then Some (MkRetired sp "`target rewrite` is retired: put `#[rewrite]` on the equality lemma")
++  else if w == "target" then
++    (case rest of
++      n : more -> (case lt-token n of
++        TVar v | v == "rewrite" -> Some (MkRetired sp "`target rewrite` is retired: put `#[rewrite]` on the equality lemma")
++        other -> None)
++      [] -> None)
+   else if w == "when" then Some (MkRetired sp "`when` is retired: write `#[when(<condition>)]` on the declaration")
+   else if w == "upgrade" then Some (MkRetired sp "`upgrade` is retired: write `#[hotpatch(...)]` on the declaration")
+   else if w == "contract" then Some (MkRetired sp "`contract` is retired: write `#[invariant]`, `#[liveness]`, `#[deadlock-free]` or `#[measure]`")

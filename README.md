@@ -462,6 +462,23 @@ this one only once they reproduce on Stage 3.
     inside a proof predicate is what goes wrong: the call's result seems to be read at the
     default `Int` sort. Every proved view in `arrow/buf.cinch` has this shape (the bound is
     `int-slots-len rd` on an `IntSlots s`), so none of them checks on Stage 3.
+    It is four gaps in a row, found one at a time on main `f62aebdfa`:
+    a. A call's `I64` result is converted at the predicate's `Int` sort and refused (this
+       message). `upstream/held/0003` converts it at its own type and promotes it.
+    b. The checker then turns the precondition into solver arithmetic, which has no
+       reading for an applied function ("function precondition has no checked argument
+       scope"). `upstream/held/0005` reads it as an uninterpreted call.
+    c. The scheme closure check then refuses the call as "an index is out of scope", at
+       `1:1`: a global function inside an index term is admitted only for `Bisim`. The
+       non-region call passes because it takes another form (`fn:len b`), so 0003 and
+       0005 should produce that form instead. Not yet done.
+    d. Independent of regions: `if 2 < len b then get b 2` is refused whenever `len`
+       returns `I64`, though the seed accepts it, and Stage 3 accepts it when `len`
+       returns `Int` or the bound is a plain `I64` variable. The guard is read, but an
+       `I64` comparison over a call's result gives no fact. `arrow/buf.cinch:626` (`int-slot`)
+       is this shape. Not yet located in the checker.
+    The unproven-precondition message names the obligation and the call's position, but
+    not whose precondition it is or where it is declared.
     *Change:* instantiate the region before sorting the predicate; until then the
     reduction above is the report.
 10. **The documented project layout cannot be built by the compiler users install.**
@@ -507,6 +524,14 @@ this one only once they reproduce on Stage 3.
     binding (reference/02, Identifiers and keywords)" at the token's line and column, in
     both the seed's and Stage 3's parsers; until then, the reference's keyword section
     could quote the messages each compiler gives, so a search for the message finds it.
+    The table also disagrees with the lexer both compilers share: the lexer reserves `try`
+    and `catch`, which the table omits, and reads `to` and `target` as names, which it
+    lists. And the retired forms make more words unusable at a declaration's start
+    (`record`, `when`, `using`, `contract` and others), with `target` alone refused as
+    the retired `target rewrite`. *Patch:* `upstream/stage3/0004` names the word at its
+    line and column, with the reference's anchor; `0006` makes `target` alone a name;
+    docs `0003` sets the table to what the lexer reads and lists the retired words, and
+    docs `0010` explains early, in learn 03, why keywords are reserved.
 14. **A Stage 3 diagnostic gives the phase where the file name goes.** The seed writes
     `cinch: main.cinch: 3:3: ...`; Stage 3 writes `bootstrap.check:6:14: type mismatch ...`.
     In a multi-module build, upstream's build crate prefixes a library module's errors
@@ -521,15 +546,15 @@ this one only once they reproduce on Stage 3.
     holds for a message that refers to documentation: patch 0004 names the reference
     file and its anchor, not a section to look for. *Alternative:* put the source path
     in the diagnostic's first field, as the seed does, and carry the declaration's span
-    into the closure and object refusals.
+    into the closure and object refusals. *Patch:* `upstream/stage3/0007` (a single file)
+    and `0008` (modules, through the crate): every positioned line ends with
+    `(in file:line:col)`, and our driver names the real entry file.
 
 ### To recheck on Stage 3
 
 What the seed's parser and checker accepted or reported, which Stage 3 decides with its
 own. Each joins the log above when it reproduces there, and is dropped when it does not:
 
-- Seed log 7: A contextual keyword at the start of a definition takes the line over, and the error blames the next word.
-- Seed log 8: The keyword table and the lexer disagree.
 - Seed log 9: A user type named `Array` gives an error about exports.
 - Seed log 10: An `else` at its `if`'s column inside a `do` or `case` block starts a new statement.
 - Seed log 11: A branch fact on a field is not evidence.

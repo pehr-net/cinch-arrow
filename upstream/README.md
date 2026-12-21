@@ -47,17 +47,24 @@ work, we expect that branch to land, and offer nothing that would compete with i
 
 ## Stage 3 compiler (`stage3/`)
 
-Patches to the self-hosted compiler (`compiler/`), against main `d7a1b47e4`, built with
+Patches to the self-hosted compiler (`compiler/`) and its build crate
+(`tools/cinch-bootstrap`), against main `f62aebdfa` (2026-12-21), built with
 `python3 infra/stage3.py build --patched` (applies `stage3/*.patch` in order, in
-`work/cinch-stage3-up`) and used with `infra/stage3.py program --patched`. With both
-applied, Stages 2 and 3 still build identically, and cinch-flatbuffers' suite passes on
-Stage 3: 51 passed, 0 failed, as on the seed. No upstream branch touches either spot
-(checked 2026-12-20 over the 80 most recent).
+`work/cinch-stage3-up`, and stops at one that does not apply) and used with
+`infra/stage3.py program --patched` (whose driver links the patched crate). With all six
+applied, Stages 2 and 3 build identically, and cinch-flatbuffers' suite passes on Stage 3:
+51 passed, 0 failed, as on the seed. No upstream branch touches these spots (0001 and 0002
+checked 2026-12-20 over the 80 most recent). The numbers skip 0003 and 0005: those are the
+region work in `held/` (friction 9), not built until the rest of it is found.
 
 | Patch | Friction | What it changes | Evidence | Why upstream would want it |
 | --- | --- | --- | --- | --- |
 | `stage3/0001-*` | 11 | When a module's generated units cannot be indexed, the refusal names the cause (a unit the library object already provides, a unit emitted twice, a unit with no symbol), the symbol, and the unit row's text fields; before, all three said only "source and provider symbols collide" | The FlatBuffers build went from that sentence to "unit flatbuffers/build.abs-of is already provided by the library object", which led to the reproducer behind 0002 in one run. One new function beside the check; the three call sites print it; no signature changes | A refusal that names nothing cannot be acted on by the person who hits it, and this one fires on ordinary user code (0002) |
 | `stage3/0002-*` | 12 | A module's default library roots exclude definitions of other modules when the compile knows its own (the export contexts name them); with no contexts nothing changes | Eight-line reproducer in the patch (a library module's proof mentions an imported function): refused on Stage 3, exit 7 on the seed and on Stage 3 with 0002. It unblocked cinch-flatbuffers' whole suite. Four lines changed | Any library module that proves something about an imported function cannot be built on Stage 3: the proved style the docs teach fails exactly where code is split into modules |
+| `stage3/0004-*` | 13 | A declaration that fails to parse and uses a reserved keyword as a name (a keyword token followed by `:` or `=`: a signature, a method, a parameter, a `let` binder) is refused at the keyword, naming it and the reference anchor; a signature member the parser could not model reports the parser's text, not an elaboration message | `own`, `proof` as methods, `own` at top level, `let own` (3:12), the parameter `spec` (2:5) each say "`own` is a reserved keyword and cannot be used as a name (every reserved word: reference/02-lexical-structure.md#identifiers-and-keywords)"; before, a declaration's slice or "source signature member needs checked default or declaration elaboration". Only declarations that already fail to parse are touched | The reader looks for a syntax error that is not there, and the reserved set holds ordinary words (`own`, `proof`, `spec`, `try`) |
+| `stage3/0006-*` | 13 | The retired-form refusal for `target` needs the `rewrite` its message names, as `implicit instance` beside it does | A function named `target` compiles; `target rewrite foo: Int` still gets "`target rewrite` is retired". Before, the function got that message | `target` is not reserved; the refusal named a form the program did not use |
+| `stage3/0007-*` | 14 | Every compile of a source file (`run-source`) appends `(in file:line:col)` to each `rung:line:col:` line of its refusal, with the path as given; the rung and the rest of the line are unchanged | `bootstrap.check:3:12: type mismatch: expected Int, found Bool (in single.cinch:3:12)`. One function in the CLI module, one wrapper in the program | An exact `path:line:col` opens in an editor or terminal and lets an agent act without searching a tree; it is the form a labelled bundle already gets |
+| `stage3/0008-*` | 14 | `cinch-bootstrap` labels each module's diagnostics with the module's file in the program, replacing the build copy's path; the entry's lines name `Main.cinch` | `lib/bump: ... found Bool (in lib/bump.cinch:6:14)`; a crate test covers it (`diagnostics_name_the_module_file`). Our driver maps `Main.cinch` to the real entry file | Without it, a multi-module build's error names a module, or for the entry nothing, and never a file |
 
 ## Where each item stands, 2026-12-20
 
