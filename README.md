@@ -490,13 +490,29 @@ this one only once they reproduce on Stage 3.
     builds the same program. This stopped every cinch-flatbuffers program, whose reader
     proves facts about the builder's `abs-of`. *Patch:* `upstream/stage3/0002`, with an
     eight-line reproducer.
+13. **A reserved word used as a name is never called reserved.** `own`, `proof` and the
+    rest of the reference's keyword table (`reference/02-lexical-structure.md`, "Identifiers
+    and keywords") cannot name a binding or a signature method, which is a reasonable rule;
+    the trouble is that no message says so. As a top-level name, Stage 3 gives the line and
+    the declaration ("the parser cannot model this declaration: own: Int -> Int"); as a
+    method, only the line, with a message about elaboration ("source signature member needs
+    checked default or declaration elaboration"). The seed gives line, column and token
+    ("expected a name, found Own"), and for `proof` blames a modifier ("modifiers on
+    signature methods are not supported"). Neither names the word as reserved, so the
+    reader goes looking for a syntax error that is not there. A record field named `own`
+    is accepted, as are contextual keywords (`table`) as method names, so the rule is not
+    uniform either. The table itself is easy to find; the error does not point to it.
+    Our own patch 0003 hit it: a binder named `own` stopped stage 1 at 1632:6.
+    *Alternatives:* a parser diagnostic "`own` is a reserved keyword and cannot name a
+    binding (reference/02, Identifiers and keywords)" at the token's line and column, in
+    both the seed's and Stage 3's parsers; until then, the reference's keyword section
+    could quote the messages each compiler gives, so a search for the message finds it.
 
 ### To recheck on Stage 3
 
 What the seed's parser and checker accepted or reported, which Stage 3 decides with its
 own. Each joins the log above when it reproduces there, and is dropped when it does not:
 
-- Seed log 6: Reserved words give parse errors that never say "keyword".
 - Seed log 7: A contextual keyword at the start of a definition takes the line over, and the error blames the next word.
 - Seed log 8: The keyword table and the lexer disagree.
 - Seed log 9: A user type named `Array` gives an error about exports.
