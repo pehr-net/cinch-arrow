@@ -1,0 +1,38 @@
+Subject: [PATCH] A precondition may apply a function to a parameterised value
+
+A precondition that applies a function to a value of a parameterised type
+converts to an index application (`IApply`): `i < len b` with
+`len: forall {s: Region}. Box s -> Int`. Checking the definition reads the
+precondition into proof arithmetic, and `typed-index-arithmetic` had no
+reading for an applied function, so every such definition was refused:
+
+    data Box (s: Region) = { count: Int }
+    len: forall {s: Region}. Box s -> Int
+    len b = b.count
+    get: forall {s: Region}. (0 <= i, i < len b) => (b: Box s) -> (i: Int) -> Int
+    get b i = i
+
+    6:11: function precondition has no checked argument scope
+
+The same call over a non-parameterised record converts to a type-level
+application and is read as an uninterpreted call. Now an `IApply` at an
+integer carrier is read the same way, through the e-matcher's existing
+`em-index-term-arith`. No new fact is assumed: the call is opaque, so a
+goal holds only from a fact about the same call on the same arguments.
+
+With 0003, which lets the call's machine-integer result be compared as
+`Int`, this makes the precondition of every region-indexed view expressible.
+
+--- a/compiler/cinch/core/reduce.cinch
++++ b/compiler/cinch/core/reduce.cinch
+@@ -1080,6 +1080,10 @@
+     BufferLength -> length-reading gamma input)
+   UIndexStringLength input -> string-length-reading gamma input
+   UIndexBorrowRead input -> borrow-observation-reading gamma input
++  -- An applied function at an integer carrier is an uninterpreted call over
++  -- its arguments, as the e-matcher reads it, so a fact and a goal that apply
++  -- the same function to the same arguments agree.
++  UIndex carrier (IApply f x) | integer-index-carrier carrier -> em-index-term-arith gamma (IApply f x)
+   UIndex carrier index -> index-arithmetic gamma carrier index
+   UIndexForget (UIndex carrier (IRigid id name level)) -> case proof-local id gamma of
+     Some declared -> if core-carrier-matches gamma carrier declared && (case refinement-view carrier of URefine key display base predicate -> integer-index-carrier base; other -> False) then Some (proof-variable id) else None
