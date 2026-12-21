@@ -155,8 +155,8 @@ the checked accessors and requires them to agree slot by slot; a view broken on 
 
 ## Where Cinch runs
 
-Cinch is weeks old, has no licence, and builds from a crate graph and a JavaScript parser
-generator nobody here has reviewed. So Cinch, its packages and everything they pull in exist on
+Cinch is weeks old and builds from a crate graph and a JavaScript parser generator nobody
+here has reviewed. So Cinch, its packages and everything they pull in exist on
 one machine, the VM `cincha`, and that machine can reach nothing of ours.
 
 | | the workstation | the VM |
@@ -525,4 +525,7 @@ speed: seed log items 1, 2, 3, 4, 5, 17, 18, 20, 21, 29, 35 and 40.
 
 ## Licence
 
-None chosen yet. Cinch itself has no licence, so nothing built on it can be shipped.
+None chosen yet for this repository. Cinch is licensed Apache-2.0 WITH LLVM-exception since
+main `65ea4eeaa` (2026-12-21), which covers the compiler, its standard library and the
+`cinch-bootstrap` crate `project/` builds on; revisions before it carry no licence. Choosing
+this repository's licence is still open.
