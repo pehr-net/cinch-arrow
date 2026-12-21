@@ -1,0 +1,57 @@
+Subject: [PATCH] A module's library roots are its own definitions only
+
+A module whose proof mentions a function imported from another module holds
+that function's body (so the proof can unfold it), and the default-roots
+export filter let it through as a root, because definitions of a module with
+no export context were allowed. The module then published the imported
+function as its own unit, and the object pass refused it: "unit lib/a.sub-of
+is already provided by the library object". When the contexts name this
+compile's modules, a definition of any other module is no longer a root.
+
+Reproducer (three files; the seed builds and runs it, exit 7):
+
+    lib/a.cinch:  export sub-of
+                  sub-of: I64 -> I64 -> I64
+                  sub-of a b = wrapping-sub-i64 a b
+    lib/b.cinch:  import lib/a
+                  export seven
+                  proof same: (a: I64) -> wrapping-sub-i64 (sub-of a 3) 0 == sub-of a 3
+                  same a = by bv_decide
+                  seven: Int
+                  seven = 7
+    main.cinch:   import lib/b
+                  main: Int
+                  main = seven
+
+--- a/compiler/cinch/runtime-ir.cinch
++++ b/compiler/cinch/runtime-ir.cinch
+@@ -37,7 +37,7 @@
+ import cinch/ownership (program-uses-concurrency)
+ import cinch/document
+ import cinch/target (TargetProfile, target-ir-header)
+-import data/hash-map (HashMap, hash-map-empty, hash-map-insert, hash-map-lookup)
++import data/hash-map (HashMap, hash-map-empty, hash-map-insert, hash-map-is-empty, hash-map-lookup)
+ import data/list (any, filter-map, find)
+ import data/option (map-option)
+ import function/combinators (identity)
+@@ -210,7 +210,10 @@
+ -- module export contexts retained on `Elaboration.contexts` (`cinch/resolve`
+ -- erases `DExport` declarations from `checked.surface`), avoiding emitting
+ -- thousands of dead `.object-closure`, `.app`, and `.lent` stubs for
+--- module-private helpers.
++-- module-private helpers. When the contexts name this compile's modules, a
++-- definition of any other module (an imported body a proof unfolds) is not a
++-- root: its own module's object provides it. With no contexts every
++-- definition is a candidate.
+ context-field: String -> Json -> Json
+ context-field key doc = case doc of
+   JObj k v rest -> if k == key then v else context-field key rest
+@@ -255,7 +258,7 @@
+                 let (restricted, exported) = export-filter in
+                 let mod-name = symbol-module-prefix public in
+                 let allowed = (case hash-map-lookup mod-name restricted of
+-                      None -> True
++                      None -> hash-map-is-empty restricted
+                       Some _ -> case hash-map-lookup (d.name) exported of
+                         Some _ -> True
+                         None -> case hash-map-lookup public exported of Some _ -> True; None -> False) in

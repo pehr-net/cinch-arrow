@@ -139,8 +139,10 @@ tree, builds the driver and builds ENTRY.
 - A two-module program, and one whose module calls into `data/float` (not in the base
   package), build and run: about 2 s each.
 - `main.cinch` (Arrow) reaches `arrow/buf` and stops at friction item 9.
-- FlatBuffers' `main.cinch` and `bench-i64.cinch` reach `flatbuffers/read` and stop at
-  "bootstrap.object: source and provider symbols collide": the module emits a unit whose
-  symbol the prebuilt base library object already provides (`index-object-output-units`
-  in `compiler/cinch/pipeline.cinch` refuses that, and names no symbol). Not yet narrowed.
+- FlatBuffers stopped at `flatbuffers/read` with "bootstrap.object: source and provider
+  symbols collide", naming nothing. Patch `upstream/stage3/0001` makes that refusal name
+  the unit; it named `flatbuffers/build.abs-of`, which reduced to a library module whose
+  proof mentions an imported function (README friction 12). Patch 0002 fixes the roots
+  that caused it. With both, on Stage 3: FlatBuffers' suite passes, 51 of 51, built in
+  16 s (11 modules); Stages 2 and 3 still build identically (13 minutes from the cache).
 

@@ -479,6 +479,17 @@ this one only once they reproduce on Stage 3.
     `cinch-bootstrap` crate (`module_build` with `pack_interfaces`), which ships no
     command for it. *Change:* say so on the downloads page; give Stage 3 the lookup the
     docs describe, or expose that crate's project build as a command.
+11. **A module's object refusal names no symbol.** Stage 3 refused a FlatBuffers module
+    with "bootstrap.object: source and provider symbols collide", for any of three
+    different causes, with no symbol, definition or line. *Patch:* `upstream/stage3/0001`,
+    which names the cause, the symbol and the definition it came from.
+12. **A library module whose proof mentions an imported function cannot be built.**
+    The proof brings the imported body into the module so it can be unfolded, and Stage 3
+    then publishes that function as the module's own, which the object pass refuses
+    ("unit lib/a.sub-of is already provided by the library object", with 0001). The seed
+    builds the same program. This stopped every cinch-flatbuffers program, whose reader
+    proves facts about the builder's `abs-of`. *Patch:* `upstream/stage3/0002`, with an
+    eight-line reproducer.
 
 ### To recheck on Stage 3
 

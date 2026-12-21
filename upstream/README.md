@@ -45,6 +45,20 @@ work, we expect that branch to land, and offer nothing that would compete with i
   today's main, and against any branch doing the same work, before it is called ours to
   offer.
 
+## Stage 3 compiler (`stage3/`)
+
+Patches to the self-hosted compiler (`compiler/`), against main `d7a1b47e4`, built with
+`python3 infra/stage3.py build --patched` (applies `stage3/*.patch` in order, in
+`work/cinch-stage3-up`) and used with `infra/stage3.py program --patched`. With both
+applied, Stages 2 and 3 still build identically, and cinch-flatbuffers' suite passes on
+Stage 3: 51 passed, 0 failed, as on the seed. No upstream branch touches either spot
+(checked 2026-12-20 over the 80 most recent).
+
+| Patch | Friction | What it changes | Evidence | Why upstream would want it |
+| --- | --- | --- | --- | --- |
+| `stage3/0001-*` | 11 | When a module's generated units cannot be indexed, the refusal names the cause (a unit the library object already provides, a unit emitted twice, a unit with no symbol), the symbol, and the unit row's text fields; before, all three said only "source and provider symbols collide" | The FlatBuffers build went from that sentence to "unit flatbuffers/build.abs-of is already provided by the library object", which led to the reproducer behind 0002 in one run. One new function beside the check; the three call sites print it; no signature changes | A refusal that names nothing cannot be acted on by the person who hits it, and this one fires on ordinary user code (0002) |
+| `stage3/0002-*` | 12 | A module's default library roots exclude definitions of other modules when the compile knows its own (the export contexts name them); with no contexts nothing changes | Eight-line reproducer in the patch (a library module's proof mentions an imported function): refused on Stage 3, exit 7 on the seed and on Stage 3 with 0002. It unblocked cinch-flatbuffers' whole suite. Four lines changed | Any library module that proves something about an imported function cannot be built on Stage 3: the proved style the docs teach fails exactly where code is split into modules |
+
 ## Where each item stands, 2026-12-20
 
 Checked against main `f73e3d019` and every upstream branch with commits not on main
