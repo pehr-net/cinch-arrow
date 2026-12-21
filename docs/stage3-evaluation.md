@@ -126,3 +126,21 @@ missing is the project driver around it, which upstream has written in Rust for 
 tests but not shipped. The seed is the only shipped tool that builds a project of several
 modules today.
 
+## Building our programs on Stage 3: `cinch-project`
+
+`project/` is a small Rust driver on upstream's `cinch-bootstrap` crate (pure std, built
+offline on the VM from the Stage 3 tree): it finds the entry's modules under the
+repository, adds any standard-library module Stage 3's base package lacks from the tree's
+`packages/stdlib` (the base package holds 146 of the library's 536 modules, those the
+compiler itself imports), and calls `module_build::run_pass`, which has Stage 3 compile one
+module at a time and links them. `python3 infra/stage3.py program ENTRY [--run]` ships the
+tree, builds the driver and builds ENTRY.
+
+- A two-module program, and one whose module calls into `data/float` (not in the base
+  package), build and run: about 2 s each.
+- `main.cinch` (Arrow) reaches `arrow/buf` and stops at friction item 9.
+- FlatBuffers' `main.cinch` and `bench-i64.cinch` reach `flatbuffers/read` and stop at
+  "bootstrap.object: source and provider symbols collide": the module emits a unit whose
+  symbol the prebuilt base library object already provides (`index-object-output-units`
+  in `compiler/cinch/pipeline.cinch` refuses that, and names no symbol). Not yet narrowed.
+
