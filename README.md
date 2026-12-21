@@ -107,8 +107,8 @@ Anything refused comes back as `Err (Unsupported ...)`, never as wrong data.
 - **Foreign code stays in one module.** Reading is a pure scan, which slices each
   message's buffers as stored, and a pure assembly, which builds the table from a scan
   whose buffers are plain. `ipc-read-buf` is the two together and refuses a compressed
-  body. `arrow/compress` decodes a scan's buffers between them, so the `Foreign Codec`
-  effect, and the need to link native code, reach only programs that import it, and
+  body. `arrow/compress` decodes a scan's buffers between them, so its `IO` effect,
+  and the need to link native code, reach only programs that import it, and
   every check the reader makes runs on decoded data.
 - **Codecs in Rust, through the C ABI, without C.** The pinned standard library carries
   pure-Cinch LZ4 frame and Zstandard (`text/lz4`, `text/zstd`), which the generated
@@ -136,7 +136,11 @@ continuation a view of one array's slots (`IntSlots s`, `FloatSlots s`, `BoolSlo
 - **Every read is in range.** `int-slot-at`, `float-bits-at`, `bool-slot-at`,
   `str-start-at` and the rest take `(0 <= i, i < int-slots-len rd)` and so on as
   preconditions, discharged by an `if` at the call; a read without one is refused at
-  compile time. Positions are `I64`, so the proof costs no `Nat` arithmetic.
+  compile time. Positions are `I64`, so the proof costs no `Nat` arithmetic. These reads
+  stay in arrow/buf, with the loops that use them (`sum-int-view`): on Stage 3 a
+  precondition over a view's length cannot cross a module boundary (friction 15). Other
+  modules read a view through checked readers, `int-slot-of`, `float-slot-of`,
+  `bool-slot-of`, `str-slot-of` and `str-byte-of`, each `None` out of range or null.
 - **A read at a chosen width is proved to be at the view's width.** `int-slot-kind-at`
   takes `kd == int-slots-kind rd`, since a wider kind would read past the buffer the view
   checked; a loop that carries the kind takes the same precondition, and the branch that
@@ -488,8 +492,8 @@ this one only once they reproduce on Stage 3.
        an opaque `I64` call has no such body. Accepting it needs an interface entry for
        a function referenced by identity alone, through export, the loader's validation
        and the predicate qualifier: a format decision for upstream, not a small patch.
-       Not done. `arrow/buf` exports its proved views to `arrow/array`, so this is what
-       now stops Arrow on Stage 3.
+       Not done. Arrow no longer meets it: its proved reads stay in `arrow/buf`, and
+       other modules read through checked readers (friction 15).
     The unproven-precondition message names the obligation and the call's position, but
     not whose precondition it is or where it is declared.
     *Change:* instantiate the region before sorting the predicate; until then the
@@ -563,6 +567,52 @@ this one only once they reproduce on Stage 3.
     and `0008` (modules, through the crate): every positioned line ends with
     `(in file:line:col)`, and our driver names the real entry file.
 
+15. **A precondition crosses a module boundary only over a built-in measure.** Upstream's
+    packages state 878 preconditions and none calls a function of their own: the bounds are
+    `bytes-len`, `bytes-len-i64`, `string-length` and arguments. On Stage 3 at `f62aebdfa`
+    every other form we tried stops somewhere: an `I64` length is opaque, refused at export
+    and then at import (friction 9, e and f); a `Nat` measure that projects a field, or
+    matches on one, is refused at export ("source nominal projection requires a local
+    proof context"); a region-quantified measure is refused at its own declaration
+    ("function precondition has no checked argument scope"). The `I64` twin upstream pairs
+    with a measure (`bytes-len-i64: (b: Bytes) -> { r: I64 | 0 <= r && r == bytes-len b }`)
+    is a trusted foreign import; written in Cinch, neither compiler proves the equality,
+    as neither unfolds a measure's body, and the seed does not carry a field's refinement
+    through a projection. The seed accepts the measure forms across modules. Nothing in
+    the docs says any of this. *Here:* `arrow/buf` keeps its proved reads (`int-slot-at`
+    and the rest) to itself and exports checked readers (`int-slot-of` and the rest, `None`
+    out of range or null) and the kernel (`sum-int-view`), which proves its reads where
+    they are defined. *Alternatives:* a reference paragraph on what an exported contract
+    may mention; an interface entry for a function by identity (friction 9, f).
+16. **A `let`-bound lambda that converts its result does not compile on Stage 3.**
+    `let g = \k -> u8-to-i64 (h8 k) in g at` is refused with "typed core contains an
+    unresolved scheme or error term: ... a clause body is not scoped", at `1:1`; the same
+    lambda returning the `U8`, converted at its use, compiles, as do lambdas passed as
+    arguments. The seed accepts it; `--check` accepts it too, and only a full build
+    refuses it. *Here:* `be32` in `arrow/endian` converts at each use.
+17. **The `Foreign` effect has three forms, and none works across modules on Stage 3.**
+    Learn chapter 20 names a boundary, `[Foreign Clock, IO]`, and says a foreign import
+    needs one of `IO`, `Global`, `Blocking`, `Fail`, `Reentrant` or `ThreadAffine`;
+    upstream's packages write a bare `[Foreign, IO]` (119 of 800 imports) and never a
+    name. On Stage 3 the bare form is refused in a single file, upstream's own OpenGL line
+    included ("global declaration environment is not closed: a global scheme is
+    ill-formed", at `1:1`); a named boundary compiles but cannot be imported ("resolved
+    effect label has an unknown identity or region"); and a boundary named like a type,
+    as ours was (`Foreign Codec`), is read as that type and refused as "a region identity
+    cannot be used as a value type". The seed accepted our named form. *Here:*
+    `arrow/compress` declares `[IO r]`, the standard library's own form (`effect/clock`).
+18. **A comparison passed as a value once failed in lowering.** `opt-eq eq-i64 ...` in
+    `arrow/integration` was refused by Stage 3's runtime lowering ("foreign call must
+    supply every checked ABI argument: ... eq-i64"); wrapped as `(\x y -> eq-i64 x y)` it
+    compiles. The same call in a small library module compiles either way, so this is
+    recorded, not reduced.
+19. **A branch fact on a field is not evidence** (seed log 11), on Stage 3 too: under
+    `if b.count < 0 then ... else`, the obligation `0 <= b.count` stays open. Binding the
+    field to a local first works.
+20. **`+` on `I64` reports a missing instance** (seed log 23), on Stage 3 too: "dictionary
+    instance resolution failed: no instance for Add I64". `wrapping-add-i64` is the form
+    that compiles.
+
 ### To recheck on Stage 3
 
 What the seed's parser and checker accepted or reported, which Stage 3 decides with its
@@ -570,13 +620,11 @@ own. Each joins the log above when it reproduces there, and is dropped when it d
 
 - Seed log 9: A user type named `Array` gives an error about exports.
 - Seed log 10: An `else` at its `if`'s column inside a `do` or `case` block starts a new statement.
-- Seed log 11: A branch fact on a field is not evidence.
 - Seed log 12: The termination rules are learnt by compiling.
 - Seed log 13: `#[diverges]` is refused on a foreign import, though the docs use it there.
 - Seed log 14: `main` with two effects needs the form one tutorial page shows.
 - Seed log 19: A second definition of a name is reported as an arity error.
 - Seed log 22: A keyword used as a parameter name is reported as a missing `=`.
-- Seed log 23: `+` on `I64` reports a missing instance.
 - Seed log 24: A `case` as a `let` binding's value must indent its alternatives past the binding.
 - Seed log 25: A type of your own named `Task` is linear.
 - Seed log 26: `%` is refused inside a proof over naturals.

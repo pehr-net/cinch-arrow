@@ -56,7 +56,8 @@ applied, Stages 2 and 3 build identically, and cinch-flatbuffers' suite passes o
 51 passed, 0 failed, as on the seed. No upstream branch touches these spots (0001 and 0002
 checked 2026-12-20 over the 80 most recent). The number 0005 is unused (its first form is in
 `superseded/`). `held/0010` is the export half of friction 9's fifth gap, not applied: alone
-it moves the refusal from the exporting module to every module that imports it.
+it moves the refusal from the exporting module to every module that imports it. Arrow needs none of it: with 0001 to 0009, `main.cinch` runs and the
+integration driver passes the gold files, 91 of 91 (2026-12-21).
 
 | Patch | Friction | What it changes | Evidence | Why upstream would want it |
 | --- | --- | --- | --- | --- |

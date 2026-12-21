@@ -30,10 +30,10 @@ import foreign/managed
 export ArrowError (..), count-i64, i64-text, nat-of, pair-one, pair-two
 export Mapping (..), Buf, buf-of, buf-mapped, buf-len, buf-slice, buf-bytes, buf-pinned, buf-equals
 export rd-u8, rd-u16, rd-u32, rd-i32, rd-u64, rd-i64, sign-extend, buf-sum-ints, buf-sum-i64, buf-sum-i64-unproved, lab-sum
-export IntSlots, with-int-slots, int-slots-len, int-slots-kind, int-slot-kind-at, int-slot-at, int-valid-at, int-slot
-export FloatSlots, with-float-slots, float-slots-len, float-slots-width, float-bits-at, float-valid-at
-export BoolSlots, with-bool-slots, bool-slots-len, bool-slot-at, bool-valid-at
-export StrSlots, with-str-slots, str-slots-len, str-data-len, str-start-at, str-end-at, str-byte-at, str-valid-at
+export IntSlots, with-int-slots, int-slots-len, int-slots-kind, int-slot, int-slot-of, sum-int-view
+export FloatSlots, with-float-slots, float-slots-len, float-slots-width, float-slot-of, half-to-f64
+export BoolSlots, with-bool-slots, bool-slots-len, bool-slot-of
+export StrSlots, with-str-slots, str-slots-len, str-data-len, str-slot-of, str-byte-of
 
 data ArrowError
   | Truncated I64
@@ -535,7 +535,7 @@ with-float-slots values validity masked width n k =
       Some (a, v) -> k (Some (FloatSlots width a v n))
       None -> k None)
 
--- | Slot `i`'s bits, zero-extended to 64: `float-slot-at` in arrow/array decodes them.
+-- | Slot `i`'s bits, zero-extended to 64: `float-slot-at` decodes them.
 float-bits-at: forall {s: Region}. (0 <= i, i < float-slots-len rd) => (rd: FloatSlots s) -> (i: I64) -> I64
 float-bits-at rd i =
   if eq-i64 rd.fwidth 64 then slot-i64 rd.fvals i
@@ -624,6 +624,86 @@ str-valid-at rd i = bit-of rd.svalid i
 int-slot: forall {s: Region}. IntSlots s -> I64 -> I64
 int-slot rd i =
   if 0 <= i && i < int-slots-len rd then (if int-valid-at rd i then int-slot-at rd i else 0) else 0
+
+-- The proved reads above (`int-slot-at` and the rest) stay in this module: a
+-- precondition that calls a view's length does not cross a module boundary on the
+-- self-hosted compiler, which exports preconditions over built-in measures only. Other
+-- modules read a view through the checked readers below, each `None` for a slot out of
+-- range or null, and through kernels such as `sum-int-view`, whose loops prove each
+-- read here.
+
+-- | Slot `i`'s value, `None` when it is null or out of range.
+int-slot-of: forall {s: Region}. IntSlots s -> I64 -> Option I64
+int-slot-of rd i =
+  if 0 <= i && i < int-slots-len rd then (if int-valid-at rd i then Some (int-slot-at rd i) else None) else None
+
+-- | Slot `i` of a float view as a double, its bound proved by the caller: exact, as every half and single is one.
+float-slot-at: forall {s: Region}. (0 <= i, i < float-slots-len rd) => (rd: FloatSlots s) -> (i: I64) -> F64
+float-slot-at rd i =
+  let bits = float-bits-at rd i in
+  if eq-i64 (float-slots-width rd) 64 then f64-from-bits (wrapping-i64-to-u64 bits)
+    else if eq-i64 (float-slots-width rd) 32 then f32-to-f64 (f32-from-bits (wrapping-i64-to-u32 bits))
+    else half-to-f64 bits
+
+-- | Slot `i` as a double, `None` when it is null or out of range.
+float-slot-of: forall {s: Region}. FloatSlots s -> I64 -> Option F64
+float-slot-of rd i =
+  if 0 <= i && i < float-slots-len rd then (if float-valid-at rd i then Some (float-slot-at rd i) else None) else None
+
+-- | Slot `i`'s value, `None` when it is null or out of range.
+bool-slot-of: forall {s: Region}. BoolSlots s -> I64 -> Option Bool
+bool-slot-of rd i =
+  if 0 <= i && i < bool-slots-len rd then (if bool-valid-at rd i then Some (bool-slot-at rd i) else None) else None
+
+-- | Where slot `i`'s bytes start and end in the data, as the file says; `None` when it
+-- is null or out of range.
+str-slot-of: forall {s: Region}. StrSlots s -> I64 -> Option (I64, I64)
+str-slot-of rd i =
+  if 0 <= i && i < str-slots-len rd then (if str-valid-at rd i then Some (str-start-at rd i, str-end-at rd i) else None) else None
+
+-- | Byte `j` of the data, `None` outside it.
+str-byte-of: forall {s: Region}. StrSlots s -> I64 -> Option I64
+str-byte-of rd j = if 0 <= j && j < str-data-len rd then Some (str-byte-at rd j) else None
+
+-- | The sum of a view's valid slots. The width is chosen once: each branch passes its
+-- literal kind to the loop, which the compiler specialises per width, and the branch
+-- proves the literal is the view's kind.
+sum-int-view: forall {s: Region}. IntSlots s -> I64
+sum-int-view rd =
+  let n = nat-of (int-slots-len rd) in
+  if 0 == int-slots-kind rd then sum-int-slots rd 0 n 0 0
+    else if 1 == int-slots-kind rd then sum-int-slots rd 1 n 0 0
+    else if 2 == int-slots-kind rd then sum-int-slots rd 2 n 0 0
+    else if 3 == int-slots-kind rd then sum-int-slots rd 3 n 0 0
+    else if 4 == int-slots-kind rd then sum-int-slots rd 4 n 0 0
+    else if 5 == int-slots-kind rd then sum-int-slots rd 5 n 0 0
+    else if 6 == int-slots-kind rd then sum-int-slots rd 6 n 0 0
+    else 0
+
+-- | Slots `i` onward, `k` of them, of a view read as kind `kd`: each read proves its
+-- slot in range and its kind the view's.
+#[decreases(k)]
+sum-int-slots: forall {s: Region}. (kd == int-slots-kind rd) => (rd: IntSlots s) -> (kd: I64) -> Nat -> I64 -> I64 -> I64
+sum-int-slots rd kd k i acc =
+  if k == 0 then acc
+    else
+      let v = if 0 <= i && i < int-slots-len rd then (if int-valid-at rd i then int-slot-kind-at rd kd i else 0) else 0 in
+      sum-int-slots rd kd (k - 1) (wrapping-add-i64 i 1) (wrapping-add-i64 acc v)
+
+-- | A binary16 value as a double: exact, as every half is a double.
+half-to-f64: I64 -> F64
+half-to-f64 h =
+  let sign = bit-and-i64 (wrapping-shr-i64 h 15) 1 in
+  let e = bit-and-i64 (wrapping-shr-i64 h 10) 31 in
+  let m = bit-and-i64 h 1023 in
+  let top = wrapping-shl-i64 sign 63 in
+  if eq-i64 e 0 then
+      let mag = mul-f64 (i64-to-f64 m) (f64-from-bits 0x3E70000000000000) in
+      if eq-i64 sign 0 then mag else neg-f64 mag
+    else if eq-i64 e 31 then
+      f64-from-bits (wrapping-i64-to-u64 (bit-or-i64 top (bit-or-i64 (wrapping-shl-i64 2047 52) (wrapping-shl-i64 m 42))))
+    else
+      f64-from-bits (wrapping-i64-to-u64 (bit-or-i64 top (bit-or-i64 (wrapping-shl-i64 (wrapping-add-i64 e 1008) 52) (wrapping-shl-i64 m 42))))
 
 -- | Slot `i` at `a` as `kind` reads it: 0 int64, 1 int32, 2 uint32, 3 int16, 4 uint16,
 -- 5 int8, 6 uint8.

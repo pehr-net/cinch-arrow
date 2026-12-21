@@ -117,7 +117,7 @@ compare-tables expected got = case table-diff expected got of
     _ <- say d
     1
 
-validate: Args -> [IO r, Foreign Codec] Int
+validate: Args -> [IO r] Int
 validate a = do
   expected <- read-json a.json
   case expected of
@@ -154,64 +154,55 @@ array-views-agree a =
     Some rd -> str-view-agrees a rd n 0
     None -> True)
 
+-- | Whether an accessor's answer and a view's agree: both null, or both the same value.
+same-slot: forall a. (a -> a -> Bool) -> Option a -> Option a -> Bool
+same-slot eq x y = case (x, y) of
+  (None, None) -> True
+  (Some v, Some w) -> eq v w
+  _ -> False
+
 #[decreases(k)]
 int-view-agrees: forall {s: Region}. ArrowArray -> IntSlots s -> Nat -> I64 -> Bool
 int-view-agrees a rd k i =
   if k == 0 then True
-    else if 0 <= i && i < int-slots-len rd then
-      (let same = case arr-int a i of
-                    None -> not (int-valid-at rd i)
-                    Some v -> int-valid-at rd i && eq-i64 v (int-slot-at rd i) in
-       if same then int-view-agrees a rd (k - 1) (wrapping-add-i64 i 1) else False)
+    else if same-slot (\v w -> eq-i64 v w) (arr-int a i) (int-slot-of rd i) then int-view-agrees a rd (k - 1) (wrapping-add-i64 i 1)
     else False
 
 #[decreases(k)]
 float-view-agrees: forall {s: Region}. ArrowArray -> FloatSlots s -> Nat -> I64 -> Bool
 float-view-agrees a rd k i =
   if k == 0 then True
-    else if 0 <= i && i < float-slots-len rd then
-      (let same = case arr-float a i of
-                    None -> not (float-valid-at rd i)
-                    Some v -> float-valid-at rd i && eq-u64 (f64-bits v) (f64-bits (float-slot-at rd i)) in
-       if same then float-view-agrees a rd (k - 1) (wrapping-add-i64 i 1) else False)
+    else if same-slot (\v w -> eq-u64 (f64-bits v) (f64-bits w)) (arr-float a i) (float-slot-of rd i) then
+      float-view-agrees a rd (k - 1) (wrapping-add-i64 i 1)
     else False
 
 #[decreases(k)]
 bool-view-agrees: forall {s: Region}. ArrowArray -> BoolSlots s -> Nat -> I64 -> Bool
 bool-view-agrees a rd k i =
   if k == 0 then True
-    else if 0 <= i && i < bool-slots-len rd then
-      (let same = case arr-bool a i of
-                    None -> not (bool-valid-at rd i)
-                    Some v -> bool-valid-at rd i && v == bool-slot-at rd i in
-       if same then bool-view-agrees a rd (k - 1) (wrapping-add-i64 i 1) else False)
+    else if same-slot (\v w -> v == w) (arr-bool a i) (bool-slot-of rd i) then bool-view-agrees a rd (k - 1) (wrapping-add-i64 i 1)
     else False
 
 #[decreases(k)]
 str-view-agrees: forall {s: Region}. ArrowArray -> StrSlots s -> Nat -> I64 -> Bool
 str-view-agrees a rd k i =
   if k == 0 then True
-    else if 0 <= i && i < str-slots-len rd then
-      (let same = case arr-binary a i of
-                    None -> not (str-valid-at rd i)
-                    Some b -> str-valid-at rd i
-                                && eq-i64 (buf-len b) (wrapping-sub-i64 (str-end-at rd i) (str-start-at rd i))
-                                && bytes-agree b rd (str-start-at rd i) (nat-of (buf-len b)) 0 in
-       if same then str-view-agrees a rd (k - 1) (wrapping-add-i64 i 1) else False)
-    else False
+    else
+      let same = case (arr-binary a i, str-slot-of rd i) of
+                   (None, None) -> True
+                   (Some b, Some (start, end)) ->
+                     eq-i64 (buf-len b) (wrapping-sub-i64 end start) && bytes-agree b rd start (nat-of (buf-len b)) 0
+                   _ -> False in
+      if same then str-view-agrees a rd (k - 1) (wrapping-add-i64 i 1) else False
 
 -- | Whether bytes `j` onward of `b`, `k` of them, equal the view's data from `start + j`.
 #[decreases(k)]
 bytes-agree: forall {s: Region}. Buf -> StrSlots s -> I64 -> Nat -> I64 -> Bool
 bytes-agree b rd start k j =
   if k == 0 then True
-    else
-      let p = wrapping-add-i64 start j in
-      if 0 <= p && p < str-data-len rd then
-        (case rd-u8 b j of
-           Ok v -> if eq-i64 (u8-to-i64 v) (str-byte-at rd p) then bytes-agree b rd start (k - 1) (wrapping-add-i64 j 1) else False
-           Err _ -> False)
-      else False
+    else case (rd-u8 b j, str-byte-of rd (wrapping-add-i64 start j)) of
+      (Ok v, Some w) -> if eq-i64 (u8-to-i64 v) w then bytes-agree b rd start (k - 1) (wrapping-add-i64 j 1) else False
+      _ -> False
 
 -- | The first of columns k-1 .. 0 whose two sums differ, with its number
 -- as `at`, which counts down beside `k`.
@@ -222,7 +213,7 @@ sums-differ t k at =
               && eq-i64 (column-sum-reader t (k - 1)) (column-sum-slots t (k - 1)) then sums-differ t (k - 1) (wrapping-sub-i64 at 1)
     else Some (k - 1, wrapping-sub-i64 at 1)
 
-sums: Args -> [IO r, Foreign Codec] Int
+sums: Args -> [IO r] Int
 sums a = do
   mapped <- map-file (path-from-string a.arrow)
   case mapped of
@@ -242,7 +233,7 @@ sums a = do
                            (string-concat ", slots " (i64-text (column-sum-slots t k)))))))))
             1
 
-run: Args -> [IO r, Foreign Codec] Int
+run: Args -> [IO r] Int
 run a =
   if a.mode == "JSON_TO_ARROW" then json-to-arrow a
     else if a.mode == "VALIDATE" then validate a
@@ -251,7 +242,7 @@ run a =
       _ <- say (string-concat "unsupported mode: " a.mode)
       64
 
-main: [Foreign Codec, IO] Int
+main: [IO r] Int
 main = do
   words <- process-args
   case words of

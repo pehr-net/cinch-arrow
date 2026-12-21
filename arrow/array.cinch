@@ -50,10 +50,10 @@ export field, fields-list, fields-of, arrays-list, arrays-of, arr-children, chil
 export layout, layout-type, has-validity, offset-width, fixed-bytes, is-view, int-width, part-buf, array-buffers
 export arr-valid, arr-int, arr-float, arr-bool, arr-fixed, arr-utf8, arr-utf8-raw, arr-binary
 export arr-offset, arr-range, arr-union, arr-run, arr-dict-slot, union-position
-export half-to-f64, f64-to-half
+export f64-to-half
 export arr-from-ints, arr-from-bools, arr-from-strings, arr-build, bitmap
 export table-column, table-rows, column-sum, column-sum-slots, column-sum-reader, with-int-array
-export with-float-array, float-slot-at, with-bool-array, with-str-array
+export with-float-array, with-bool-array, with-str-array
 export max-depth, too-deep
 export Dicts (..), dict-fields, plain-field, with-dict, with-children, attach, attach-all, add-dict, each-slot, id-lookup
 
@@ -352,21 +352,6 @@ arr-int: ArrowArray -> I64 -> Option I64
 arr-int a i = case int-width a.kind of
   Some (width, is-signed) -> present a i (int-at a.values i width is-signed)
   None -> None
-
--- | A binary16 value as a double: exact, as every half is a double.
-half-to-f64: I64 -> F64
-half-to-f64 h =
-  let sign = bit-and-i64 (wrapping-shr-i64 h 15) 1 in
-  let e = bit-and-i64 (wrapping-shr-i64 h 10) 31 in
-  let m = bit-and-i64 h 1023 in
-  let top = wrapping-shl-i64 sign 63 in
-  if eq-i64 e 0 then
-      let mag = mul-f64 (i64-to-f64 m) (f64-from-bits 0x3E70000000000000) in
-      if eq-i64 sign 0 then mag else neg-f64 mag
-    else if eq-i64 e 31 then
-      f64-from-bits (wrapping-i64-to-u64 (bit-or-i64 top (bit-or-i64 (wrapping-shl-i64 2047 52) (wrapping-shl-i64 m 42))))
-    else
-      f64-from-bits (wrapping-i64-to-u64 (bit-or-i64 top (bit-or-i64 (wrapping-shl-i64 (wrapping-add-i64 e 1008) 52) (wrapping-shl-i64 m 42))))
 
 -- | `x` shifted right by `shift`, rounded to nearest, ties to even.
 round-shift: I64 -> I64 -> I64
@@ -808,7 +793,7 @@ column-sum t col = sum-batches array-sum t col
 column-sum-slots: Table -> Nat -> I64
 column-sum-slots t col = sum-batches (\a -> sum-ints a (nat-of a.len) 0 0) t col
 
--- | `k` given a view of integer array `a`'s slots (`int-slot-at`, `int-valid-at`, `int-slot`)
+-- | `k` given a view of integer array `a`'s slots (`int-slot-of`, `sum-int-view`)
 -- that enters its mappings once, where a read through `arr-int` enters them per slot
 -- and allocates its answer. The view cannot leave `k`. `None` for an array not of integers or not in a mapping:
 -- read that one through `arr-int`.
@@ -822,29 +807,21 @@ with-int-array a k = case int-width a.kind of
 masked-of: ArrowArray -> Bool
 masked-of a = not (eq-i64 a.nulls 0) && has-validity a.kind
 
--- | `k` given a view of floating-point array `a`'s slots (`float-slot-at`,
--- `float-valid-at`), as `with-int-array`.
+-- | `k` given a view of floating-point array `a`'s slots (`float-slot-of`), as
+-- `with-int-array`.
 with-float-array: forall r. ArrowArray -> (forall s. Option (FloatSlots s) -> r) -> r
 with-float-array a k = case a.kind of
   TFloat width -> with-float-slots a.values a.validity (masked-of a) width a.len k
   _ -> k None
 
--- | Slot `i` of a float view as a double: exact, as every half and single is one.
-float-slot-at: forall {s: Region}. (0 <= i, i < float-slots-len rd) => (rd: FloatSlots s) -> (i: I64) -> F64
-float-slot-at rd i =
-  let bits = float-bits-at rd i in
-  if eq-i64 (float-slots-width rd) 64 then f64-from-bits (wrapping-i64-to-u64 bits)
-    else if eq-i64 (float-slots-width rd) 32 then f32-to-f64 (f32-from-bits (wrapping-i64-to-u32 bits))
-    else half-to-f64 bits
-
--- | `k` given a view of boolean array `a`'s slots (`bool-slot-at`, `bool-valid-at`).
+-- | `k` given a view of boolean array `a`'s slots (`bool-slot-of`).
 with-bool-array: forall r. ArrowArray -> (forall s. Option (BoolSlots s) -> r) -> r
 with-bool-array a k = case a.kind of
   TBool -> with-bool-slots a.values a.validity (masked-of a) a.len k
   _ -> k None
 
--- | `k` given a view of a string or binary array with offsets (`str-start-at`,
--- `str-end-at`, `str-byte-at`, `str-valid-at`); `None` for a view layout or another type.
+-- | `k` given a view of a string or binary array with offsets (`str-slot-of`,
+-- `str-byte-of`); `None` for a view layout or another type.
 with-str-array: forall r. ArrowArray -> (forall s. Option (StrSlots s) -> r) -> r
 with-str-array a k = case a.kind of
   TUtf8 -> with-str-slots a.offsets a.values a.validity (masked-of a) 4 a.len k
@@ -859,31 +836,6 @@ column-sum-reader: Table -> Nat -> I64
 column-sum-reader t col = sum-batches (\a -> with-int-array a (\r -> case r of
   Some s -> sum-int-view s
   None -> sum-ints a (nat-of a.len) 0 0)) t col
-
--- | The sum of a view's valid slots. The width is chosen once: each branch passes its
--- literal kind to the loop, which the compiler specialises per width, and the branch
--- proves the literal is the view's kind.
-sum-int-view: forall {s: Region}. IntSlots s -> I64
-sum-int-view rd =
-  let n = nat-of (int-slots-len rd) in
-  if 0 == int-slots-kind rd then sum-int-slots rd 0 n 0 0
-    else if 1 == int-slots-kind rd then sum-int-slots rd 1 n 0 0
-    else if 2 == int-slots-kind rd then sum-int-slots rd 2 n 0 0
-    else if 3 == int-slots-kind rd then sum-int-slots rd 3 n 0 0
-    else if 4 == int-slots-kind rd then sum-int-slots rd 4 n 0 0
-    else if 5 == int-slots-kind rd then sum-int-slots rd 5 n 0 0
-    else if 6 == int-slots-kind rd then sum-int-slots rd 6 n 0 0
-    else 0
-
--- | Slots `i` onward, `k` of them, of a view read as kind `kd`: each read proves its
--- slot in range and its kind the view's.
-#[decreases(k)]
-sum-int-slots: forall {s: Region}. (kd == int-slots-kind rd) => (rd: IntSlots s) -> (kd: I64) -> Nat -> I64 -> I64 -> I64
-sum-int-slots rd kd k i acc =
-  if k == 0 then acc
-    else
-      let v = if 0 <= i && i < int-slots-len rd then (if int-valid-at rd i then int-slot-kind-at rd kd i else 0) else 0 in
-      sum-int-slots rd kd (k - 1) (wrapping-add-i64 i 1) (wrapping-add-i64 acc v)
 
 sum-batches: (ArrowArray -> I64) -> Table -> Nat -> I64
 sum-batches f t col =

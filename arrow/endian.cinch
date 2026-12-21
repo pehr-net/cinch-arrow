@@ -77,8 +77,9 @@ swap-pattern pattern b =
 -- | A big-endian 32-bit value at `at`.
 be32: Buf -> I64 -> I64
 be32 b at =
-  let byte = \k -> u8-to-i64 (byte-at b (wrapping-add-i64 at k)) in
-  bit-or-i64 (wrapping-shl-i64 (byte 0) 24) (bit-or-i64 (wrapping-shl-i64 (byte 1) 16) (bit-or-i64 (wrapping-shl-i64 (byte 2) 8) (byte 3)))
+  let byte = \k -> byte-at b (wrapping-add-i64 at k) in
+  bit-or-i64 (wrapping-shl-i64 (u8-to-i64 (byte 0)) 24)
+    (bit-or-i64 (wrapping-shl-i64 (u8-to-i64 (byte 1)) 16) (bit-or-i64 (wrapping-shl-i64 (u8-to-i64 (byte 2)) 8) (u8-to-i64 (byte 3))))
 
 -- | 16-byte views from `at`, `left` bytes before the end: length reversed; then 12 inline bytes kept, or
 -- a 4-byte prefix kept and the buffer index and offset reversed.

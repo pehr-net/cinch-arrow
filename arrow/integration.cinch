@@ -786,9 +786,9 @@ entry-eq-in c k cb m = case cb of
 
 value-eq: ArrowArray -> I64 -> ArrowArray -> I64 -> Bool
 value-eq a i b j = case int-width a.kind of
-  Some _ -> opt-eq eq-i64 (arr-int a i) (arr-int b j)
+  Some _ -> opt-eq (\x y -> eq-i64 x y) (arr-int a i) (arr-int b j)
   None -> case a.kind of
-    TFloat _ -> opt-eq eq-u64 (map-option f64-bits (arr-float a i)) (map-option f64-bits (arr-float b j))
+    TFloat _ -> opt-eq (\x y -> eq-u64 x y) (map-option f64-bits (arr-float a i)) (map-option f64-bits (arr-float b j))
     TBool -> opt-eq (\p q -> p == q) (arr-bool a i) (arr-bool b j)
     TStruct _ -> kids-eq a.children i b.children j
     TList _ -> range-eq a i b j
