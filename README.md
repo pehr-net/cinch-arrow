@@ -475,8 +475,10 @@ this one only once they reproduce on Stage 3.
     its Rust bootstrap tool, for the compiler's modules only, and `cinch pkg` is
     seed-only. So a user of the nightly can build single-file programs only. Stage 3's
     `test` and `bench` runners, which the site never shows, have the same limit.
-    *Change:* say so on the downloads page; give Stage 3 the lookup the docs describe, or
-    a command that joins interface packages.
+    Upstream's own tests do run multi-module programs on Stage 3, through the Rust
+    `cinch-bootstrap` crate (`module_build` with `pack_interfaces`), which ships no
+    command for it. *Change:* say so on the downloads page; give Stage 3 the lookup the
+    docs describe, or expose that crate's project build as a command.
 
 ### To recheck on Stage 3
 

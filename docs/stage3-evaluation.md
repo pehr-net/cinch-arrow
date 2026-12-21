@@ -100,3 +100,29 @@ README friction item 10.
   is the work upstream's Rust tool does for the compiler) or to flatten each program into
   one file for Stage 3. That choice is open.
 
+## Which compiler upstream prefers
+
+Checked 2026-12-20 after a fetch: main is still `d7a1b47e4`, and the two branches named for
+Stage 3 (`lane/stage3-parity-close`, `perf/share-fast-stage3`) are already merged.
+
+- No page tells a user to prefer the seed. `AGENTS.md` (upstream's working rules) makes
+  Stage 3 the target: a feature is "not done" until the self-hosted compiler has full
+  parity with the seed, passes the fixed point, and its tests pass on Stage 3 as well as
+  the seed. install.sh gives Stage 3.
+- The user-facing docs still describe the seed. The README offers the seed build "for a
+  quick compiler build ... useful when working on `seed/` or running examples"; tutorial
+  01 and reference 01 use the seed's command line; reference 16 says the seed hosts
+  workflows the self-hosted driver does not expose yet (`pkg`, `doc`, `repl`, `watch`).
+- Upstream's own tests run multi-module programs on Stage 3 through Rust: the
+  `cinch-bootstrap` crate's `module_build` drives Stage 3 one module at a time, and
+  `pack_interfaces` joins a module's interfaces with the standard library's
+  (`seed/tests/common/source_frontend.rs`, `external_frontend/modules.rs`; a comment there
+  says the normal driver "accepts only base interfaces"). That orchestration is a library
+  and a test harness, not a command: `cinch-bootstrap`'s commands build and check the
+  ladder only.
+
+So the direction is Stage 3, and its compiler is complete enough to be the target; what is
+missing is the project driver around it, which upstream has written in Rust for its own
+tests but not shipped. The seed is the only shipped tool that builds a project of several
+modules today.
+
