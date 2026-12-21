@@ -39,3 +39,64 @@ yet run: `bootstrap.sh check`, which also requires Stages 2 and 3 to agree byte 
 - `arrow/buf.cinch` alone is refused: every proved view's precondition calls a
   region-polymorphic function, which Stage 3 mis-sorts (README friction item 9, reduced
   to five lines; the seed accepts it).
+
+## What upstream recommends for build, test and prove
+
+Read from upstream's docs at main `d7a1b47e4` (the site is built from them) and from the
+live site, 2026-12-20, then checked against what Stage 3's driver
+(`compiler/programs/Run.Pipeline.cinch`) parses and does.
+
+**Project layout.** Upstream's own packages (`packages/cli` is the clearest) are a
+`package.toml` (schema 2) naming every module and its path, sources under `src/`, and
+tests as programs under `tests/`, each exiting with the number of failed checks.
+Workspaces list member packages in `packages.toml`. A module's name is its path from the
+package root. Reference 01 and learn 08 say imports resolve to files beside the entry,
+then `vendor/`, then the standard library.
+
+**Build.** The docs give `cinch check|build|run FILE`. Stage 3 spells them `--check
+SOURCE DIAG`, and `--interfaces PKG --objects CFG build|run --clang CLANG RUNTIME PREFIX
+SOURCE`, as `compiler/README.md` and `tooling/nightly-release.md` say.
+
+**Test and benchmark.** Stage 3 has both runners, which no page on the site shows:
+
+- `cinch test`: `#[test]` functions returning `Bool`, `Result` or `Check`
+  (`effect/test`), with `#[test(should_fail)]`, `#[ignore("why")]` and `#[test_only]`
+  helpers. It runs them as isolated processes in parallel, with filters, retries, leak
+  checks (`--leak-check`), JUnit and JSON reports, and CI sharding (`--partition`).
+- `cinch bench`: `#[bench(group, tag, throughput_elements)]` functions over
+  `effect/benchmark`'s `Bencher`, Criterion-style: warm-up, samples, bootstrap
+  confidence intervals, saved baselines (`--save-baseline`, `--baseline`) and
+  `--fail-on-regression` (exit 3). This replaces our hand-timed `bench.cinch`.
+- `cinch mutate [--verify | --tests]`: mutation testing against proofs or tests.
+
+**Prove.** Proofs are checked by `check` and by every build. `cinch proof-state FILE
+[--line N] [--json]` shows the goals and hypotheses at each proof site. `by todo
+"reason"` defers a proof with a warning and is recorded in the build manifest; `--deny-todo`
+or the stricter `--jpl` profile refuses it. `axiom` is recorded in the trust manifest. All
+of these are in Stage 3's driver.
+
+**The gap: Stage 3 cannot build a program of several modules.** It resolves an import only
+from the one `--interfaces` package it is given. It does not look beside the entry, and
+reads `package.toml` only for compile-time rules (`pipeline/cli.cinch`). `--emit-interfaces`
+writes a module's own package (2.7 KB for a one-function module), but that package does
+not carry the standard library, so the next module cannot be checked against both. Upstream
+joins packages in its Rust bootstrap tool, for the compiler's own modules only
+(`module-build`). `cinch pkg`, which would vendor and compile a package, is seed-only
+(reference 16). So the layout the docs recommend can be built today only by the seed.
+README friction item 10.
+
+## What this means for our layout and harness
+
+- Layout: adopt upstream's: `package.toml` at each repository's root naming the modules,
+  library modules under `src/`, test programs under `tests/`. Our modules keep their
+  names (`arrow/buf`), so imports do not change.
+- Tests: `#[test]` functions for unit checks, run by `cinch test`; the gold and
+  integration programs stay as `tests/` programs, as upstream's packages do.
+- Benchmarks: `#[bench]` under `cinch bench`, with a saved baseline, so a compiler change
+  that slows a kernel fails rather than being noticed.
+- Proofs: `--deny-todo` in every check, so a deferred proof cannot ship.
+- Until Stage 3 can join packages, the seed is the only compiler that can build these
+  repositories whole. The options are to join them ourselves (a package-merge step, which
+  is the work upstream's Rust tool does for the compiler) or to flatten each program into
+  one file for Stage 3. That choice is open.
+

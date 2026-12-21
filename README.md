@@ -464,6 +464,19 @@ this one only once they reproduce on Stage 3.
     `int-slots-len rd` on an `IntSlots s`), so none of them checks on Stage 3.
     *Change:* instantiate the region before sorting the predicate; until then the
     reduction above is the report.
+10. **The documented project layout cannot be built by the compiler users install.**
+    Reference 01 and learn 08 say an import resolves to a file beside the entry, then
+    `vendor/`, then the standard library, and upstream's own packages are laid out that
+    way under a `package.toml`. Stage 3, which install.sh gives, resolves an import only
+    from the one `--interfaces` package on its command line: a sibling module is "missing
+    source module or checked interface", with or without `package.toml`, which it reads
+    only for compile-time rules. A module's interfaces can be emitted on their own, but
+    not joined with the standard library's into one package; upstream does that join in
+    its Rust bootstrap tool, for the compiler's modules only, and `cinch pkg` is
+    seed-only. So a user of the nightly can build single-file programs only. Stage 3's
+    `test` and `bench` runners, which the site never shows, have the same limit.
+    *Change:* say so on the downloads page; give Stage 3 the lookup the docs describe, or
+    a command that joins interface packages.
 
 ### To recheck on Stage 3
 
