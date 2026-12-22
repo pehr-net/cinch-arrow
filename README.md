@@ -310,10 +310,11 @@ differently from a direct parse. The gold values have three decimals and stay be
 
 ## Speed
 
-Every figure in this section was measured with the Rust seed compiler (Stage 0), patched
-or pinned. Users install Stage 3, the compiler written in Cinch; its evaluation is
-[docs/stage3-evaluation.md](docs/stage3-evaluation.md), and these figures stand until it
-replaces them.
+Users install Stage 3, the compiler written in Cinch; the figures below are Stage 3's,
+patched (`upstream/stage3/`, main `afc1a8f94`, built through `cinch-project` at `--opt 2`,
+which imports the library's scalars and links the program's modules with ThinLTO), beside
+the Rust seed's from 2026-12-20. Unpatched Stage 3 does not build Arrow (friction 9).
+[docs/stage3-evaluation.md](docs/stage3-evaluation.md) is the full evaluation.
 
 Reconnaissance: nothing is chosen on these numbers. They say where a Cinch reader's time
 goes on one machine (the VM, 4 cores) and one shape of data, against Arrow's own C++
@@ -321,21 +322,27 @@ through pyarrow. `python3 infra/check.py bench` runs it: pyarrow writes 4 int64 
 7,999,992 rows in 8 batches of 999,999 (each ending in a partial validity word), every
 tenth slot null, 248 MiB uncompressed; each side maps it, reads it in place and adds up
 every column, and the sums must agree. It then sums files of the same shape in int8,
-uint16 and int32, the kernel's narrower paths. Cinch is built at `--opt-level 2`; times are
-medians of 7 runs after a warm-up, page cache warm. 2026-12-20, ns per value:
+uint16 and int32, the kernel's narrower paths. Times are medians of 7 runs after a
+warm-up, page cache warm; ns per value:
 
-| side | what it does | pinned | patched |
-| --- | --- | ---: | ---: |
-| Cinch | sum, `column-sum`: the kernel, nulls masked | 7.9 | 0.3 |
-| Cinch | the kernel on int8, uint16, int32 columns | 12.7, 12.1, 8.6 | 0.4, 0.4, 0.5 |
-| pyarrow | the same three | 0.6, 0.4, 0.5 | 0.7, 0.4, 0.4 |
-| Cinch | sum through `arr-int`, slot by slot (`column-sum-slots`) | 167 | 134 |
-| Cinch | slot by slot through `with-int-array` (`column-sum-reader`) | 14.8 | 1.1 |
-| Cinch | sum the values buffers, one `rd-i64` each | | 51 |
-| Cinch | sum the values buffers, `buf-sum-i64` | | 0.4 |
-| pyarrow | sum, `pyarrow.compute.sum` | 0.4 | 0.4 |
+| side | what it does | seed, pinned | seed, patched | Stage 3, patched |
+| --- | --- | ---: | ---: | ---: |
+| Cinch | sum, `column-sum`: the kernel, nulls masked | 7.9 | 0.3 | 0.4 |
+| Cinch | the kernel on int8, uint16, int32 columns | 12.7, 12.1, 8.6 | 0.4, 0.4, 0.5 | 0.3, 0.3, 0.3 |
+| pyarrow | the same three | 0.6, 0.4, 0.5 | 0.7, 0.4, 0.4 | 0.6, 0.4, 0.4 |
+| Cinch | sum through `arr-int`, slot by slot (`column-sum-slots`) | 167 | 134 | 185 |
+| Cinch | slot by slot through `with-int-array` (`column-sum-reader`) | 14.8 | 1.1 | 0.9 |
+| Cinch | sum the values buffers, one `rd-i64` each | | 51 | 57 to 65 |
+| Cinch | sum the values buffers, `buf-sum-i64` | | 0.4 | 0.5 |
+| pyarrow | sum, `pyarrow.compute.sum` | 0.4 | 0.4 | 0.4 |
 
-Patched is cinch-arrow's compiler series, 0003, 0004, 0006 and 0007
+On Stage 3, the paths that allocate per read (`arr-int`, `rd-i64`) spend about half their
+instructions freeing what they allocated, through the runtime's out-of-line release
+(`rc::release_graph`, `rc::release`, `cinch_drop_slow`; callgrind, 2026-12-21); the seed's
+patched build is faster there. The proved kernels allocate nothing per value and run at
+pyarrow's speed on either compiler.
+
+The seed's patched column is cinch-arrow's parked seed series, 0003, 0004, 0006 and 0007
 ([upstream/README.md](upstream/README.md)). Opening the file costs nothing on either side.
 What they show:
 
@@ -349,8 +356,9 @@ What they show:
   has the full ladder.
 - **A slot read costs about a nanosecond through a view, and the view is proved.**
   `arr-int` enters the mapping on every read (an effect handler) and builds a closure, a
-  copy of the mapping record, a `Result` and an `Option` for each answer: a profile puts
-  70% of its 134 ns in allocation and reference counting and 15% in the handler. A view
+  copy of the mapping record, a `Result` and an `Option` for each answer: a profile of the
+  seed's patched build puts 70% of its 134 ns in allocation and reference counting and 15%
+  in the handler. A view
   enters an array's mappings once and reads plain values: 0.7 to 0.9 ns a slot, against
   pyarrow's 0.4 to 0.7. The width is chosen once per array, not per slot:
   `sum-int-view` branches on `int-slots-kind` and passes each branch's literal kind to
@@ -360,7 +368,9 @@ What they show:
   dictionary at run time (seed friction item 40, [docs/friction-rust-seed.md](docs/friction-rust-seed.md)). See "Views" under Design choices.
 - **The pinned compiler links the standard library as an object LLVM cannot see into**,
   so every standard-library operation stays a call (seed friction item 20, [docs/friction-rust-seed.md](docs/friction-rust-seed.md)); patch 0006 lowers
-  it with the program at `--opt-level 2`.
+  it with the program at `--opt-level 2`. Stage 3 has the same gap one module at a time:
+  `upstream/stage3/0011` gives each module the library's scalar implementations, and
+  ThinLTO joins the program's own modules (friction 21 and 22).
 - **Memory is the mapping.** Cinch's peak resident set is 252 MiB, the file it touched;
   pyarrow's is 301 MiB, the file and its interpreter.
 
@@ -624,9 +634,22 @@ this one only once they reproduce on Stage 3.
     as bitcode at each call site (`CINCH_SCALAR_IMPORTS=1`, since `1f5110689`), but only
     through a constructor a program's build cannot reach. *Patch:* `upstream/stage3/0011`,
     `Base::import_scalars`; `cinch-project` uses it at `--opt` 1 or more. With it the same
-    sum runs at 0.5 ns a slot. Calls between a program's own modules stay out of line;
-    `--clang-flag -flto=thin` with `--link -flto=thin --link -fuse-ld=lld --link -no-pie`
-    links them with ThinLTO, which took cinch-flatbuffers' reader bench from 0.17 to 0.13 s.
+    sum runs at 0.5 ns a slot. Calls between a program's own modules are friction 22.
+22. **Calls between a program's own modules stay out of line, and plain ThinLTO keeps most
+    of them.** Upstream builds nothing with link-time optimisation, and its program build
+    (the `cinch-bootstrap` crate) takes clang and link flags but chooses none, so a reader
+    split across modules pays a call for every accessor: cinch-flatbuffers' reader bench,
+    whose loads are in `flatbuffers/build` and whose accessors are in `flatbuffers/read`,
+    ran in 0.17 s against the Rust `flatbuffers` crate's 0.03. ThinLTO at LLVM's default
+    limits took it to 0.13 s: a module exports a small wrapper (`load-scalar.lent`) that
+    forwards to a private body with its cold paths, and the body is over the default
+    import limit (100 instructions), so each load stayed a call with seven saved
+    registers. With the import limit and inline threshold at 2000 it runs in 0.06 s, the
+    same build time (3.5 s) and a binary 0.5% larger; the import limit alone gives 0.08.
+    *Here:* `cinch-project` links with ThinLTO at `--opt` 2 or more, those limits, lld and
+    `-no-pie` (the library object is not position-independent); `--no-lto` measures
+    without. Every result is the same: Arrow's gold files 91/91, FlatBuffers 51/51.
+    *Change:* the crate could offer the same as its program build's default at `-O2`.
 
 ### To recheck on Stage 3
 

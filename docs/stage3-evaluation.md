@@ -139,19 +139,25 @@ foreign import needs to the link, as the seed's `--native-object` does.
 
 - A two-module program, and one whose module calls into `data/float` (not in the base
   package), build and run: about 2 s each.
-- Arrow builds and passes on patched Stage 3 (`upstream/stage3/0001` to `0009`, main
-  `f62aebdfa`): `main.cinch` exits 0 (the round trip), and the integration driver, built
+- Arrow builds and passes on patched Stage 3 (`upstream/stage3/0001` to `0012`, main
+  `afc1a8f94`): `main.cinch` exits 0 (the round trip), and the integration driver, built
   with `--link` to the codecs' shared library, passes the gold files, 91 of 91, as on the
   seed. Unpatched Stage 3 still stops at `arrow/buf` (friction 9, the region gaps).
   Getting there took four changes to our code, each to the form upstream's own code uses
   (README friction 15 to 18): proved reads stay in the module that proves them, with
   checked readers exported instead; a conversion moves out of a `let`-bound lambda; the
   codecs' foreign import declares `[IO]`; two comparisons passed as values are wrapped.
-- Speed, one run each on the VM, `--opt-level 2`, the bench of README "Speed": Stage 3's
-  build sums the int64 file through the view kernel (`reader`) at 9.3 ns/slot, the seed's
-  at 15.2; `bulk` 3.2 against 5.9, `sum` 8.7 against 7.9, the per-slot `slots` path 208
-  against 185. Every sum agrees. Reconnaissance: one run, one machine; nothing is chosen
-  on it yet.
+- Speed, the bench of README "Speed", 2026-12-21. Built module by module, Stage 3 left
+  every call into the library object out of line: the proved column sum ran at 9.3 ns a
+  slot. With patch 0011 (the library's scalars imported into each module) and ThinLTO
+  across the program's modules (friction 22, `cinch-project`'s default at `--opt 2`), the
+  sum runs at 0.4 ns a slot, as pyarrow's does, the view kernel at 0.9 and the narrow
+  widths at 0.3. The paths that allocate per read stay slow (`slots` 185 ns, `values`
+  57 to 65): about half their instructions free short-lived objects through the
+  runtime's out-of-line release. cinch-flatbuffers' reader bench, against the Rust
+  `flatbuffers` crate's 0.03 s: 0.17 s module by module, 0.06 s with ThinLTO at raised
+  limits (the seed's patched build: 0.07). Every sum agrees. Reconnaissance: one machine;
+  nothing is chosen on it yet.
 - FlatBuffers stopped at `flatbuffers/read` with "bootstrap.object: source and provider
   symbols collide", naming nothing. Patch `upstream/stage3/0001` makes that refusal name
   the unit; it named `flatbuffers/build.abs-of`, which reduced to a library module whose
