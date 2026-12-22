@@ -1,12 +1,21 @@
 Subject: [PATCH] A module's library roots are its own definitions only
 
-A module whose proof mentions a function imported from another module holds
-that function's body (so the proof can unfold it), and the default-roots
-export filter let it through as a root, because definitions of a module with
+A module whose proof names a function imported from another module holds
+that function's body, and the default-roots export filter let it through as
+a root, because definitions of a module with
 no export context were allowed. The module then published the imported
 function as its own unit, and the object pass refused it: "unit lib/a.sub-of
 is already provided by the library object". When the contexts name this
 compile's modules, a definition of any other module is no longer a root.
+
+The design keeps such a body logical: "A retained logical unit is erased
+after proof checking and supplies neither runtime templates nor runtime call
+summaries" (design/interface-checking.md). Through
+`tooling/run-stage-targets.sh --stage 3`, on main, the build of `seven`
+below fails with "source and provider symbols collide" whether its proof
+needs `sub-of` unfolded or not (`x - 0 == x` needs nothing of it); a proof
+over a primitive alone, or a runtime call of `sub-of`, builds. The test
+`staged_proof_imports` is that program.
 
 Reproducer (three files; the seed builds and runs it, exit 7):
 

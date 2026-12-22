@@ -1,9 +1,10 @@
-//! A module whose proof mentions an imported function builds with that module.
+//! A module whose proof names an imported function builds with that module.
 mod common;
 use common::cinch_corpus::source;
 
-/// The proof brings the imported body into the module so it can be unfolded;
-/// the module still publishes only its own definitions.
+/// The proof needs no unfolding (`x - 0 == x`), but naming `sub-of` brings its body into
+/// `fixture/seven`, which must still publish only its own definitions: `fixture/sub`'s
+/// object provides `sub-of`.
 #[test]
 fn a_proof_over_an_imported_function_does_not_republish_it() {
     let dir = common::project(
