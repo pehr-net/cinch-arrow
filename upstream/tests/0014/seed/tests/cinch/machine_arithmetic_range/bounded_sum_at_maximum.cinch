@@ -1,0 +1,12 @@
+-- expect: check
+-- The guard allows the exact endpoint.
+import data/core
+
+g: (i + 4 <= 9223372036854775807) => (i: I64) -> I64
+g i = i
+
+h: I64 -> I64
+h i = if i <= 9223372036854775803 then g i else 0
+
+main: Int
+main = 0

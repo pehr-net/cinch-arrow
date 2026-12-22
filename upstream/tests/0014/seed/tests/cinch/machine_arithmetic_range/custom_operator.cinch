@@ -1,0 +1,15 @@
+-- expect: refuse "needs `Dec` evidence or a branch fact at this use"
+import data/core
+import data/machine
+
+instance AddI64: Add I64
+  (+) x y = 127
+
+g: (i <= 110) => (i: I64) -> I64
+g i = i
+
+h: I64 -> I64
+h i = if i <= 100 then g (i + 4) else 0
+
+main: Int
+main = 0

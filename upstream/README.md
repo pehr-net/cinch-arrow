@@ -183,7 +183,7 @@ cinch-flatbuffers' `infra/run.py --patched` build with that seed.
 | `compiler/0013-*` | `stage3/0013` | A comparison's operand that is the base `wrapping-add-i64` or `wrapping-sub-i64` by an integer literal reads as the exact sum or difference where `facts_prove` shows the operand keeps it in range (the condition stated on the operand, since the seed's difference reader gives a machine-sorted sum its carrier's range); a comparison against such a difference is stated with the literal added on the other side, the form a precondition states | The same eight cases give the same answers as on Stage 3: the `I64` load guard with or without `4 <= n` and the bounded sum accepted, each refused before; the open sum, the off-by-one, the wrapping subtraction and the missing lower bound refused; a bound held in a `let` refused on both. cinch-flatbuffers 51/51 at -O0 and -O2; every Arrow check step passes, gold 91/91 | As for its pair: the guard a reader of `bytes-load-le32-at`'s signature writes first is refused today |
 | `compiler/0004-*` | `stage3/0004` | A keyword token where the parser expects a name, or a keyword followed by `:` as a signature member, is refused at its line and column as a reserved keyword, in the words Stage 3's 0004 uses and with the reference anchor; before, "expected a name, found Own", and for `proof` as a method a complaint about modifiers | Compiles (`cargo check`); the shared cases in `tests/0004` (a function and a signature method named `own`, a method named `proof`, a record field named `own` still accepted) expect one message from both compilers, run by `infra/pr.py check 0004` | Upstream's definition of done counts diagnostics among what both compilers must share; with it, one test covers both |
 
-## Found, not patched: the seed proves a false bound
+## The seed proves a false bound (`compiler/0014`)
 
 The seed proves `i + 4 <= 9223372036854775807` for any `I64` `i`, with no fact about `i`;
 the bound is false at `i = 2^63 - 1`. Stage 3 refuses it. Found 2026-12-21 on main
@@ -209,19 +209,30 @@ the termination reader's `wrapping-sub-i64`; in a precondition the same `Bin` is
 arithmetic (`has_arith`: "index arithmetic is mathematical"), and the fact is false. The
 `Nat` arm beside it already refuses a difference (`!has_sub`).
 
-*Tried as `compiler/0014`, held.* It states a bounded sort's range only of a term that is
-not arithmetic, in `sort_domain` and omega's `sort_domain_rows` alike. That is sound: the
-three false bounds are refused. It is not complete: under `if i <= 100`, `i + 4 <= 2^63 - 1`
-is now refused too, since the seed reads machine-sorted arithmetic as an opaque term and,
-with the false range gone, has nothing left to prove a true bound with. Stage 3 accepts it,
-reading the sum as exact. So 0014 would make the seed refuse a form Stage 3 accepts, which
-our rule for a compiler patch does not allow (`infra/pr.py check 0014`, 2026-12-22, the case
-`bounded_sum_is_proved_from_the_branch`). The real fix separates the two meanings one
-machine-sorted `Bin` now carries, the wrapped value and exact arithmetic in a fact, and
-reads the second exactly; that is upstream's design (`09c43893d`), so the finding goes to
-upstream as a report with this analysis, not as a patch. 0013's seed half does not depend
-on any of it: it states its range condition on the operand, which the false fact cannot
-supply.
+*Patched as `compiler/0014`, ready, not sent.* Two rules, in one commit. A bounded sort's
+range is stated only of a term that is not arithmetic, in `sort_domain` and omega's
+`sort_domain_rows` alike, which refuses the three false bounds. That alone also refused a
+true bound Stage 3 accepts, `i + 4 <= 2^63 - 1` under `if i <= 100`, so the guarded step is
+proved from its operand: for a literal step k >= 0 and a bound b in the carrier, refuting
+`x + k <= b` adds `x > b - k`, an edge that holds for the exact and the wrapping reading
+alike, since the step fits wherever it applies (and symmetrically for `x - k`). It covers
+one bounded variable, a literal step and a constant bound. The operand rule is Codex's,
+written for this branch after our first version was held; the commits carry both agents'
+trailers. Checked through `infra/pr.py check 0014` on `e5cec2255`, 2026-12-22: the bootstrap
+check, all ten `machine_arithmetic_range` cases with the same answers on the seed and Stage
+3, `machine_arithmetic_range.rs`, and the seed's `termination_regressions`, `linear_facts`,
+`range_facts`, `grind_omega`, `tactic_omega` and `machine_clauses`, each giving the same
+results as on main. The longer-term fix, separating the two meanings one machine-sorted
+`Bin` carries, stays upstream's design (`09c43893d`); the pull request asks about it. Its
+description: `compiler/0014-description.md`.
+
+Three of the seed's own test files fail one test each on main `e5cec2255`, with or without
+any patch: `range_facts` (`a_cps_call_drops_its_argument_fact`, "clause for poke has too
+many patterns"), `grind_omega` (`presburger_exchange_saturates_beyond_four_rounds`,
+"expected end of input, found Backslash") and `tactic_omega`
+(`omega_gcd_cuts_prove_parity_and_tightened_bounds`, "expected a `Bisim` proof"). Each is a
+test source the current parser no longer reads, not a wrong proof. A report, if Pehr
+decides to send one.
 
 ## Not patched
 

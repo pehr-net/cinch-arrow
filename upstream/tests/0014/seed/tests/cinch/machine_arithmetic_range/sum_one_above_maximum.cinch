@@ -1,0 +1,12 @@
+-- expect: refuse "needs `Dec` evidence or a branch fact at this use"
+-- The guard admits one value outside the safe interval.
+import data/core
+
+g: (i + 4 <= 9223372036854775807) => (i: I64) -> I64
+g i = i
+
+h: I64 -> I64
+h i = if i <= 9223372036854775804 then g i else 0
+
+main: Int
+main = 0

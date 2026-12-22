@@ -1,5 +1,14 @@
-tests: arithmetic over machine integers has no carrier range in a fact
+tests: machine arithmetic in a fact has no carrier range, and a guarded step is proved
 
-Three bounds that are false near the edge of I64 and must be refused, and
-two that stay proved: a variable in its own range, and a sum bounded by a
-branch.
+Ten cases in machine_arithmetic_range. Three bounds false near the edge
+of I64 are refused. A variable keeps its range, and a sum bounded by a
+branch is proved. At each end the guard that just suffices is accepted
+and the one a step beyond is refused. A user-defined `+` is not read as
+arithmetic.
+
+machine_arithmetic_range.rs checks that a proof cites the guard and
+fails against a weaker one, refuses a step in the wrong direction, a
+product and a nested step, and, over small signed and unsigned ranges,
+that every bound proved holds for both the exact and the wrapped result.
+
+Co-Authored-By: Codex <codex@openai.com>
