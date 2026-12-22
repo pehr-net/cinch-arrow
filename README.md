@@ -320,7 +320,10 @@ differently from a direct parse. The gold values have three decimals and stay be
 Users install Stage 3, the compiler written in Cinch; the figures below are Stage 3's,
 patched (`upstream/stage3/`, main `afc1a8f94`, built through `cinch-project` at `--opt 2`,
 which imports the library's scalars and links the program's modules with ThinLTO), beside
-the Rust seed's from 2026-12-20. Unpatched Stage 3 does not build Arrow (friction 9).
+the Rust seed's from 2026-12-20. Unpatched Stage 3 does not build Arrow (friction 9). Re-measured on main `e5cec2255`
+(2026-12-22, `python3 infra/stage3.py program bench.cinch --patched --opt 2`): the same
+within noise, the paths that allocate per read 5 to 10% slower. On that main the Rust seed's
+own figures are 25 to 30% slower than on our earlier pin (`19f6497a`), pyarrow unchanged.
 [docs/stage3-evaluation.md](docs/stage3-evaluation.md) is the full evaluation.
 
 Reconnaissance: nothing is chosen on these numbers. They say where a Cinch reader's time
