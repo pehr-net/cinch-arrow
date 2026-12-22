@@ -203,11 +203,21 @@ states the carrier's range of any term of a bounded sort, so the difference read
 `i + 4 <= 2^63 - 1` as a fact. That is right where a `Bin` denotes the wrapped value, as in
 the termination reader's `wrapping-sub-i64`; in a precondition the same `Bin` is exact
 arithmetic (`has_arith`: "index arithmetic is mathematical"), and the fact is false. The
-`Nat` arm beside it already refuses a difference (`!has_sub`). *Fix, not written:* state a
-bounded sort's range only of a term that denotes one machine value (a variable, an
-application), not of arithmetic over them; it touches the termination reader's design, so
-it waits on a decision. 0013's seed half does not depend on it: it states its range
-condition on the operand, which the false fact cannot supply.
+`Nat` arm beside it already refuses a difference (`!has_sub`).
+
+*Tried as `compiler/0014`, held.* It states a bounded sort's range only of a term that is
+not arithmetic, in `sort_domain` and omega's `sort_domain_rows` alike. That is sound: the
+three false bounds are refused. It is not complete: under `if i <= 100`, `i + 4 <= 2^63 - 1`
+is now refused too, since the seed reads machine-sorted arithmetic as an opaque term and,
+with the false range gone, has nothing left to prove a true bound with. Stage 3 accepts it,
+reading the sum as exact. So 0014 would make the seed refuse a form Stage 3 accepts, which
+our rule for a compiler patch does not allow (`infra/pr.py check 0014`, 2026-12-22, the case
+`bounded_sum_is_proved_from_the_branch`). The real fix separates the two meanings one
+machine-sorted `Bin` now carries, the wrapped value and exact arithmetic in a fact, and
+reads the second exactly; that is upstream's design (`09c43893d`), so the finding goes to
+upstream as a report with this analysis, not as a patch. 0013's seed half does not depend
+on any of it: it states its range condition on the operand, which the false fact cannot
+supply.
 
 ## Not patched
 
