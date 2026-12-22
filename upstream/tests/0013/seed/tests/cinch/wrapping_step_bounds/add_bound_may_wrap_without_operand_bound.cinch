@@ -1,0 +1,13 @@
+-- expect: refuse "needs `Dec` evidence or a branch fact at this use"
+-- With i unbounded, i + 4 may wrap to a small value, so the guard proves nothing.
+import data/core
+import data/bytes
+import data/machine
+
+load-u32: Bytes -> I64 -> I64
+load-u32 b i =
+  let n = bytes-len-i64 b in
+  if 0 <= i && wrapping-add-i64 i 4 <= n then u32-to-i64 (bytes-load-le32-at b i) else 0
+
+main: Int
+main = if eq-i64 (load-u32 (bytes-new 8) 4) 0 then 0 else 1

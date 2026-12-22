@@ -1,0 +1,8 @@
+-- expect: refuse "`target rewrite` is retired"
+-- The retired form is still refused, with its message.
+import data/core
+
+target rewrite foo: Int
+
+main: Int
+main = 0

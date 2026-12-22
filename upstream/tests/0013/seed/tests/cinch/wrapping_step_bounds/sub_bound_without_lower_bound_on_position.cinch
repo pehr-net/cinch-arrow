@@ -1,0 +1,13 @@
+-- expect: refuse "needs `Dec` evidence or a branch fact at this use"
+-- The load also needs 0 <= i, which nothing states.
+import data/core
+import data/bytes
+import data/machine
+
+load-u32: Bytes -> I64 -> I64
+load-u32 b i =
+  let n = bytes-len-i64 b in
+  if i <= wrapping-sub-i64 n 4 then u32-to-i64 (bytes-load-le32-at b i) else 0
+
+main: Int
+main = if eq-i64 (load-u32 (bytes-new 8) 4) 0 then 0 else 1

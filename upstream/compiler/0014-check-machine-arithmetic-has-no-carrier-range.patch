@@ -1,0 +1,40 @@
+Subject: [PATCH] check: arithmetic over machine integers has no carrier-range axiom
+
+DRAFT: evidence to follow.
+--- a/seed/src/omega.rs
++++ b/seed/src/omega.rs
+@@ -375,7 +375,9 @@ fn sort_domain_rows(t: &ITerm, sorts: &Sorts) -> Vec<OmegaRow> {
+         Some(IntSort::Nat | IntSort::WideUnsigned) if !has_sub(t) => {
+             vec![OmegaRow { terms: vec![(t.clone(), -1)], c: 0 }]
+         }
+-        Some(IntSort::Bounded(lo, hi)) => {
++        // Arithmetic over machine integers is exact in a fact, so only a
++        // term that is not arithmetic lies in its carrier's range.
++        Some(IntSort::Bounded(lo, hi)) if !matches!(t, ITerm::Bin(..)) => {
+             let mut out = vec![OmegaRow { terms: vec![(t.clone(), 1)], c: hi }];
+             if let Some(neg_lo) = lo.checked_neg() {
+                 out.push(OmegaRow { terms: vec![(t.clone(), -1)], c: neg_lo });
+diff --git a/seed/src/types.rs b/seed/src/types.rs
+index f0355f7f3..11f941c8f 100644
+--- a/seed/src/types.rs
++++ b/seed/src/types.rs
+@@ -2899,7 +2899,9 @@ fn read_negated(g: &PTerm, sorts: &Sorts) -> DiffReading {
+ 
+ /// A term's sort axioms: a `Nat` value is non-negative (unless it is a
+ /// difference, whose exact value may be negative), a machine integer or
+-/// `Char` lies in its range.
++/// `Char` lies in its range. Arithmetic over machine integers is exact in
++/// a fact (`i + 4` may exceed `I64`), so it has no range axiom; the
++/// operands keep theirs.
+ fn sort_domain(t: &ITerm, sorts: &Sorts) -> Vec<DiffLe> {
+     #[crate::grows_stack]
+     fn has_sub(t: &ITerm) -> bool {
+@@ -2911,7 +2913,7 @@ fn sort_domain(t: &ITerm, sorts: &Sorts) -> Vec<DiffLe> {
+     }
+     match sorts.term(t) {
+         Some(IntSort::Nat | IntSort::WideUnsigned) if !has_sub(t) => vec![DiffLe { x: None, y: Some(t.clone()), c: 0 }],
+-        Some(IntSort::Bounded(lo, hi)) => vec![
++        Some(IntSort::Bounded(lo, hi)) if !matches!(t, ITerm::Bin(..)) => vec![
+             DiffLe { x: Some(t.clone()), y: None, c: hi },
+             DiffLe { x: None, y: Some(t.clone()), c: -lo },
+         ],

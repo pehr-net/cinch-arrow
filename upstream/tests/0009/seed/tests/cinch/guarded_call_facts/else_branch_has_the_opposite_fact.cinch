@@ -1,0 +1,17 @@
+-- expect: refuse "needs `Dec` evidence or a branch fact at this use"
+-- In the else branch the guard is false.
+import data/core
+
+data Box = { count: I64 }
+
+len: Box -> I64
+len b = b.count
+
+get: (0 <= i, i < len b) => (b: Box) -> (i: I64) -> I64
+get b i = i
+
+f: Box -> Box -> I64 -> I64
+f b c i = if 2 < len b then 0 else get b 2
+
+main: Int
+main = 0

@@ -1,0 +1,5 @@
+tests: arithmetic over machine integers has no carrier range in a fact
+
+Three bounds that are false near the edge of I64 and must be refused, and
+two that stay proved: a variable in its own range, and a sum bounded by a
+branch.

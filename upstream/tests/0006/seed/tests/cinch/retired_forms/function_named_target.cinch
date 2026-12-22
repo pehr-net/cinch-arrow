@@ -1,0 +1,9 @@
+-- expect: check
+-- `target` is not reserved, so it names a function; only `target rewrite` is retired.
+import data/core
+
+target: Int -> Int
+target v = v
+
+main: Int
+main = target 0

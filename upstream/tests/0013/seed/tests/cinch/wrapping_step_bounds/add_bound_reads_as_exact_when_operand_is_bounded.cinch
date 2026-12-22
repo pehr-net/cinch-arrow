@@ -1,0 +1,13 @@
+-- expect: check
+-- i + 4 cannot wrap while i < 2^31, so the guard reads as i + 4 <= n.
+import data/core
+import data/bytes
+import data/machine
+
+load-u32: Bytes -> I64 -> I64
+load-u32 b i =
+  let n = bytes-len-i64 b in
+  if 0 <= i && i < 2147483648 && wrapping-add-i64 i 4 <= n then u32-to-i64 (bytes-load-le32-at b i) else 0
+
+main: Int
+main = if eq-i64 (load-u32 (bytes-new 8) 4) 0 then 0 else 1

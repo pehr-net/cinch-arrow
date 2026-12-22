@@ -1,0 +1,12 @@
+-- expect: refuse "needs `Dec` evidence or a branch fact at this use"
+-- `i - 4` is below I64 when i is near its bottom.
+import data/core
+
+g: (-9223372036854775808 <= i - 4) => (i: I64) -> I64
+g i = i
+
+h: I64 -> I64
+h i = g i
+
+main: Int
+main = 0

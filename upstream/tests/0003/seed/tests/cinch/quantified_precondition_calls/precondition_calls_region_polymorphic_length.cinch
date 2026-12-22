@@ -1,0 +1,14 @@
+-- expect: check
+-- A precondition may call a word-valued function quantified over a region, as it may a plain one.
+import data/core
+
+data Box (s: Region) = { count: I64 }
+
+len: forall {s: Region}. Box s -> I64
+len b = b.count
+
+get: forall {s: Region}. (0 <= i, i < len b) => (b: Box s) -> (i: I64) -> I64
+get b i = i
+
+main: Int
+main = 0

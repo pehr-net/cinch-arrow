@@ -1,0 +1,12 @@
+-- expect: refuse "needs `Dec` evidence or a branch fact at this use"
+-- `i + 4` is exact in a fact and exceeds I64 when i is near its top, so nothing proves it.
+import data/core
+
+g: (i + 4 <= 9223372036854775807) => (i: I64) -> I64
+g i = i
+
+h: I64 -> I64
+h i = g i
+
+main: Int
+main = 0

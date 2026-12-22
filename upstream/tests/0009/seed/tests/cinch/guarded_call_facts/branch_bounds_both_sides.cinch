@@ -1,0 +1,17 @@
+-- expect: check
+-- Both bounds come from the branch.
+import data/core
+
+data Box = { count: I64 }
+
+len: Box -> I64
+len b = b.count
+
+get: (0 <= i, i < len b) => (b: Box) -> (i: I64) -> I64
+get b i = i
+
+f: Box -> Box -> I64 -> I64
+f b c i = if 0 <= i && i < len b then get b i else 0
+
+main: Int
+main = 0

@@ -1,0 +1,12 @@
+-- expect: check
+-- A variable of I64 still lies in I64.
+import data/core
+
+g: (i <= 9223372036854775807) => (i: I64) -> I64
+g i = i
+
+h: I64 -> I64
+h i = g i
+
+main: Int
+main = 0

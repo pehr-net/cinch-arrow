@@ -122,7 +122,7 @@ mentions any item.
 | 21, compiler 0004 (closure crash with `--interface-optimisations`) | Still crashes the bench | aegraph on main runs the bench without crashing, but keeps the skip that causes it, so it may only hide the bug | Wait: re-test once aegraph lands; a smaller reproducer would settle it. Rebased as `main/0004-*` |
 | 35, compiler 0007 (`case decide` tests a static `Yes` or `No` at run time) | Main `ef24169a4` (fetched 2026-12-20 14:50) has no such rule; 0007 applies unchanged | None found in the branch list | Yes |
 | 25 (a type named `Task` is linear) | Still compares the bare name | None | Yes; no patch yet |
-| 13, docs 0001 (`#[diverges]` on a foreign import) | Main's compiler still refuses all three of reference 15's examples | None | Yes, rebased as `main/docs-0001-*` |
+| 13, docs 0001 (`#[diverges]` on a foreign import) | Withdrawn: Stage 3 accepts it, as main's reference 23 now says; only the seed refuses | None | No |
 | docs 0002 to 0009 | Apply unchanged; the three examples they add run on main; the `<=` termination rule is unchanged | None (branches touching the same words change only test fixtures or add a warning) | Yes |
 | 22, 23, 24 (three diagnostics) | Same messages on main | None | Yes; no patch yet |
 
@@ -155,7 +155,7 @@ pinned compiler, and the patched chapters' examples otherwise behave as before (
 
 | Patch | Item | Change |
 | --- | --- | --- |
-| `docs/0001-*` | 13 | `#[diverges]` comes off four foreign-import examples in reference 15, which the compiler refuses verbatim; reference 23's table names functions only |
+| `superseded/0001-docs-*` | 13 | Withdrawn 2026-12-22. It took `#[diverges]` off reference 15's foreign-import examples because the seed refuses it there, but Stage 3 accepts it and main's reference 23 now admits it on a `foreign` declaration: the documentation is right for the compiler users get, and the seed is the one behind. What could go instead is a seed change admitting it, the other direction |
 | `docs/0002-*` | 17 | Reference 15: Rust code links as a shared library; a static one clashes with the runtime's allocator symbols |
 | `docs/0003-*` | 13 (Stage 3) | Reference 02 against main `f62aebdfa`: the keyword table as the shared lexer reads it (`try`, `catch` in; `to`, `target` are names), the message a reserved name gives (with `stage3/0004`), and the retired words that cannot start a definition (with `stage3/0006`). Supersedes the seed-era 0003, now in `superseded/` |
 | `docs/0004-*` | 14 | Reference 09: the three types `main` accepts, and the spelling with two effects |
