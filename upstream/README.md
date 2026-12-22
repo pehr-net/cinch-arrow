@@ -53,17 +53,18 @@ Patches to the self-hosted compiler (`compiler/`) and its build crate
 `work/cinch-stage3-up`, and stops at one that does not apply) and used with
 `infra/stage3.py program --patched` (whose driver links the patched crate).
 
-**Each patch is one change for one reason, and stands alone.** No two touch the same file;
-each applies by itself to main and in order (`git apply --check`, 2026-12-21). Where one
+**Each patch is one change for one reason, and stands alone.** No two touch the same
+function; two share a file (0009 and 0013 both edit `core/reduce.cinch`, in different
+functions). Each applies by itself to main and in order (`git apply --check`, 2026-12-21). Where one
 patch's evidence needs another's, the row says so: 0009's region case needs 0003, its plain
 case does not. Built alone to Stage 1 (`infra/stage3.py build --only N --stages 1`,
 2026-12-21): with 0009 only, a plain `Box`'s guarded `get` is accepted and its unguarded
 and off-by-one calls refused, while a region `Box`'s `get` cannot be declared; with 0003
-only, the region `get` is declared and every guarded call, plain or region, is refused. A patch that does two things is split, and a fix found while writing one is
+only, the region `get` is declared and every guarded call, plain or region, is refused. With 0013 only, `i <= wrapping-sub-i64 n 4` under `0 <= i` and the bounded `wrapping-add-i64` guard are accepted before a word load, and the open sum, the off-by-one, the wrapping subtraction and the missing lower bound refused; with 0012 only, all of them are refused. A patch that does two things is split, and a fix found while writing one is
 its own patch. No upstream branch touches these spots (0001 and 0002
 checked 2026-12-20 over the 80 most recent). The number 0005 is unused (its first form is in
 `superseded/`). `held/0010` is the export half of friction 9's fifth gap, not applied: alone
-it moves the refusal from the exporting module to every module that imports it. Arrow needs none of it: with 0001 to 0012, `main.cinch` runs and the
+it moves the refusal from the exporting module to every module that imports it. Arrow needs none of it: with 0001 to 0013, `main.cinch` runs and the
 integration driver passes the gold files, 91 of 91 (2026-12-21).
 
 | Patch | Friction | What it changes | Evidence | Why upstream would want it |
@@ -77,6 +78,7 @@ integration driver passes the gold files, 91 of 91 (2026-12-21).
 | `stage3/0008-*` | 14 | `cinch-bootstrap` labels each module's diagnostics with the module's file in the program, replacing the build copy's path; the entry's lines name `Main.cinch` | `lib/bump: ... found Bool (in lib/bump.cinch:6:14)`; a crate test covers it (`diagnostics_name_the_module_file`). Our driver maps `Main.cinch` to the real entry file | Without it, a multi-module build's error names a module, or for the entry nothing, and never a file |
 | `stage3/0011-*` | 21 | `Base::import_scalars` gives a program built through `run_pass` from a stage directory the provider's scalar implementations at each call site, as `with_scalar_imports` (since 1f5110689, `CINCH_SCALAR_IMPORTS=1`) gives upstream's own optimised build; the `library.ll` beside the base object is refused unless its hash is the one the interface package records | Arrow's bench at -O2 on Stage 3: the proved column sum over 32M int64 slots 0.31 s to 0.02 s (16.0 ms, 0.5 ns a slot; pyarrow 0.4), the view kernel 9.3 to 0.8 ns a slot; `prim/machine` calls left in the executable 344 to 3; every sum unchanged, gold 91/91. One public method and a split of `Imports::build`; nothing changes for a caller that does not opt in | A program built the way upstream's own tests build one pays an external call for every `wrapping-add-i64` into the prebuilt library: on Stage 3 that, not the proof, was most of a proved loop's cost |
 | `stage3/0012-*` | none | The runtime word `cinch.runtime.natFromI64` lowers through `nat-from-i64-fast`, the inline tagging the bytes and array workers use for a count, instead of always calling `cinch_nat_from_i64`; a value past 2^62 - 1 or below 0 still calls it | cinch-flatbuffers' reader bench, ThinLTO, -O2: 96M of 3.73G instructions (2.6%) were that call, one per bounded `u32` load; now none, output unchanged; gold 91/91, FlatBuffers 51/51. Three lines in `runtime-ir` | The standard library's bound for an `I64` load position (`nat-from-i64 i <= n - 4`, as `crypto/ml-dsa` writes it) reaches this word, so every bounds-checked word load paid a runtime call that the same operation, named directly, does not |
+| `stage3/0013-*` | 23 | `wrapping-add-i64` and `wrapping-sub-i64` of the base library read as the exact sum and difference where the facts in force prove that value lies in `I64`'s range, through the checker's own prover; elsewhere they are not read, as before | Accepted, each refused before: `0 <= i && i <= wrapping-sub-i64 n 4` before `bytes-load-le32-at b i` (with or without `4 <= n`), and `wrapping-add-i64 i 4 <= n` under `i < 2^31`. Refused: the open sum that can wrap, an off-by-one, a subtraction that wraps, the bound without `0 <= i`. cinch-flatbuffers' reader bench with its `u32` load on the `I64` bound: 2.21G to 1.68G instructions (24%), 0.06 s to 0.05 s; gold 91/91, FlatBuffers 51/51 | The guard a reader of `bytes-load-le32-at`'s signature writes first is refused, and the form that passes routes an `I64` through `Nat` on every load |
 | `stage3/0009-*` | 9 | A branch on a call's word result is evidence for a precondition: the guard reads `len b` as the same `fn:` application the precondition holds, through the same reader, for a pure call to a defined value | Plain and region `Box`: `if 2 < len b` and `if 0 <= i && i < len b` before `get b i` accepted; unguarded, `get b 3` under `2 < len b`, a guard on another box, another function, the wrong direction or the else branch refused. Before, every guard over an `I64`-returning call was refused, which the seed accepts | Without it a precondition over a call can be stated and never met, except by `decide` |
 
 ## Where each item stands, 2026-12-20

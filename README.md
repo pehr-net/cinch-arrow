@@ -650,6 +650,16 @@ this one only once they reproduce on Stage 3.
     `-no-pie` (the library object is not position-independent); `--no-lto` measures
     without. Every result is the same: Arrow's gold files 91/91, FlatBuffers 51/51.
     *Change:* the crate could offer the same as its program build's default at `-O2`.
+23. **An `I64` bound written with a wrapping step is not read as arithmetic.** A word load
+    states its precondition in `I64` (`i + 4 <= bytes-len-i64 b`), but `+` and `-` on
+    `I64` have no instance (friction 20) and the checker does not read the
+    `wrapping-add-i64` and `wrapping-sub-i64` that compile, so the plain guard
+    `if 0 <= i && i <= wrapping-sub-i64 n 4` is refused. The standard library's own form
+    goes through `Nat` (`nat-from-i64 i <= n - 4`), and pays a tag, a conversion and a
+    `Nat` compare on every load. *Patch:* `upstream/stage3/0013` reads a wrapping step as
+    exact where the facts prove its value stays in range, and nowhere else.
+    cinch-flatbuffers' `u32` load takes the `I64` bound with it: 24% fewer instructions
+    in its reader bench, 0.06 s to 0.05 s (Rust 0.03). The seed refuses that bound.
 
 ### To recheck on Stage 3
 

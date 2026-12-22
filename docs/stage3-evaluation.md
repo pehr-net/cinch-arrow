@@ -139,7 +139,7 @@ foreign import needs to the link, as the seed's `--native-object` does.
 
 - A two-module program, and one whose module calls into `data/float` (not in the base
   package), build and run: about 2 s each.
-- Arrow builds and passes on patched Stage 3 (`upstream/stage3/0001` to `0012`, main
+- Arrow builds and passes on patched Stage 3 (`upstream/stage3/0001` to `0013`, main
   `afc1a8f94`): `main.cinch` exits 0 (the round trip), and the integration driver, built
   with `--link` to the codecs' shared library, passes the gold files, 91 of 91, as on the
   seed. Unpatched Stage 3 still stops at `arrow/buf` (friction 9, the region gaps).
