@@ -1,0 +1,8 @@
+-- expect: check
+-- A record field may still be called `own`.
+import data/core
+
+data Holder = { own: Int }
+
+main: Int
+main = 0

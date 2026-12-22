@@ -1,0 +1,9 @@
+-- expect: refuse "`own` is a reserved keyword and cannot be used as a name"
+-- A reserved word cannot name a signature method.
+import data/core
+
+signature Holds a
+  own: a -> Int
+
+main: Int
+main = 0

@@ -1,0 +1,5 @@
+tests: a reserved word in a name position is named as reserved
+
+On the seed and on Stage 3, a top-level function and a signature method
+named `own` or `proof` are refused with the same message, and a record
+field named `own` is still accepted.

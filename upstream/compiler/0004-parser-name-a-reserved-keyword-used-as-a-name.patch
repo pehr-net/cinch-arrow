@@ -1,0 +1,66 @@
+Subject: [PATCH] parser: name a reserved keyword used as a binding or method name
+
+The seed refuses a reserved word in a name's place, but says only
+"expected a name, found Own", and for `proof` as a signature method
+blames a modifier ("modifiers on signature methods are not supported").
+Neither says the word is reserved.
+
+A keyword token where a name is expected, or a keyword followed by `:`
+as a signature member, is now refused at its line and column with the
+words Stage 3 uses for the same case:
+
+    `own` is a reserved keyword and cannot be used as a name (every
+    reserved word: reference/02-lexical-structure.md#identifiers-and-keywords)
+
+A program that parsed before parses the same; only the message for one
+that did not changes.
+--- a/seed/src/parser.rs
++++ b/seed/src/parser.rs
+@@ -761,6 +761,23 @@ fn with_machine_target(attrs: Vec<Attribute>, machine: &Name) -> Result<Vec<Attr
+     Ok(out)
+ }
+ 
++/// The reserved word a keyword token spells, or `None` for a name.
++fn reserved_word(tok: &Tok) -> Option<String> {
++    match tok {
++        Tok::VarId(_) | Tok::ConId(_) => None,
++        other => token_as_ident_segment(other),
++    }
++}
++
++/// The refusal for a reserved word in a name's place, worded as Stage 3 words it, with the
++/// reference section that lists every reserved word.
++fn reserved_name_message(word: &str) -> String {
++    format!(
++        "`{word}` is a reserved keyword and cannot be used as a name \
++         (every reserved word: reference/02-lexical-structure.md#identifiers-and-keywords)"
++    )
++}
++
+ pub(crate) fn token_as_ident_segment(tok: &Tok) -> Option<String> {
+     match tok {
+         Tok::VarId(s) | Tok::ConId(s) => Some(s.clone()),
+@@ -2133,7 +2150,10 @@ impl<'a> Parser<'a> {
+                 self.expect(&Tok::RParen, "`)`")?;
+                 Ok(Name::new(op, span))
+             }
+-            t => Err(self.err(format!("expected a name, found {}", describe(&t)))),
++            t => Err(self.err(match reserved_word(&t) {
++                Some(word) => reserved_name_message(&word),
++                None => format!("expected a name, found {}", describe(&t)),
++            })),
+         }
+     }
+ 
+@@ -2638,6 +2658,11 @@ impl<'a> Parser<'a> {
+             let ty = self.parse_type()?;
+             return Ok(SigItem::Law((name, ty)));
+         }
++        if matches!(self.peek_tok_at(1), Some(Tok::Colon)) {
++            if let Some(word) = reserved_word(self.peek_tok()) {
++                return Err(self.err(reserved_name_message(&word)));
++            }
++        }
+         if self.parse_modifier()?.is_some() {
+             return Err(self.err(
+                 "modifiers on signature methods are not supported in the bootstrap slice",

@@ -1,0 +1,9 @@
+-- expect: refuse "`own` is a reserved keyword and cannot be used as a name"
+-- A reserved word cannot name a top-level function.
+import data/core
+
+own: Int -> Int
+own x = x
+
+main: Int
+main = 0

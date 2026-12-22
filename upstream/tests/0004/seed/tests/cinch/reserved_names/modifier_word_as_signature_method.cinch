@@ -1,0 +1,9 @@
+-- expect: refuse "`proof` is a reserved keyword and cannot be used as a name"
+-- A modifier word is reserved too, and named as such rather than as a modifier.
+import data/core
+
+signature Holds a
+  proof: a -> Int
+
+main: Int
+main = 0
