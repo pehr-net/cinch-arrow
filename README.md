@@ -691,8 +691,7 @@ speed: seed log items 1, 2, 3, 4, 5, 17, 18, 20, 21, 29, 35 and 40.
 
 ## Licence
 
-Apache-2.0 ([LICENSE](LICENSE)), for the whole repository. Whose copyright it is has not been
-settled, so no copyright line is written yet. Cinch is licensed Apache-2.0 WITH
+Copyright 2026 Pehr Anderson. Apache-2.0 ([LICENSE](LICENSE)), for the whole repository. Cinch is licensed Apache-2.0 WITH
 LLVM-exception since main `65ea4eeaa` (2026-12-21), which covers the compiler, its standard
 library and the `cinch-bootstrap` crate `project/` builds on; revisions before it carry no
 licence. The patches in `upstream/` change Cinch's files and would go to it under Cinch's
