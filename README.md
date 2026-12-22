@@ -691,7 +691,15 @@ speed: seed log items 1, 2, 3, 4, 5, 17, 18, 20, 21, 29, 35 and 40.
 
 ## Licence
 
-None chosen yet for this repository. Cinch is licensed Apache-2.0 WITH LLVM-exception since
-main `65ea4eeaa` (2026-12-21), which covers the compiler, its standard library and the
-`cinch-bootstrap` crate `project/` builds on; revisions before it carry no licence. Choosing
-this repository's licence is still open.
+Apache-2.0 ([LICENSE](LICENSE)), for the whole repository. Whose copyright it is has not been
+settled, so no copyright line is written yet. Cinch is licensed Apache-2.0 WITH
+LLVM-exception since main `65ea4eeaa` (2026-12-21), which covers the compiler, its standard
+library and the `cinch-bootstrap` crate `project/` builds on; revisions before it carry no
+licence. The patches in `upstream/` change Cinch's files and would go to it under Cinch's
+own licence.
+
+## Where it lives
+
+`origin` is the maintainers' private copy, on their own
+Forgejo that is the backup. Nothing is public; a public copy waits on the copyright holder
+and a cut of this README for outside readers.
