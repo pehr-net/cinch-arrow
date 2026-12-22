@@ -22,18 +22,15 @@ the literal on the other side (`x <= n - 4` as `x + 4 <= n`, the same
 statement over the integers), because the difference reader holds
 machine arithmetic as one term and a precondition states the sum.
 
-The pair of this patch is cinch-arrow's Stage 3 0013, which reads the
-same steps in the self-hosted checker; both give the same answers.
-Accepted, each refused before: `0 <= i && i <= wrapping-sub-i64 n 4`,
+The commit beside this one reads the same steps in the self-hosted
+checker; both give the same answers, which the cases in
+`seed/tests/cinch/wrapping_step_bounds` hold on each. Accepted, each refused before: `0 <= i && i <= wrapping-sub-i64 n 4`,
 with or without `4 <= n`, and `0 <= i && i < 2147483648 &&
 wrapping-add-i64 i 4 <= n`, before `bytes-load-le32-at b i`. Refused:
 `0 <= i && wrapping-add-i64 i 4 <= n`, whose sum can wrap;
 `i <= wrapping-sub-i64 n 3`; `i <= wrapping-sub-i64 n
 (-9223372036854775807)`, which wraps; the bound without `0 <= i`. A
 bound held in a `let` is not read through, on either compiler.
-
-cinch-flatbuffers' suite passes (51 of 51, at -O0 and -O2) with its
-`u32` load on the `I64` bound; Arrow's checks pass.
 --- a/seed/src/check_terms.rs
 +++ b/seed/src/check_terms.rs
 @@ -8010,8 +8010,9 @@ impl Checker {

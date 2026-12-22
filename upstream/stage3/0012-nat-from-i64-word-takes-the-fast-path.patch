@@ -18,12 +18,12 @@ tagged inline, and anything else, a negative value included, still
 calls the runtime, so every result is unchanged. Three lines: the
 helper is exported from `runtime-ir/array` and used in `runtime-ir/prim`.
 
-cinch-flatbuffers' reader bench (2M passes over a table, 27 bounded
-loads each, ThinLTO, -O2): `cinch_nat_from_i64` was called on every
-`u32` load, 96M of 3.73G instructions (2.6%); with this change it is not
-called, and the bench's output is unchanged. Stage 3 builds itself, the
-FlatBuffers suite passes (51 of 51) and Arrow's gold files pass (91 of
-91) with it.
+A loop of `bytes-load-le32-at` reads guarded that way (2M passes of 27
+loads, ThinLTO, -O2) called `cinch_nat_from_i64` on every load, 96M of
+3.73G instructions (2.6%); with this change it is not called, and the
+loop's result is unchanged. Stage 3 builds itself with it, and the case
+`nat_from_i64_edges` converts 0, 2^62 - 1, 2^62 and the `I64` maximum,
+either side of the inline range.
 --- a/compiler/cinch/runtime-ir/array.cinch
 +++ b/compiler/cinch/runtime-ir/array.cinch
 @@ -36,7 +36,7 @@ import cinch/runtime-ir/plan (BindingIndex, ForeignBindings, GlobalOutput, Inlin

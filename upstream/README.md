@@ -70,7 +70,11 @@ Each item goes as its own pull request, and only when Pehr decides to send that 
   (`tooling/bootstrap.sh --seed-stage3 auto check`), `cargo test --lib`, smokes and leak
   checks. Upstream's lanes are `lane/<name>` branches landed by its integration train; a
   pull request from a fork waits for a maintainer to board it.
-- **The friction log** goes out of band, to the project's author directly, not as an issue.
+- **A branch holds one improvement and nothing else:** its commits and the cases that show
+  it. Each message stands on its own: it names no repository of ours, and every claim in it
+  is one a maintainer can see from the branch, a test case or a reproducer in the message.
+  The friction log stays in our README and is not sent; a documentation fix found there
+  reaches upstream as a docs branch like any other.
 
 ## Stage 3 compiler (`stage3/`)
 

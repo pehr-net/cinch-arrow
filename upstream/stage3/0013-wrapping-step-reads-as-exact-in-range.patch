@@ -29,12 +29,9 @@ n 3`, off by one; `i <= wrapping-sub-i64 n (-9223372036854775807)`,
 which wraps; the bound without `0 <= i`. A bound held in a `let` is
 not read through (`let lim = wrapping-sub-i64 n 4`).
 
-cinch-flatbuffers' reader bench (2M passes, 27 bounded loads each,
-ThinLTO, -O2) with its `u32` load moved from the `Nat` bound to the
-`I64` one: 2.21G instructions to 1.68G (24%), 0.06 s to 0.05 s; the
-Rust `flatbuffers` crate is 0.03 s. Stage 3 builds itself with it, the
-FlatBuffers suite passes (51 of 51) and Arrow's gold files pass (91 of
-91).
+A loop of `bytes-load-le32-at` reads (2M passes of 27 loads, ThinLTO,
+-O2) with its bound moved from `Nat` to `I64`: 2.21G instructions to
+1.68G (24%), 0.06 s to 0.05 s. Stage 3 builds itself with it.
 --- a/compiler/cinch/core/reduce.cinch
 +++ b/compiler/cinch/core/reduce.cinch
 @@ -7,7 +7,7 @@ import cinch/type/pretty (apply-app-spine, empty-store, unwrap-app-spine)
