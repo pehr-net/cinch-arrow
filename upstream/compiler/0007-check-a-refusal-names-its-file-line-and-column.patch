@@ -1,0 +1,32 @@
+Subject: [PATCH] check: a module's refusal names its file with the line and column
+
+The seed ends a check failure with the module's file, `(in lib/a.cinch)`,
+and gives the position at the front, `cinch: 7:10: ...`. Stage 3 now ends
+the same line with `(in lib/a.cinch:7:10)`, the `file:line:col` form that
+editors and terminals open directly and that an AI agent can act on
+without searching the tree. The seed writes the same suffix when the span
+has a position, and the file alone when it has none, so both compilers
+name a refusal's place the same way.
+--- a/seed/src/check_decls.rs
++++ b/seed/src/check_decls.rs
+@@ -44028,12 +44028,18 @@ fn arrow_count(ty: &Ty) -> usize {
+ /// failures the same courtesy. The file comes from the driver's module-to-path
+ /// map; an unknown module falls back to its own name, which is still better
+ /// than nothing. The suffix leaves the span intact, so the language server's
+-/// diagnostics keep their machine-readable position.
++/// diagnostics keep their machine-readable position. The suffix is
++/// `file:line:col` when the span has a position, the form editors and
++/// terminals open directly, as Stage 3 writes it.
+ fn in_module(file: &str, e: Error) -> Error {
+     if e.message.contains(" (in ") {
+         return e;
+     }
+-    Error { span: e.span, message: format!("{} (in {})", e.message, file) }
++    let place = match e.span {
++        Some(span) if span.line() > 0 => format!("{file}:{}:{}", span.line(), span.col()),
++        _ => file.to_string(),
++    };
++    Error { span: e.span, message: format!("{} (in {place})", e.message) }
+ }
+ 
+ /// An imported module's headers, replayed through this checker, must give

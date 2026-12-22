@@ -1,0 +1,9 @@
+-- expect: refuse "type mismatch" ".cinch:9:10)"
+-- The refusal ends with the file, line and column of the mismatch.
+import data/core
+
+f: Int -> Int
+f x = x
+
+main: Int
+main = f True
