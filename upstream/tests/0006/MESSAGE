@@ -1,4 +1,4 @@
-tests: a function named target, and the retired target rewrite
+tests: a function named target
 
-The name is accepted and the retired form still refused, on the seed and
-on Stage 3.
+`target` is not a reserved word, so it names a function, on the seed
+and on Stage 3.
