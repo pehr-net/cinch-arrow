@@ -1,0 +1,4 @@
+tests: a proof over an imported function, built across modules
+
+The three-module reproducer from the change above, which the seed builds
+and Stage 3 refused at its object pass. It runs to exit 7 on both.

@@ -1,0 +1,7 @@
+import data/core
+import data/machine
+
+export sub-of
+
+sub-of: I64 -> I64 -> I64
+sub-of a b = wrapping-sub-i64 a b

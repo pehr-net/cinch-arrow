@@ -1,0 +1,11 @@
+import data/core
+import data/machine
+import fixture/sub
+
+export seven
+
+proof same: (a: I64) -> wrapping-sub-i64 (sub-of a 3) 0 == sub-of a 3
+same a = by bv_decide
+
+seven: Int
+seven = 7
