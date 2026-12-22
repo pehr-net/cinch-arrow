@@ -14,7 +14,7 @@ patches in `upstream/` are offered to them, theirs to take, change or refuse.
 
 **Status: written from Cinch's documentation and standard library source, then compiled and
 run on the VM [Where Cinch runs](#where-cinch-runs) describes, with Cinch at commit
-`19f6497a8f86` and Rust 1.100.1.** Both programs typecheck, the round trip in `main.cinch`
+`e5cec2255531` (2026-12-22) and Rust 1.100.1.** Both programs typecheck, the round trip in `main.cinch`
 runs clean, mapped reads included, and the driver validates all 91 gold files and their 91
 streams, built at the default level and at `--opt-level 2`. Every recursion is proved
 to terminate; none is marked `#[diverges]`. Getting there
