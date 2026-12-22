@@ -24,6 +24,11 @@ work, we expect that branch to land, and offer nothing that would compete with i
 
 ## Rules for a compiler patch
 
+- **Our code compiles on both compilers, the Rust seed and Stage 3** (Pehr, 2026-12-21). A
+  form one of them refuses is not written in our code until both accept it, so a checker
+  patch that admits a new form comes as a pair, one change to each compiler, each proved
+  on the same accept and refuse cases. The seed half lives in `compiler/` (applied by
+  `infra/upstream.py`), the Stage 3 half in `stage3/`, and each row names its partner.
 - **A speed patch must not leave the more strongly stated form behind.** Cinch's point is
   code whose properties the checker proves, so a patch that speeds up code in its cheapest
   form (wrapping `I64` positions) and not the same code stated more strongly (exact `Nat`
