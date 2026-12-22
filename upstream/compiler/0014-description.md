@@ -1,4 +1,4 @@
-Seed only: refuse a false bound on machine arithmetic, as Stage 3 already does
+Seed: refuse a false bound on machine arithmetic (Stage 3 is OK)
 
 `h i = g i` checks against `g: (i + 4 <= 9223372036854775807) => (i: I64) -> I64`,
 though nothing constrains `i` and `i + 4` exceeds `I64` near its top. Stage 3 refuses it.
