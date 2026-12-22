@@ -56,7 +56,10 @@ Patches to the self-hosted compiler (`compiler/`) and its build crate
 **Each patch is one change for one reason, and stands alone.** No two touch the same file;
 each applies by itself to main and in order (`git apply --check`, 2026-12-21). Where one
 patch's evidence needs another's, the row says so: 0009's region case needs 0003, its plain
-case does not. A patch that does two things is split, and a fix found while writing one is
+case does not. Built alone to Stage 1 (`infra/stage3.py build --only N --stages 1`,
+2026-12-21): with 0009 only, a plain `Box`'s guarded `get` is accepted and its unguarded
+and off-by-one calls refused, while a region `Box`'s `get` cannot be declared; with 0003
+only, the region `get` is declared and every guarded call, plain or region, is refused. A patch that does two things is split, and a fix found while writing one is
 its own patch. No upstream branch touches these spots (0001 and 0002
 checked 2026-12-20 over the 80 most recent). The number 0005 is unused (its first form is in
 `superseded/`). `held/0010` is the export half of friction 9's fifth gap, not applied: alone
