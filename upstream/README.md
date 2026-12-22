@@ -13,8 +13,9 @@ was measured on the seed. Performance work starts again from an evaluation on St
 where Stage 3 shows the same gap, then changed where Stage 3 has it.
 `parked-seed/compiler/0008-*` and `0009-*` (a literal reaching a callback through a join
 point; no literal clone of a parameter the recursion changes) were built and measured on
-main only and never entered the table below. `infra/upstream.py` still applies
-`upstream/compiler/`, now empty, and the documentation patches.
+main only and never entered the table below. `infra/upstream.py` applies `upstream/compiler/`,
+which holds only the seed half of a checker change our code needs ("Seed halves" below), and
+the documentation patches.
 
 - **A compiler patch states which compiler it changes, and is measured on Stage 3.** A
   speed gap is real for users only where the compiler they install has it.
@@ -83,7 +84,7 @@ integration driver passes the gold files, 91 of 91 (2026-12-21).
 | `stage3/0008-*` | 14 | `cinch-bootstrap` labels each module's diagnostics with the module's file in the program, replacing the build copy's path; the entry's lines name `Main.cinch` | `lib/bump: ... found Bool (in lib/bump.cinch:6:14)`; a crate test covers it (`diagnostics_name_the_module_file`). Our driver maps `Main.cinch` to the real entry file | Without it, a multi-module build's error names a module, or for the entry nothing, and never a file |
 | `stage3/0011-*` | 21 | `Base::import_scalars` gives a program built through `run_pass` from a stage directory the provider's scalar implementations at each call site, as `with_scalar_imports` (since 1f5110689, `CINCH_SCALAR_IMPORTS=1`) gives upstream's own optimised build; the `library.ll` beside the base object is refused unless its hash is the one the interface package records | Arrow's bench at -O2 on Stage 3: the proved column sum over 32M int64 slots 0.31 s to 0.02 s (16.0 ms, 0.5 ns a slot; pyarrow 0.4), the view kernel 9.3 to 0.8 ns a slot; `prim/machine` calls left in the executable 344 to 3; every sum unchanged, gold 91/91. One public method and a split of `Imports::build`; nothing changes for a caller that does not opt in | A program built the way upstream's own tests build one pays an external call for every `wrapping-add-i64` into the prebuilt library: on Stage 3 that, not the proof, was most of a proved loop's cost |
 | `stage3/0012-*` | none | The runtime word `cinch.runtime.natFromI64` lowers through `nat-from-i64-fast`, the inline tagging the bytes and array workers use for a count, instead of always calling `cinch_nat_from_i64`; a value past 2^62 - 1 or below 0 still calls it | cinch-flatbuffers' reader bench, ThinLTO, -O2: 96M of 3.73G instructions (2.6%) were that call, one per bounded `u32` load; now none, output unchanged; gold 91/91, FlatBuffers 51/51. Three lines in `runtime-ir` | The standard library's bound for an `I64` load position (`nat-from-i64 i <= n - 4`, as `crypto/ml-dsa` writes it) reaches this word, so every bounds-checked word load paid a runtime call that the same operation, named directly, does not |
-| `stage3/0013-*` | 23 | `wrapping-add-i64` and `wrapping-sub-i64` of the base library read as the exact sum and difference where the facts in force prove that value lies in `I64`'s range, through the checker's own prover; elsewhere they are not read, as before | Accepted, each refused before: `0 <= i && i <= wrapping-sub-i64 n 4` before `bytes-load-le32-at b i` (with or without `4 <= n`), and `wrapping-add-i64 i 4 <= n` under `i < 2^31`. Refused: the open sum that can wrap, an off-by-one, a subtraction that wraps, the bound without `0 <= i`. cinch-flatbuffers' reader bench with its `u32` load on the `I64` bound: 2.21G to 1.68G instructions (24%), 0.06 s to 0.05 s; gold 91/91, FlatBuffers 51/51 | The guard a reader of `bytes-load-le32-at`'s signature writes first is refused, and the form that passes routes an `I64` through `Nat` on every load |
+| `stage3/0013-*` | 23 | `wrapping-add-i64` and `wrapping-sub-i64` of the base library by an integer literal read as the exact sum and difference where the facts in force prove that value lies in `I64`'s range, through the checker's own prover; elsewhere they are not read, as before | Accepted, each refused before: `0 <= i && i <= wrapping-sub-i64 n 4` before `bytes-load-le32-at b i` (with or without `4 <= n`), and `wrapping-add-i64 i 4 <= n` under `i < 2^31`. Refused: the open sum that can wrap, an off-by-one, a subtraction that wraps, the bound without `0 <= i`. cinch-flatbuffers' reader bench with its `u32` load on the `I64` bound: 2.21G to 1.68G instructions (24%), 0.06 s to 0.05 s; gold 91/91, FlatBuffers 51/51 | The guard a reader of `bytes-load-le32-at`'s signature writes first is refused, and the form that passes routes an `I64` through `Nat` on every load |
 | `stage3/0009-*` | 9 | A branch on a call's word result is evidence for a precondition: the guard reads `len b` as the same `fn:` application the precondition holds, through the same reader, for a pure call to a defined value | Plain and region `Box`: `if 2 < len b` and `if 0 <= i && i < len b` before `get b i` accepted; unguarded, `get b 3` under `2 < len b`, a guard on another box, another function, the wrong direction or the else branch refused. Before, every guard over an `I64`-returning call was refused, which the seed accepts | Without it a precondition over a call can be stated and never met, except by `decide` |
 
 ## Where each item stands, 2026-12-20
@@ -143,6 +144,47 @@ pinned compiler, and the patched chapters' examples otherwise behave as before (
 | `docs/0008-*` | 15 | `Effect.Process`: `process-args` is a value, bound with `<-`, not called with `()` |
 | `docs/0009-*` | 16 | `Data.String`: which argument of `string-substring-index` is the needle |
 | `docs/0010-*` | 13 (Stage 3) | Learn 03, where a reader first writes definitions: why keywords are reserved wherever a name stands (no `def`), which ordinary words are among them, a link to the table, the message; learn 00 tells Haskell readers the reserved set is larger. Quotes `stage3/0004`'s message |
+
+## Seed halves (`compiler/`)
+
+A checker change that admits a form our code writes has a seed half here, so the code
+compiles on both compilers. `infra/upstream.py --base origin/main` applies it with the
+documentation patches and builds `target/seed-up`; `infra/check.py --patched` and
+cinch-flatbuffers' `infra/run.py --patched` build with that seed.
+
+| Patch | Pair | What it changes | Evidence | Why upstream would want it |
+| --- | --- | --- | --- | --- |
+| `compiler/0013-*` | `stage3/0013` | A comparison's operand that is the base `wrapping-add-i64` or `wrapping-sub-i64` by an integer literal reads as the exact sum or difference where `facts_prove` shows the operand keeps it in range (the condition stated on the operand, since the seed's difference reader gives a machine-sorted sum its carrier's range); a comparison against such a difference is stated with the literal added on the other side, the form a precondition states | The same eight cases give the same answers as on Stage 3: the `I64` load guard with or without `4 <= n` and the bounded sum accepted, each refused before; the open sum, the off-by-one, the wrapping subtraction and the missing lower bound refused; a bound held in a `let` refused on both. cinch-flatbuffers 51/51 at -O0 and -O2; every Arrow check step passes, gold 91/91 | As for its pair: the guard a reader of `bytes-load-le32-at`'s signature writes first is refused today |
+
+## Found, not patched: the seed proves a false bound
+
+The seed proves `i + 4 <= 9223372036854775807` for any `I64` `i`, with no fact about `i`;
+the bound is false at `i = 2^63 - 1`. Stage 3 refuses it. Found 2026-12-21 on main
+`afc1a8f94` and on our pin, building the seed half of 0013. Reproducer:
+
+```
+import data/core
+
+g: (i + 4 <= 9223372036854775807) => (i: I64) -> I64
+g i = i
+
+h: I64 -> I64
+h i = g i
+```
+
+`cinch check` accepts it. `i + 1 <= 9223372036854775807` and `i + 4 <= 9223372036854775808`
+are accepted too; `i + 4 <= 9223372036854775803` is refused, as it should be. *Cause:*
+`Sorts::term` (`seed/src/types.rs`) gives arithmetic with a machine operand that operand's
+sort ("machine arithmetic keeps its carrier's sort", `09c43893d`), and `sort_domain` then
+states the carrier's range of any term of a bounded sort, so the difference reader holds
+`i + 4 <= 2^63 - 1` as a fact. That is right where a `Bin` denotes the wrapped value, as in
+the termination reader's `wrapping-sub-i64`; in a precondition the same `Bin` is exact
+arithmetic (`has_arith`: "index arithmetic is mathematical"), and the fact is false. The
+`Nat` arm beside it already refuses a difference (`!has_sub`). *Fix, not written:* state a
+bounded sort's range only of a term that denotes one machine value (a variable, an
+application), not of arithmetic over them; it touches the termination reader's design, so
+it waits on a decision. 0013's seed half does not depend on it: it states its range
+condition on the operand, which the false fact cannot supply.
 
 ## Not patched
 

@@ -9,8 +9,8 @@ about `n - 4`. The standard library writes the bound through `Nat`
 instead (`nat-from-i64 i <= n - 4`, as `crypto/ml-dsa` and `data/bytes`
 do), which costs a tag, a conversion and a `Nat` compare on every load.
 
-`ordinary-arithmetic` now reads `wrapping-add-i64 a b` as `a + b` and
-`wrapping-sub-i64 a b` as `a - b` when the facts in force prove that
+`ordinary-arithmetic` now reads `wrapping-add-i64 a k` as `a + k` and
+`wrapping-sub-i64 a k` as `a - k`, for an integer literal `k`, when the facts in force prove that
 exact value lies between -2^63 and 2^63 - 1, through `core-bytes-prove`
 over `goal-assumptions`, the prover and hypotheses the checker already
 uses. There the machine step and the arithmetic one agree, so the
@@ -46,19 +46,23 @@ FlatBuffers suite passes (51 of 51) and Arrow's gold files pass (91 of
  import cinch/proof
  import cinch/math-tactics
  import cinch/simp
-@@ -294,6 +294,37 @@ refinement-equality-reading gamma ty = case refinement-view ty of
+@@ -294,6 +294,41 @@ refinement-equality-reading gamma ty = case refinement-view ty of
    URefine id name carrier predicate ->
      if integer-carrier carrier then refinement-equality-arithmetic gamma id predicate else None
    other -> None
-+-- | A wrapping `I64` step of the base library is its exact sum or difference
-+-- wherever the facts in force prove that exact value lies in `I64`'s range,
++-- | A wrapping `I64` step of the base library by an integer literal is its
++-- exact sum or difference wherever the facts in force prove that value lies in `I64`'s range,
 +-- because there the machine operation and the arithmetic one agree:
 +-- `wrapping-sub-i64 n 4` under `4 <= n` is `n - 4`. Elsewhere it is not read
 +-- here, and stays the call it is.
 +wrapping-step-reading: ProofScope -> List Proposition -> UType -> String -> String -> CoreTerm -> CoreTerm -> Option Arithmetic
 +wrapping-step-reading gamma facts ty symbol role first second =
 +  let i64 = (case numeric-carrier-view ty of UCon name KType -> name == "I64"; other -> False) in
-+  case (if i64 then wrapping-step-sum symbol role else None) of
++  let literal = (case second of
++        CInt _ _ _ -> True
++        CPrimitive _ _ op (CArgument _ (CInt _ _ _) (CArgumentsEnd _)) -> op == "negate"
++        other -> False) in
++  case (if i64 && literal then wrapping-step-sum symbol role else None) of
 +    None -> None
 +    Some sum -> case core-arithmetic gamma facts first of
 +      None -> None
@@ -84,7 +88,7 @@ FlatBuffers suite passes (51 of 51) and Arrow's gold files pass (91 of
  pure-refined-call-reading: ProofScope -> List Proposition -> UType -> CoreTerm -> Option Arithmetic
  pure-refined-call-reading gamma facts ty term =
    if is-refinement ty
-@@ -339,6 +370,8 @@ ordinary-arithmetic gamma facts term = case term of
+@@ -339,6 +374,8 @@ ordinary-arithmetic gamma facts term = case term of
    CInt s ty text -> case decimal-value text of
      Some n -> if integer-literal-valid ty n then Some (AInteger n) else None
      None -> None

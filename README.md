@@ -658,8 +658,9 @@ this one only once they reproduce on Stage 3.
     goes through `Nat` (`nat-from-i64 i <= n - 4`), and pays a tag, a conversion and a
     `Nat` compare on every load. *Patch:* `upstream/stage3/0013` reads a wrapping step as
     exact where the facts prove its value stays in range, and nowhere else.
-    cinch-flatbuffers' `u32` load takes the `I64` bound with it: 24% fewer instructions
-    in its reader bench, 0.06 s to 0.05 s (Rust 0.03). The seed refuses that bound.
+    `upstream/compiler/0013` is its seed half, with the same answers, so the bound
+    compiles on both compilers. cinch-flatbuffers' `u32` load takes the `I64` bound with
+    them: 24% fewer instructions in its Stage 3 reader bench, 0.06 s to 0.05 s (Rust 0.03).
 
 ### To recheck on Stage 3
 
