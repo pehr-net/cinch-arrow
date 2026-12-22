@@ -5,6 +5,13 @@ in-memory arrays in Arrow's own layout, and the Arrow IPC **file** format, read 
 copying (from memory or from a mapped file) and written, and the IPC **stream** format, read. It exists to judge Cinch as a systems language on a real format, not to be
 used.
 
+**An independent work, owned by Pehr Anderson, in deference to the upstream authors.** It
+is not affiliated with or endorsed by the Apache Software Foundation, the Apache Arrow
+project or the Cinch project. Apache Arrow's specification is authoritative: where this
+code disagrees with it, the bug is ours, and an unclear point in the specification is a
+question for the Arrow project, not ours to settle in code. Cinch is its authors'; the
+patches in `upstream/` are offered to them, theirs to take, change or refuse.
+
 **Status: written from Cinch's documentation and standard library source, then compiled and
 run on the VM [Where Cinch runs](#where-cinch-runs) describes, with Cinch at commit
 `19f6497a8f86` and Rust 1.100.1.** Both programs typecheck, the round trip in `main.cinch`
