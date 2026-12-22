@@ -51,6 +51,27 @@ work, we expect that branch to land, and offer nothing that would compete with i
   today's main, and against any branch doing the same work, before it is called ours to
   offer.
 
+## How an item reaches upstream
+
+Each item goes as its own pull request, and only when Pehr decides to send that item.
+
+- **The fork** is `github.com/pehr-net/cinch`, made with upstream's `main` only. A pull
+  request's branch is pushed there and opened against `iand675/cinch` `main`.
+- **Branches are built and tested in the VM** and carried to wasilla as a git bundle, then
+  pushed from `~/src/cinch-fork.git`, a bare copy that is never checked out and has hooks
+  off. The GitHub token stays on wasilla, never in the VM, where Cinch code runs.
+- **Upstream's form, from its `AGENTS.md`.** A checker feature is done only when the
+  self-hosted compiler matches the seed, which is our own pairing rule. Tests are Cinch
+  files under `seed/tests/cinch/<suite>/<case>.cinch` carrying a `-- expect:` comment
+  (`check`, `refuse "needle"` or `run N`), loaded with `common::cinch_corpus::source`, and
+  run through `common::source_frontend` so the same case passes on the seed and, through
+  `tooling/run-stage-targets.sh --stage 3`, on Stage 3. Our accept and refuse cases become
+  those files. The gates a lane keeps are the Stage 3 fixed point
+  (`tooling/bootstrap.sh --seed-stage3 auto check`), `cargo test --lib`, smokes and leak
+  checks. Upstream's lanes are `lane/<name>` branches landed by its integration train; a
+  pull request from a fork waits for a maintainer to board it.
+- **The friction log** goes out of band, to the project's author directly, not as an issue.
+
 ## Stage 3 compiler (`stage3/`)
 
 Patches to the self-hosted compiler (`compiler/`) and its build crate
