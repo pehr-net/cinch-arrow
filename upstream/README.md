@@ -209,7 +209,7 @@ the termination reader's `wrapping-sub-i64`; in a precondition the same `Bin` is
 arithmetic (`has_arith`: "index arithmetic is mathematical"), and the fact is false. The
 `Nat` arm beside it already refuses a difference (`!has_sub`).
 
-*Patched as `compiler/0014`, ready, not sent.* Two rules, in one commit. A bounded sort's
+*Patched as `compiler/0014`, sent 2026-12-22 as iand675/cinch#351.* Two rules, in one commit. A bounded sort's
 range is stated only of a term that is not arithmetic, in `sort_domain` and omega's
 `sort_domain_rows` alike, which refuses the three false bounds. That alone also refused a
 true bound Stage 3 accepts, `i + 4 <= 2^63 - 1` under `if i <= 100`, so the guarded step is
