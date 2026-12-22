@@ -1,6 +1,28 @@
 Subject: [PATCH] check: arithmetic over machine integers has no carrier-range axiom
 
-DRAFT: evidence to follow.
+The seed proves a bound that is false for some values of its variable:
+
+    g: (i + 4 <= 9223372036854775807) => (i: I64) -> I64
+    g i = i
+
+    h: I64 -> I64
+    h i = g i
+
+checks, though `i + 4` exceeds I64 when `i` is near its top and nothing
+constrains `i`. `i + 1 <= MAX` and `-2^63 <= i - 4` are accepted the same
+way. Stage 3 refuses all three.
+
+Machine arithmetic keeps its carrier's sort (`Sorts::term`), and both
+domain rules, `sort_domain` for the difference prover and
+`sort_domain_rows` for omega, give every term of a bounded sort its
+carrier's range. In a fact, arithmetic over machine integers is exact,
+so `i + 4` is not confined to I64; only its operands are. A bounded
+sort's range now applies to a term that is not arithmetic, as the
+natural-number rule already keeps `Nat`'s lower bound off a difference.
+The search and the trusted checkers read the same rules, so they agree.
+
+A variable keeps its range (`i <= MAX` for an I64 `i` still checks), and
+a sum bounded by a branch is still proved from the branch.
 --- a/seed/src/omega.rs
 +++ b/seed/src/omega.rs
 @@ -375,7 +375,9 @@ fn sort_domain_rows(t: &ITerm, sorts: &Sorts) -> Vec<OmegaRow> {
