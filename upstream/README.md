@@ -107,7 +107,10 @@ files, 91 of 91 (`infra/stage3.py gold --patched`, chatg, 2026-12-23).
 **A number names one change, across every directory.** `compiler/0004` and `stage3/0004` are
 one fix made in each compiler, `tests/0014` is `compiler/0014`'s test, and so on, so a new
 change takes the next number unused in all of upstream/, whichever compiler it is for.
-0015 is the first Stage 3 change with no seed half.
+0015 is the first Stage 3 change with no seed half. The rule covers the fork's branches too,
+whoever writes them: a revision of a patch is a different patch and takes its own number
+(0017 to 0035 revise earlier ones, below), and a documentation branch keeps its `d` with a
+number from the same sequence.
 
 The `crates` and `pypi` routes (project/README.md, "Calling Rust and Python") need no patch
 and have none: a foreign import's symbol is any string and Stage 3 emits it as written, so
@@ -264,6 +267,41 @@ that counts once it exists: it carries the tests, the commit messages and any re
 - **`infra/stage3.py --patched` and `infra/upstream.py` still read the files here.** Moving
   them to the fork's branches makes the fork the single source of our patches; until then a
   fix changed on its branch is changed here by hand, in the same commit series.
+
+## The review agent's revisions (`codex/NNNN`)
+
+A Codex agent on chatg, running as `ubuntu` with read-write on the fork and nothing else,
+reviewed every unposted branch and revised nineteen (its review is
+`~/src/cinch-review` there). Its revisions are `codex/NNNN` on the fork, each one commit on
+upstream main with its own number:
+
+| Revision | Revises | Revision | Revises |
+|---|---|---|---|
+| 0017 | 0001 | d0027 | d0002 |
+| 0018 | 0003 | d0028 | d0003 |
+| 0019 | 0004 | d0029 | d0004 |
+| 0020 | 0006 | d0030 | d0005 |
+| 0021 | 0007 | d0031 | d0006 |
+| 0022 | 0008 | d0032 | d0007 |
+| 0023 | 0009 | d0033 | d0008 |
+| 0024 | 0011 | d0034 | d0009 |
+| 0025 | 0012 | d0035 | d0010 |
+| 0026 | 0013 | | |
+
+Each commit's diff is its patch file in the agent's review set (named, with its sha256, in the
+commit message); 0020 and 0026 also match its build trees file for file. Its evidence shows
+four of the branches revised are wrong: `pr/0012` miscomputes on wasm32 (4105 of 8205
+conversions), `pr/0003` accepts preconditions both stock compilers refuse, `pr/0008` cuts
+diagnostic prose at "(in ", and `pr/0004` likely breaks a reference doc-test on the seed. None
+is posted, and none will be in that form. Our verdict on each revision and our requests to the
+agent: `scratch/chatg-agent/2026-12-23-notes.md` (renumbered there as here).
+
+- **`pr/NNNN` stays ours, `codex/NNNN` the agent's.** A revision we accept becomes a `pr/`
+  branch under the revision's number; the branch it revises is then retired.
+- **The agent cannot reach devops.** It pushes to GitHub only; we fetch its branches into
+  `~/src/cinch-fork.git` and push them to devops from there.
+- **Nothing reads `codex/` branches.** `infra/deb.py branch` takes `pr/NNNN` only, so the
+  package never carries two versions of a fix.
 
 ## The Debian package (`pr/0016`, `pehr/patched-deb`)
 
