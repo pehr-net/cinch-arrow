@@ -1,7 +1,9 @@
 -- | Arrow's IPC metadata: the FlatBuffers tables of Schema.fbs, Message.fbs,
--- File.fbs, Tensor.fbs and SparseTensor.fbs (Arrow's format/, read at
--- arrow-rs 5d46410e4) written as cinch-flatbuffers schema values, and the
--- read of a footer or a message's metadata through them.
+-- File.fbs, Tensor.fbs and SparseTensor.fbs written as cinch-flatbuffers
+-- schema values, and the read of a footer or a message's metadata through them.
+--
+-- Upstream (upstream.json): apache/arrow apache-arrow-27.0.0 at 90e35ebf8, format/File.fbs,
+-- format/Message.fbs, format/Schema.fbs, format/Tensor.fbs, format/SparseTensor.fbs.
 --
 -- Every footer and every message's metadata is copied out of the file into
 -- `Bytes` of its own, verified against its schema, and read from the copy.

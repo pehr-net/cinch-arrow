@@ -27,7 +27,7 @@ import data/result
 import data/string
 import foreign/managed
 
-export ArrowError (..), count-i64, i64-text, nat-of, pair-one, pair-two
+export ArrowError (..), count-i64, i64-text, nat-of, pair-one, pair-two, le32, le64, zeros
 export Mapping (..), Buf, buf-of, buf-mapped, buf-len, buf-slice, buf-bytes, buf-pinned, buf-equals
 export rd-u8, rd-u16, rd-u32, rd-i32, rd-u64, rd-i64, sign-extend, buf-sum-ints, buf-sum-i64, buf-sum-i64-unproved, lab-sum
 export IntSlots, with-int-slots, int-slots-len, int-slots-kind, int-slot, int-slot-of, sum-int-view
@@ -63,6 +63,16 @@ pair-one p = case p of
 pair-two: forall a b. (a, b) -> b
 pair-two p = case p of
   (_, y) -> y
+
+-- | `v`'s low 32 bits, little-endian, as Arrow's buffers and IPC framing hold them.
+le32: I64 -> Bytes
+le32 v = bb-finish (bb-push-u32-le (bb-with-capacity 4) (wrapping-i64-to-u32 v))
+
+le64: I64 -> Bytes
+le64 v = bb-finish (bb-push-u64-le (bb-with-capacity 8) (wrapping-i64-to-u64 v))
+
+zeros: I64 -> Bytes
+zeros n = bb-finish (bb-push-repeat (bb-with-capacity n) 0 n)
 
 -- Trusted loads -------------------------------------------------------------
 
