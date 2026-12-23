@@ -23,8 +23,9 @@ gives each, with the change to Cinch or its docs that would have saved it.
 
 ## Three projects
 
-Our Cinch work is three projects (named by Pehr, 2026-12-23). Each has one place that says
-where it stands.
+Our Cinch work is three projects (named by Pehr, 2026-12-23). Each has a page on the
+`pehr/projects` branch of [pehr-net/cinch](https://github.com/pehr-net/cinch/tree/pehr/projects),
+`docs/<project>/README.md`, saying where it stands, and the record its status is drawn from here.
 
 | Project | What it is | Where it stands |
 | --- | --- | --- |
