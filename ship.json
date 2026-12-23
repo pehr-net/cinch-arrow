@@ -2,6 +2,6 @@
  "main.cinch", "json-integration-test.cinch", "bench.cinch", "compare.cinch", "cinch-arrow.cinch", "arrow",
  "codecs/Cargo.toml", "codecs/Cargo.lock", "codecs/src",
  "competitors/Cargo.toml", "competitors/Cargo.lock", "competitors/build.rs", "competitors/src",
- "conformance", "bench/compare.py", "bench/run-bench.py", "bench/record.py",
+ "conformance", "bench/compare.py", "bench/compilers.py", "bench/run-bench.py", "bench/record.py",
  "Cargo.toml", "package.toml", "upstream.json", "LICENSE", "NOTICE", "docs/package-readme.md"
 ]
