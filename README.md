@@ -450,45 +450,163 @@ ratio to cinch-arrow in brackets):
 
 Called from Rust, cinch-arrow is now ahead of arrow-rs on int64 too; all agree on every sum.
 
-Users install Stage 3, the compiler written in Cinch; the figures below are Stage 3's,
-patched (the series' `stage3/`, main `afc1a8f94`, built through `cinch-project` at `--opt 2`,
-which imports the library's scalars and links the program's modules with ThinLTO), beside
-the Rust seed's from 2026-12-20. Unpatched Stage 3 does not build Arrow (friction 9). Re-measured on main `e5cec2255`
-(2026-12-22, `python3 infra/stage3.py program bench.cinch --patched --opt 2`): the same
-within noise, the paths that allocate per read 5 to 10% slower. On that main the Rust seed's
-own figures are 25 to 30% slower than on our earlier pin (`19f6497a`), pyarrow unchanged. The seed's speed
-is not pursued: Stage 3 is the compiler users install.
+Users install Stage 3, the compiler written in Cinch. The tables below build the same
+`bench.cinch` with five compilers at upstream `e5cec2255` (2026-12-22) and time each beside
+pyarrow in one run on chatg, the implementations interleaved round by round:
+
+- the Rust seed, unpatched (seed, pinned);
+- the Rust seed with cinch-arrow's parked seed series, 0003, 0004, 0006 and 0007 (seed, patched);
+- Stage 3, unpatched (Stage 3, pinned);
+- Stage 3 with only the two patches Arrow needs to build and pass its gold files, 0003 and
+  0009 (Stage 3, needed only; the series' README, "The least of the series
+  that runs Arrow");
+- Stage 3 with the whole series (Stage 3, patched).
+
+Stage 3 builds through `cinch-project` at `--opt 2`, which imports the library's scalars and
+links the program's modules with ThinLTO; the seed builds with `cinch build --opt-level 2`.
+In the maintainers' tooling, `python3 infra/stage3.py compilers --variant needed='Stage 3, needed only'
+--stage3-lane main --stack girdwood` makes the first table, and `compilers --speed --variant
+no0011='Stage 3, without 0011' --variant no0012='Stage 3, without 0012'` the second.
 [docs/stage3-evaluation.md](docs/stage3-evaluation.md) is the full evaluation.
 
 Reconnaissance: nothing is chosen on these numbers. They say where a Cinch reader's time
-goes on one machine (the VM, 4 cores) and one shape of data, against Arrow's own C++
-through pyarrow. `python3 infra/check.py bench` runs it: pyarrow writes 4 int64 columns of
-7,999,992 rows in 8 batches of 999,999 (each ending in a partial validity word), every
-tenth slot null, 248 MiB uncompressed; each side maps it, reads it in place and adds up
-every column, and the sums must agree. It then sums files of the same shape in int8,
-uint16 and int32, the kernel's narrower paths. Times are medians of 7 runs after a
-warm-up, page cache warm; ns per value:
+goes on one machine (chatg, a VM) and one shape of data, against Arrow's own C++ through
+pyarrow. pyarrow writes 4 int64 columns of 7,999,992 rows in 8 batches of 999,999 (each
+ending in a partial validity word), every tenth slot null, 248 MiB uncompressed; each side
+maps it, reads it in place and adds up every column, and the sums must agree. The same sum
+then runs over files of the same shape in int8, uint16 and int32, the kernel's narrower
+paths. Each sample is a fresh process with the page cache warm. A Cinch time is the
+process's wall time less that compiler's median start-up; pyarrow's is timed inside its
+process, after its imports. Both runs passed the quiet check (other work at 0.04 CPU or
+less, no steal), but each sample is one launch and carries no per-call CPU time, so the
+figures stay Preliminary, and no difference under 5% is called. The cases:
 
-| side | what it does | seed, pinned | seed, patched | Stage 3, patched |
-| --- | --- | ---: | ---: | ---: |
-| Cinch | sum, `column-sum`: the kernel, nulls masked | 7.9 | 0.3 | 0.4 |
-| Cinch | the kernel on int8, uint16, int32 columns | 12.7, 12.1, 8.6 | 0.4, 0.4, 0.5 | 0.3, 0.3, 0.3 |
-| pyarrow | the same three | 0.6, 0.4, 0.5 | 0.7, 0.4, 0.4 | 0.6, 0.4, 0.4 |
-| Cinch | sum through `arr-int`, slot by slot (`column-sum-slots`) | 167 | 134 | 185 |
-| Cinch | slot by slot through `with-int-array` (`column-sum-reader`) | 14.8 | 1.1 | 0.9 |
-| Cinch | sum the values buffers, one `rd-i64` each | | 51 | 57 to 65 |
-| Cinch | sum the values buffers, `buf-sum-i64` | | 0.4 | 0.5 |
-| pyarrow | sum, `pyarrow.compute.sum` | 0.4 | 0.4 | 0.4 |
+- `sum`: `column-sum`, the kernel, nulls masked;
+- `slots`: `column-sum-slots`, slot by slot through `arr-int`;
+- `reader`: `column-sum-reader`, slot by slot through `with-int-array`;
+- `values`: the values buffers, one `rd-i64` each;
+- `bulk`: the values buffers, `buf-sum-i64`;
+- `start-up`: the program starting and exiting without opening the file, taken off the others.
 
-On Stage 3, the paths that allocate per read (`arr-int`, `rd-i64`) spend about half their
-instructions freeing what they allocated, through the runtime's out-of-line release
-(`rc::release_graph`, `rc::release`, `cinch_drop_slow`; callgrind, 2026-12-21); the seed's
-patched build is faster there. The proved kernels allocate nothing per value and run at
-pyarrow's speed on either compiler.
+<!-- portbench:begin compilers -->
+<!-- DO NOT CHANGE - Autogenerated by portbench/render.py. Edit the records in bench/results/ (by a bench run) instead. -->
 
-The seed's patched column is cinch-arrow's parked seed series, 0003, 0004, 0006 and 0007
-(the series' README). Opening the file costs nothing on either side.
-What they show:
+**Preliminary.** These figures are the wall-clock time of one call on a shared VM (chatg, load 1.5, 2.1, 1.6 at the start of the run; clock: time.perf_counter_ns around each process (Cinch, less its start-up); pyarrow inside its process), and have not been reviewed for integrity.
+
+2026-12-23 on chatg: chatg, 12 cores (Intel(R) Core(TM) Ultra X7 358H, microcode 0x11a), a KVM guest on girdwood, kernel 7.0.0-56-generic, load 1.5, 2.1, 1.6 at the start; each Cinch implementation's own compiler, listed below; `--opt 2`. Median of 20 rounds after a warm-up, milliseconds; the chart shows every round and each median's 95% interval. Every implementation gave the same answer. The full report, with every run so far: [bench/report/](bench/report/README.md).
+
+![cinch-arrow, 2026-12-23 on chatg](bench/report/2026-12-23T1718-chatg.svg)
+
+| case | seed, pinned | seed, patched | Stage 3, pinned | Stage 3, needed only | Stage 3, patched | pyarrow |
+|---|---|---|---|---|---|---|
+| start-up/int64 | 1.40 | 1.30 | does not build | 1.09 | 1.15 |  |
+| sum/int64 | 221 | 10.9 | does not build | 189 | 11.3 | 17.3 |
+| slots/int64 | 3176 | 2349 | does not build | 4992 | 4898 |  |
+| reader/int64 | 287 | 23.7 | does not build | 139 | 26.8 |  |
+| values/int64 | 1275 | 870 | does not build | 1614 | 1570 |  |
+| bulk/int64 | 123 | 13.7 | does not build | 58.0 | 17.4 |  |
+| sum/int8 | 70.2 | 6.66 | does not build | 59.1 | 5.44 | 18.5 |
+| sum/uint16 | 139 | 11.0 | does not build | 118 | 5.92 | 12.3 |
+| sum/int32 | 220 | 10.7 | does not build | 189 | 8.25 | 15.4 |
+
+- seed, pinned: Cinch Rust seed at upstream `e5cec2255` (2026-12-22), unpatched; opt level 2
+- seed, patched: Cinch Rust seed at upstream `e5cec2255` (2026-12-22), with 4 patches of ours (0003 to 0004, 0006 to 0007); opt level 2
+- Stage 3, pinned: Cinch Stage 3 at upstream `e5cec2255` (2026-12-22), unpatched; opt level 2, lto thin
+- Stage 3, needed only: Cinch Stage 3 at upstream `e5cec2255` (2026-12-22), with 2 patches of ours (0003, 0009); opt level 2, lto thin
+- Stage 3, patched: Cinch Stage 3 at upstream `e5cec2255` (2026-12-22), with 13 patches of ours (0001 to 0004, 0006 to 0009, 0011 to 0013, 0015, 0036); opt level 2, lto thin
+
+- Stage 3, pinned does not build: bootstrap.check:480:47: type mismatch: expected Int, found I64 bootstrap.check:480:43: ill-sorted proof predicate bootstrap.check:480:100: ill-formed function proof contract bootstrap.check:480:88: ill-formed contracted dependent function bootstrap.check:480:68: ill-formed contracted dependent function
+
+Stage 3, patched's time over each other column's, the median of the rounds paired; below 1, Stage 3, patched is faster:
+
+| case | Stage 3, patched / seed, pinned | Stage 3, patched / seed, patched | Stage 3, patched / Stage 3, needed only | Stage 3, patched / pyarrow |
+|---|---|---|---|---|
+| start-up/int64 | ≈ 0.774 | ≈ 0.899 | ≈ 1.03 |  |
+| sum/int64 | 0.0516 | ≈ 1.04 | 0.0592 | 0.653 |
+| slots/int64 | 1.54 | 2.08 | ≈ 0.981 |  |
+| reader/int64 | 0.0935 | ≈ 1.14 | 0.193 |  |
+| values/int64 | 1.23 | 1.82 | ≈ 0.974 |  |
+| bulk/int64 | 0.140 | 1.27 | 0.295 |  |
+| sum/int8 | 0.0762 | 0.802 | 0.0911 | 0.300 |
+| sum/uint16 | 0.0421 | 0.538 | 0.0502 | 0.486 |
+| sum/int32 | 0.0369 | 0.754 | 0.0437 | 0.532 |
+
+Every difference is significant at p < 0.001 (Wilcoxon's signed-rank test on the paired ratios, and the 95% interval lies beyond 1 by more than 5%, the spread between separate runs) except those marked ≈.
+<!-- portbench:end compilers -->
+
+Each patch of the speed set, timed by leaving it out of the whole series:
+
+<!-- portbench:begin speed-patches -->
+<!-- DO NOT CHANGE - Autogenerated by portbench/render.py. Edit the records in bench/results/ (by a bench run) instead. -->
+
+**Preliminary.** These figures are the wall-clock time of one call on a shared VM (chatg, load 0.8, 1.2, 1.3 at the start of the run; clock: time.perf_counter_ns around each process (Cinch, less its start-up); pyarrow inside its process), and have not been reviewed for integrity.
+
+2026-12-23 on chatg: chatg, 12 cores (Intel(R) Core(TM) Ultra X7 358H, microcode 0x11a), a KVM guest on girdwood, kernel 7.0.0-56-generic, load 0.8, 1.2, 1.3 at the start; each Cinch implementation's own compiler, listed below; `--opt 2`. Median of 20 rounds after a warm-up, milliseconds; the chart shows every round and each median's 95% interval. Every implementation gave the same answer. The full report, with every run so far: [bench/report/](bench/report/README.md).
+
+![cinch-arrow, 2026-12-23 on chatg](bench/report/2026-12-23T1726-chatg.svg)
+
+| case | Stage 3, without 0011 | Stage 3, without 0012 | Stage 3, patched | pyarrow |
+|---|---|---|---|---|
+| start-up/int64 | 1.16 | 1.16 | 1.23 |  |
+| sum/int64 | 187 | 11.7 | 11.4 | 17.6 |
+| slots/int64 | 4971 | 4902 | 4907 |  |
+| reader/int64 | 135 | 27.1 | 26.9 |  |
+| values/int64 | 1638 | 1589 | 1572 |  |
+| bulk/int64 | 61.6 | 16.8 | 17.5 |  |
+| sum/int8 | 57.8 | 5.76 | 4.86 | 18.4 |
+| sum/uint16 | 119 | 6.92 | 5.46 | 12.4 |
+| sum/int32 | 191 | 8.78 | 7.75 | 15.5 |
+
+- Stage 3, without 0011: Cinch Stage 3 at upstream `e5cec2255` (2026-12-22), with 12 patches of ours (0001 to 0004, 0006 to 0009, 0012 to 0013, 0015, 0036); opt level 2, lto thin
+- Stage 3, without 0012: Cinch Stage 3 at upstream `e5cec2255` (2026-12-22), with 12 patches of ours (0001 to 0004, 0006 to 0009, 0011, 0013, 0015, 0036); opt level 2, lto thin
+- Stage 3, patched: Cinch Stage 3 at upstream `e5cec2255` (2026-12-22), with 13 patches of ours (0001 to 0004, 0006 to 0009, 0011 to 0013, 0015, 0036); opt level 2, lto thin
+
+Stage 3, patched's time over each other column's, the median of the rounds paired; below 1, Stage 3, patched is faster:
+
+| case | Stage 3, patched / Stage 3, without 0011 | Stage 3, patched / Stage 3, without 0012 | Stage 3, patched / pyarrow |
+|---|---|---|---|
+| start-up/int64 | ≈ 1.05 | ≈ 0.996 |  |
+| sum/int64 | 0.0611 | ≈ 0.973 | ≈ 0.649 |
+| slots/int64 | ≈ 0.981 | ≈ 0.998 |  |
+| reader/int64 | 0.201 | ≈ 0.992 |  |
+| values/int64 | ≈ 0.960 | ≈ 0.989 |  |
+| bulk/int64 | 0.286 | ≈ 1.03 |  |
+| sum/int8 | 0.0849 | 0.848 | 0.268 |
+| sum/uint16 | 0.0452 | 0.792 | 0.443 |
+| sum/int32 | 0.0403 | 0.882 | 0.501 |
+
+Every difference is significant at p < 0.05 (Wilcoxon's signed-rank test on the paired ratios, and the 95% interval lies beyond 1 by more than 5%, the spread between separate runs) except those marked ≈.
+<!-- portbench:end speed-patches -->
+
+What the tables show, and the case they make upstream for each patch set:
+
+- **Stage 3 needs two patches to build Arrow at all.** Unpatched, it stops at
+  `arrow/buf.cinch` line 480 (`int-slot-at`; the build reports it as `bootstrap.check:480`),
+  friction 9. 0003 lets a precondition call a quantified function; 0009 reads a guard's call
+  as the precondition does. With those two, Arrow builds and passes its gold files.
+- **The needed set builds a correct but slow Arrow, and 0011 is the patch that makes it
+  fast.** Stage 3 with only 0003 and 0009 sums an int64 column 17 times slower than with the
+  whole series (189 against 11.3 ms), the narrow columns 11 to 23 times slower, the reader 5
+  times and the bulk sum 3.3 times. Leaving 0011 alone out of the whole series gives the
+  same figures as the needed set (sum/int64 187 ms, reader 135, bulk 61.6). 0011 gives each
+  module the library's scalar implementations (friction 21).
+- **0012 counts only on the narrow sums.** With it, int8, uint16 and int32 take 0.85, 0.79
+  and 0.88 of the time they take without it; on int64 and every other case the two are
+  within 5%. 0036 is in the whole series and was not timed alone.
+- **With the whole series, Stage 3's kernels are faster than pyarrow's.** Summing takes
+  0.65 of pyarrow's time on int64, 0.30 on int8, 0.49 on uint16 and 0.53 on int32.
+- **The seed's parked series is what makes the seed fast.** Unpatched, the seed is 9 to 21
+  times slower on the kernels and the reader (sum/int64 221 against 10.9 ms). Patched, it
+  is within 5% of Stage 3 on sum/int64. Stage 3 is faster on the narrow sums (0.54 to 0.80
+  of the seed's time) and slower on the bulk sum (1.27 times).
+- **The paths that allocate per read are where Stage 3 loses.** On `slots` and `values`
+  the whole series takes 2.1 and 1.8 times as long as the patched seed, and 1.5 and 1.2
+  times the unpatched seed; the needed set is within 5% of the whole series there, so no
+  patch of the series reaches them. On Stage 3 these paths spend about half their
+  instructions freeing what they allocated, through the runtime's out-of-line release
+  (`rc::release_graph`, `rc::release`, `cinch_drop_slow`; callgrind, 2026-12-21).
+
+How the kernels and views get their speed, from the earlier runs:
 
 - **The int64 kernel runs at memory bandwidth; the narrow ones are bound by
   instructions, and sum lanes of a word.** Over a mapping, `buf-sum-ints` sums each

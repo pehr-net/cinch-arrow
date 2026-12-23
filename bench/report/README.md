@@ -2,9 +2,121 @@
 
 # cinch-arrow: bench report
 
-**Preliminary.** 2 of these 3 records have not been reviewed for integrity: their figures are the wall-clock time of one call on a shared VM, each record's clock and load given with it.
+**Preliminary.** 4 of these 5 records have not been reviewed for integrity: their figures are the wall-clock time of one call on a shared VM, each record's clock and load given with it.
 
 Every bench record in [bench/results/](../results/), newest first, rendered by portbench/render.py (its README says what a record holds and how these figures are computed). A figure is quoted with its machine and compiler, and between implementations only within one run.
+
+## 2026-12-23 on chatg
+
+**Preliminary.** These figures are the wall-clock time of one call on a shared VM (chatg, load 0.8, 1.2, 1.3 at the start of the run; clock: time.perf_counter_ns around each process (Cinch, less its start-up); pyarrow inside its process), and have not been reviewed for integrity.
+
+- Machine: chatg, 12 cores (Intel(R) Core(TM) Ultra X7 358H, microcode 0x11a), a KVM guest on girdwood, kernel 7.0.0-56-generic, load 0.8, 1.2, 1.3 at the start
+- Compiler: each Cinch implementation's own compiler, listed below; `--opt 2`
+- Implementations:
+  - Stage 3, without 0011 (Cinch, Stage 3, without 0011): cinch-arrow at `ce8276120`, bench.cinch, its own process
+  - Stage 3, without 0012 (Cinch, Stage 3, without 0012): cinch-arrow at `ce8276120`, bench.cinch, its own process
+  - Stage 3, patched (Cinch): cinch-arrow at `ce8276120`, bench.cinch, its own process
+  - pyarrow (Python package): pyarrow 23.0.1, pyarrow.compute.sum in its own process, timed after its imports
+- Upstream: arrow-format apache-arrow-27.0.0 `90e35ebf8`, arrow-rs 60.2.0 `5d46410e4`, arrow-testing `5a26d3578`
+- Rounds: 20 measured after 1 warm-up, the implementations interleaved within each; clock: time.perf_counter_ns around each process (Cinch, less its start-up); pyarrow inside its process
+- Run: steal 0.00% of the machine's CPU time; other work kept 0.04 CPUs busy on average
+- Notes: Each compiler builds the same bench.cinch. Cinch times are process wall time less the implementation's median start-up. 
+- Record: [2026-12-23T1726-chatg.json](../results/2026-12-23T1726-chatg.json)
+
+![cinch-arrow, 2026-12-23 on chatg](./2026-12-23T1726-chatg.svg)
+
+Milliseconds per call, median of the rounds:
+
+| case | Stage 3, without 0011 | Stage 3, without 0012 | Stage 3, patched | pyarrow |
+|---|---|---|---|---|
+| start-up/int64 | 1.16 | 1.16 | 1.23 |  |
+| sum/int64 | 187 | 11.7 | 11.4 | 17.6 |
+| slots/int64 | 4971 | 4902 | 4907 |  |
+| reader/int64 | 135 | 27.1 | 26.9 |  |
+| values/int64 | 1638 | 1589 | 1572 |  |
+| bulk/int64 | 61.6 | 16.8 | 17.5 |  |
+| sum/int8 | 57.8 | 5.76 | 4.86 | 18.4 |
+| sum/uint16 | 119 | 6.92 | 5.46 | 12.4 |
+| sum/int32 | 191 | 8.78 | 7.75 | 15.5 |
+
+- Stage 3, without 0011: Cinch Stage 3 at upstream `e5cec2255` (2026-12-22), with 12 patches of ours (0001 to 0004, 0006 to 0009, 0012 to 0013, 0015, 0036); opt level 2, lto thin
+- Stage 3, without 0012: Cinch Stage 3 at upstream `e5cec2255` (2026-12-22), with 12 patches of ours (0001 to 0004, 0006 to 0009, 0011, 0013, 0015, 0036); opt level 2, lto thin
+- Stage 3, patched: Cinch Stage 3 at upstream `e5cec2255` (2026-12-22), with 13 patches of ours (0001 to 0004, 0006 to 0009, 0011 to 0013, 0015, 0036); opt level 2, lto thin
+
+Stage 3, patched's time over each other column's, the median of the rounds paired; below 1, Stage 3, patched is faster:
+
+| case | Stage 3, patched / Stage 3, without 0011 | Stage 3, patched / Stage 3, without 0012 | Stage 3, patched / pyarrow |
+|---|---|---|---|
+| start-up/int64 | ≈ 1.05 | ≈ 0.996 |  |
+| sum/int64 | 0.0611 | ≈ 0.973 | ≈ 0.649 |
+| slots/int64 | ≈ 0.981 | ≈ 0.998 |  |
+| reader/int64 | 0.201 | ≈ 0.992 |  |
+| values/int64 | ≈ 0.960 | ≈ 0.989 |  |
+| bulk/int64 | 0.286 | ≈ 1.03 |  |
+| sum/int8 | 0.0849 | 0.848 | 0.268 |
+| sum/uint16 | 0.0452 | 0.792 | 0.443 |
+| sum/int32 | 0.0403 | 0.882 | 0.501 |
+
+Every difference is significant at p < 0.05 (Wilcoxon's signed-rank test on the paired ratios, and the 95% interval lies beyond 1 by more than 5%, the spread between separate runs) except those marked ≈.
+
+## 2026-12-23 on chatg
+
+**Preliminary.** These figures are the wall-clock time of one call on a shared VM (chatg, load 1.5, 2.1, 1.6 at the start of the run; clock: time.perf_counter_ns around each process (Cinch, less its start-up); pyarrow inside its process), and have not been reviewed for integrity.
+
+- Machine: chatg, 12 cores (Intel(R) Core(TM) Ultra X7 358H, microcode 0x11a), a KVM guest on girdwood, kernel 7.0.0-56-generic, load 1.5, 2.1, 1.6 at the start
+- Compiler: each Cinch implementation's own compiler, listed below; `--opt 2`
+- Implementations:
+  - seed, pinned (Cinch, seed, pinned): cinch-arrow at `ce8276120`, bench.cinch, its own process
+  - seed, patched (Cinch, seed, patched): cinch-arrow at `ce8276120`, bench.cinch, its own process
+  - Stage 3, pinned (Cinch, Stage 3, pinned): cinch-arrow at `ce8276120`, bench.cinch, its own process
+  - Stage 3, needed only (Cinch, Stage 3, needed only): cinch-arrow at `ce8276120`, bench.cinch, its own process
+  - Stage 3, patched (Cinch): cinch-arrow at `ce8276120`, bench.cinch, its own process
+  - pyarrow (Python package): pyarrow 23.0.1, pyarrow.compute.sum in its own process, timed after its imports
+- Upstream: arrow-format apache-arrow-27.0.0 `90e35ebf8`, arrow-rs 60.2.0 `5d46410e4`, arrow-testing `5a26d3578`
+- Rounds: 20 measured after 1 warm-up, the implementations interleaved within each; clock: time.perf_counter_ns around each process (Cinch, less its start-up); pyarrow inside its process
+- Run: steal 0.00% of the machine's CPU time; other work kept 0.01 CPUs busy on average
+- Notes: Each compiler builds the same bench.cinch. Cinch times are process wall time less the implementation's median start-up. 
+- Record: [2026-12-23T1718-chatg.json](../results/2026-12-23T1718-chatg.json)
+
+![cinch-arrow, 2026-12-23 on chatg](./2026-12-23T1718-chatg.svg)
+
+Milliseconds per call, median of the rounds:
+
+| case | seed, pinned | seed, patched | Stage 3, pinned | Stage 3, needed only | Stage 3, patched | pyarrow |
+|---|---|---|---|---|---|---|
+| start-up/int64 | 1.40 | 1.30 | does not build | 1.09 | 1.15 |  |
+| sum/int64 | 221 | 10.9 | does not build | 189 | 11.3 | 17.3 |
+| slots/int64 | 3176 | 2349 | does not build | 4992 | 4898 |  |
+| reader/int64 | 287 | 23.7 | does not build | 139 | 26.8 |  |
+| values/int64 | 1275 | 870 | does not build | 1614 | 1570 |  |
+| bulk/int64 | 123 | 13.7 | does not build | 58.0 | 17.4 |  |
+| sum/int8 | 70.2 | 6.66 | does not build | 59.1 | 5.44 | 18.5 |
+| sum/uint16 | 139 | 11.0 | does not build | 118 | 5.92 | 12.3 |
+| sum/int32 | 220 | 10.7 | does not build | 189 | 8.25 | 15.4 |
+
+- seed, pinned: Cinch Rust seed at upstream `e5cec2255` (2026-12-22), unpatched; opt level 2
+- seed, patched: Cinch Rust seed at upstream `e5cec2255` (2026-12-22), with 4 patches of ours (0003 to 0004, 0006 to 0007); opt level 2
+- Stage 3, pinned: Cinch Stage 3 at upstream `e5cec2255` (2026-12-22), unpatched; opt level 2, lto thin
+- Stage 3, needed only: Cinch Stage 3 at upstream `e5cec2255` (2026-12-22), with 2 patches of ours (0003, 0009); opt level 2, lto thin
+- Stage 3, patched: Cinch Stage 3 at upstream `e5cec2255` (2026-12-22), with 13 patches of ours (0001 to 0004, 0006 to 0009, 0011 to 0013, 0015, 0036); opt level 2, lto thin
+
+- Stage 3, pinned does not build: bootstrap.check:480:47: type mismatch: expected Int, found I64 bootstrap.check:480:43: ill-sorted proof predicate bootstrap.check:480:100: ill-formed function proof contract bootstrap.check:480:88: ill-formed contracted dependent function bootstrap.check:480:68: ill-formed contracted dependent function
+
+Stage 3, patched's time over each other column's, the median of the rounds paired; below 1, Stage 3, patched is faster:
+
+| case | Stage 3, patched / seed, pinned | Stage 3, patched / seed, patched | Stage 3, patched / Stage 3, needed only | Stage 3, patched / pyarrow |
+|---|---|---|---|---|
+| start-up/int64 | ≈ 0.774 | ≈ 0.899 | ≈ 1.03 |  |
+| sum/int64 | 0.0516 | ≈ 1.04 | 0.0592 | 0.653 |
+| slots/int64 | 1.54 | 2.08 | ≈ 0.981 |  |
+| reader/int64 | 0.0935 | ≈ 1.14 | 0.193 |  |
+| values/int64 | 1.23 | 1.82 | ≈ 0.974 |  |
+| bulk/int64 | 0.140 | 1.27 | 0.295 |  |
+| sum/int8 | 0.0762 | 0.802 | 0.0911 | 0.300 |
+| sum/uint16 | 0.0421 | 0.538 | 0.0502 | 0.486 |
+| sum/int32 | 0.0369 | 0.754 | 0.0437 | 0.532 |
+
+Every difference is significant at p < 0.001 (Wilcoxon's signed-rank test on the paired ratios, and the 95% interval lies beyond 1 by more than 5%, the spread between separate runs) except those marked ≈.
 
 ## 2026-12-23 on chatg
 
