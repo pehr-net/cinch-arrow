@@ -102,6 +102,11 @@ checked 2026-12-20 over the 80 most recent). The number 0005 is unused (its firs
 it moves the refusal from the exporting module to every module that imports it. Arrow needs none of it: with 0001 to 0013, `main.cinch` runs and the
 integration driver passes the gold files, 91 of 91 (2026-12-21).
 
+The `crates` and `pypi` routes (project/README.md, "Calling Rust and Python") need no patch
+and have none: a foreign import's symbol is any string and Stage 3 emits it as written, so
+the driver builds the bridge the symbols name. What a route-gated Stage 3 option could add,
+if one is wanted, is in docs/cross-language.md, "The crates and pypi routes".
+
 | Patch | Friction | What it changes | Evidence | Why upstream would want it |
 | --- | --- | --- | --- | --- |
 | `stage3/0001-*` | 11 | When a module's generated units cannot be indexed, the refusal names the cause (a unit the library object already provides, a unit emitted twice, a unit with no symbol), the symbol, and the unit row's text fields; before, all three said only "source and provider symbols collide" | The FlatBuffers build went from that sentence to "unit flatbuffers/build.abs-of is already provided by the library object", which led to the reproducer behind 0002 in one run. One new function beside the check; the three call sites print it; no signature changes | A refusal that names nothing cannot be acted on by the person who hits it, and this one fires on ordinary user code (0002) |
