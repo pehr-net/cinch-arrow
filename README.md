@@ -392,12 +392,29 @@ The figures before the routes (cinch-arrow 10.6, 9.3, 8.1, 9.6 ms; arrow-rs and 
 through the shims alone) were 5 to 10% lower on every library alike, cinch-arrow's code
 unchanged, so the difference is the machine's (other work held a load of 1.2 here).
 
-On int64, arrow-rs is 13% faster than cinch-arrow and pyarrow 11% slower. On the narrow
-types cinch-arrow is fastest, by 1.3 to 2.2 times: its kernel widens as it adds, while
-arrow-rs, which has no widening sum, first casts to a new int64 array (`unary`, its own
-way), and pyarrow's sum widens in its kernel too but pays Python's calls per column. All
-five agree on every sum. Reconnaissance: one machine, one shape of data, nothing chosen on
-it; what it changes is where kernel work goes first (int64, the one type behind arrow-rs).
+The table above has cinch-arrow's kernel as main had it at `e5cec2255`. With the kernel
+of branch `arrow-speed/work`, the same run on `arrow-speed/work` at `79ca255` (2026-12-22, cincha, load about 2 from
+other sessions), alternating with runs of the earlier kernel in the same build, two each;
+ms, routes for arrow-rs and pyarrow, cinch-arrow's earlier kernel in brackets:
+
+| file | cinch-arrow | arrow-rs | pyarrow |
+|---|---|---|---|
+| int64 | 10.0 to 10.8 (12.0 to 12.1) | 10.2 to 11.1 | 13.1 to 14.2 |
+| int8 | 4.6 to 4.9 (9.9 to 10.0) | 15.6 to 16.3 | 22.2 to 23.3 |
+| uint16 | 6.4 to 6.7 (8.8 to 9.1) | 13.7 to 14.5 | 13.2 to 13.6 |
+| int32 | 10.4 to 10.9 (10.5 to 11.0) | 14.6 to 16.1 | 13.9 to 15.1 |
+
+On int64 cinch-arrow and arrow-rs now take the same time, within 3% either way, where
+arrow-rs was 13% faster; with the mapping warm, cinch-arrow's kernel alone is 5% faster
+(8.1 ms against 8.5), and both spend about 1.4 ms mapping and faulting in the file. On
+the narrow types cinch-arrow is fastest, by 1.4 to 4.8 times: its kernel widens as it
+adds and sums 8- and 16-bit slots as lanes of a word, while arrow-rs, which has no
+widening sum, first casts to a new int64 array (`unary`, its own way), and pyarrow's sum
+widens in its kernel too but pays Python's calls per column. All five agree on every sum.
+Reconnaissance: one machine, one shape of data, nothing chosen on it. In one process the
+int64 lead the kernel has alone does not show; run as separate processes on the same file
+(a probe of ours and one of arrow-rs, scratch only), cinch-arrow maps, reads and sums it
+in 9.9 ms against arrow-rs's 10.5. What decides that difference is not known.
 
 The other direction runs too, through the `rust` and `python` routes
 (docs/cross-language.md): `python3 infra/stage3.py embed --patched` builds `cinch-arrow.cinch`
@@ -423,6 +440,18 @@ run straight after (`compare --patched`) gave arrow-rs 0.90, 1.57, 1.56 and 1.45
 cinch-arrow. So the library boundary costs nothing measurable on a 10 ms call, and neither
 does the copy of the standard library object a library links without tail-call twins
 (project/README.md, "Library mode"). All agree on every sum.
+
+With the kernel of `arrow-speed/work` (`79ca255`, cincha, load about 2; one run; ms, the
+ratio to cinch-arrow in brackets):
+
+| file | from Rust: cinch-arrow | arrow-rs | from Python: cinch-arrow | pyarrow |
+|---|---|---|---|---|
+| int64 | 10.5 | 12.4 (1.18) | 11.9 | 16.8 (1.42) |
+| int8 | 5.0 | 16.9 (3.38) | 5.2 | 23.0 (4.43) |
+| uint16 | 6.5 | 15.2 (2.32) | 7.0 | 14.0 (2.00) |
+| int32 | 10.7 | 16.2 (1.52) | 10.8 | 14.5 (1.34) |
+
+Called from Rust, cinch-arrow is now ahead of arrow-rs on int64 too; all agree on every sum.
 
 Users install Stage 3, the compiler written in Cinch; the figures below are Stage 3's,
 patched (`upstream/stage3/`, main `afc1a8f94`, built through `cinch-project` at `--opt 2`,
@@ -464,14 +493,24 @@ The seed's patched column is cinch-arrow's parked seed series, 0003, 0004, 0006 
 ([upstream/README.md](upstream/README.md)). Opening the file costs nothing on either side.
 What they show:
 
-- **The kernel runs at Arrow C++'s speed, which is memory bandwidth.** Over a mapping,
-  `buf-sum-ints` sums each validity word's 64 slots as one straight-line block of direct
-  loads, which LLVM vectorises; the loop over words counts down a `Nat`, so it terminates
-  by proof, and a partial last word goes slot by slot. One generic loop serves every
-  width: each width calls it with a constant load kind, and the compiler makes a copy
-  per width. Building for the host CPU (`--target-cpu=native`, AVX-512) changes nothing:
-  the int64 sum is already reading memory as fast as it arrives. docs/performance-path.md
-  has the full ladder.
+- **The int64 kernel runs at memory bandwidth; the narrow ones are bound by
+  instructions, and sum lanes of a word.** Over a mapping, `buf-sum-ints` sums each
+  validity word's 64 slots as one straight-line block without a branch; the loop over
+  words counts down a `Nat`, so it terminates by proof, and a partial last word goes slot
+  by slot. Stage 3 compiles the loop once and picks the width's block through a jump
+  table per word. An int64 or int32 slot costs about five instructions: a load, a mask
+  spread from its validity bit by a shift pair, an and and an add, as arrow-rs's
+  kernel compiles. LLVM (x86-64) does that only for a bit of the low 32 of a value; a
+  bit above them became a test and a branch around the load, so the block reads the
+  validity word as two 32-bit halves (int64 kernel 10.0 to 8.1 ms, 2.06 to 1.58 billion
+  instructions for nine sums). An 8- or 16-bit block loads eight or four slots as one
+  word, zeroes the null ones with a mask built from the validity bits by two multiplies
+  and a carry-free add, and sums them in pairs into lanes that hold the whole block
+  without carrying (`sum-lanes8`, `sum-lanes16`): int8 9.1 to 3.8 ms, uint16 8.5 to
+  5.2 ms, half and two thirds the instructions. None of it is vectorised: the target is
+  baseline x86-64, as arrow-rs's build is. The gold files' batches hold at most 20 rows,
+  so `run-gold.py` adds a file of every integer type in batches of 1,000 and 333 rows,
+  and SUMS must hold on it. docs/performance-path.md has the earlier ladder.
 - **A slot read costs about a nanosecond through a view, and the view is proved.**
   `arr-int` enters the mapping on every read (an effect handler) and builds a closure, a
   copy of the mapping record, a `Result` and an `Option` for each answer: a profile of the
