@@ -63,7 +63,7 @@ Verdicts: **Has**, **Partial**, **Missing**, or **Prim**: achievable in user cod
 | Decimal text | Decimal128/256 to and from text (`arrow-cast/src/cast/decimal.rs`) | `BigDecimal` with rounding modes, `from-string`, `to-string` (`stdlib/data/big-decimal.cinch:80-84`) | Has (slow path) |
 | Dates, times, zones | `chrono` (`arrow-array/src/temporal_conversions.rs:10`), fixed offsets (`arrow-array/src/timezone.rs:12-32`), named zones in strings (`arrow-cast/src/parse.rs:174`), month arithmetic (`arrow-array/src/types.rs:406`) | Jiff-style library: `to-epoch-days`, `add-months-constrain` (`stdlib/data/time/date.cinch:108-110`), `I128` nanosecond `Timestamp` (`stdlib/data/time/timestamp.cinch`), `zone-fixed`, `zone-offset-at` (`stdlib/data/time/zone.cinch`), `tzdb-lookup` as an effect (`stdlib/effect/time/zone.cinch:65`), RFC 3339 and `strptime` (`stdlib/text/time/iso.cinch`, `strtime.cinch`). A `Date` spans years -9999 to 9999 | Has |
 | Compression codecs | `lz4_flex` frame and `zstd` (`arrow-ipc/src/compression.rs:27-58`) | Pure Cinch LZ4 frame and block, `lz4-frame-decompress` (`stdlib/text/lz4.cinch:862`); RFC 8878 Zstandard, `zstd-decompress`, `zstd-compress` (`stdlib/text/zstd.cinch:1539,2636`); tests `seed/tests/lib_zstd.rs`, `lib_snappy_lz4.rs`; also Snappy, DEFLATE, gzip, zlib, bzip2. Neither has a page in the generated `library/` docs | Has; unconfirmed on Arrow's gold files |
-| FlatBuffers | `flatbuffers` 25.2.10, reading with `VerifierOptions` (`arrow-ipc/src/reader.rs:19`), building (`arrow-ipc/src/convert.rs:10`) | None in the standard library. This repository has an Arrow-only reader and builder (`arrow/flatbuf.cinch`) | Missing |
+| FlatBuffers | `flatbuffers` 25.2.10, reading with `VerifierOptions` (`arrow-ipc/src/reader.rs:19`), building (`arrow-ipc/src/convert.rs:10`) | None in the standard library. The cinch-flatbuffers package, a port of the Rust runtime with its verifier, which this repository depends on (`arrow/metadata.cinch`) | Has, as a package |
 | Base64 | `arrow-cast/src/base64.rs:12` | `stdlib/text/base64.cinch` | Has |
 | Growable buffers | `MutableBuffer`, `BufferBuilder` (`buffer/mutable.rs`) | `stdlib/data/bytes-builder.cinch`, `stdlib/data/bytes/build.cinch`, `MutBytes` (`stdlib/data/mutable/bytes.cinch`), `Vec` | Has |
 | Shared ownership, threads, atomics | `Arc<Bytes>` (`buffer/immutable.rs:72`), `Send + Sync` bounds (`arrow-buffer/src/native.rs:41`), `MemoryPool` (`arrow-buffer/src/pool.rs:24`) | Reference counting throughout; `Managed` with `Share` (`stdlib/foreign/managed.cinch`); `par-map-scope`, `par-for-each` (`stdlib/effect/concurrent.cinch:20`); atomics (`stdlib/effect/concurrent/atomic.cinch`, `stdlib/prim/atomic.cinch`); usage counters `alloc-used-bytes`, `with-budget-allocator` (`stdlib/effect/allocator.cinch`) | Has; pool accounting Partial |
@@ -102,12 +102,12 @@ g2. **A hash table probed by caller-supplied hash and equality.** Blocks diction
     `HashTable::find` and `insert_unique`. The SwissTable underneath already stores tags of
     a 64-bit digest.
 
-g3. **FlatBuffers.** Blocks nothing today, because `arrow/flatbuf.cinch` serves Arrow's
-    schema, but it has no verifier and no general schema support, and Flight, Parquet's
-    Thrift-free paths and any other FlatBuffers format would each start over. Smallest
-    addition: a separate `flatbuffers` package with a verifier and a builder, API-compatible
-    with the Rust crate's model (tables, vtables, vectors, unions), which this repository's
-    reader then calls.
+g3. **FlatBuffers.** Met by a package rather than the standard library: cinch-flatbuffers,
+    a port of the Rust runtime (builder, reader and verifier over a schema given as data),
+    which this repository declares under `[[dependencies]]` and reads and writes Arrow's
+    metadata through. Flight and any other FlatBuffers format can take it the same way.
+    Vectors of unions, nested flatbuffers and fixed-size arrays are not yet verified;
+    Arrow's schema uses none of them.
 
 g4. **Typed views and bit-chunk iteration over buffers.** Every compute kernel (arithmetic,
     comparison, filter, take, aggregates, null-count) wants "the `I32`s at this offset" and
