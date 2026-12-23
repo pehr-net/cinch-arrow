@@ -49,6 +49,10 @@ Anything refused comes back as `Err (Unsupported ...)`, never as wrong data.
 | `json-integration-test.cinch` | The driver Arrow's integration runner calls: `--mode=JSON_TO_ARROW` and `--mode=VALIDATE` |
 | `conformance/run-gold.py` | Runs the driver over every gold file and stream in an arrow-testing checkout and reports pass, not covered or fail |
 | `bench.cinch`, `bench/run-bench.py` | A timing probe over a mapped file, and the run that times it against pyarrow ([Speed](#speed)) |
+| `compare.cinch`, `competitors/`, `bench/compare.py` | A Cinch program timing cinch-arrow against arrow-rs and pyarrow, which `competitors/` exposes through a C ABI ([Speed](#speed)) |
+| `cinch-arrow.cinch` | cinch-arrow as a C library, built by `cinch-project --lib`: `cmp_cinch_arrow_sum` |
+| `competitors/src/bin/embed.rs`, `bench/embed-python.py`, `bench/embed.py` | Rust and Python calling that library, each timing it against its own Arrow library ([Speed](#speed)) |
+| `project/` | `cinch-project`, the driver that builds a program, or a library (`--lib`), on Stage 3 ([project/README.md](project/README.md)) |
 
 ## Design choices
 
@@ -343,9 +347,10 @@ library (the same crate, embedding CPython through pyo3). A Cinch bench calls th
 and Python ones through `foreign import ccall`; a Rust bench and a Python bench (`ctypes`)
 call the Cinch one, linked as a library with the caller supplying `main`. Each times all
 three in one process on one clock and requires the same answer, so the comparison is
-also a differential test. Stage 3 emits a `foreign export` as a plain C symbol, and a
-module linked into C, or into a shared library Python loads, runs (2026-12-22, a
-one-function probe); building a whole program as a library is the driver's next mode.
+also a differential test. Stage 3 emits a `foreign export` as a plain C symbol, and
+`cinch-project --lib shared|static` links a program with exports and no `main` into a
+library ([project/README.md](project/README.md), "Library mode", gives what it does and the
+rule a caller keeps).
 
 The Cinch side runs: `python3 infra/stage3.py compare --patched` builds `competitors/` and
 `compare.cinch` on patched Stage 3 at `--opt 2`, and the program times each library around
@@ -366,6 +371,26 @@ arrow-rs, which has no widening sum, first casts to a new int64 array (`unary`, 
 way), and pyarrow's sum widens in its kernel too but pays Python's calls per column. All
 three agree on every sum. Reconnaissance: one machine, one shape of data, nothing chosen on
 it; what it changes is where kernel work goes first (int64, the one type behind arrow-rs).
+
+The other direction runs too: `python3 infra/stage3.py embed --patched` builds
+`cinch-arrow.cinch` as a library at `--opt 2`, shared and static, links the Rust bench
+(`competitors/src/bin/embed.rs`) with each, and runs it and the Python bench
+(`bench/embed-python.py`, ctypes on the shared library); each times cinch-arrow against its
+own library in its own process, on its monotonic clock, with the same files, rounds and
+warm-up as above, and every caller must get the same sum (main `e5cec2255`, 2026-12-22,
+cincha; ms, the ratio to cinch-arrow in the same process in brackets):
+
+| file | from Rust: cinch-arrow | arrow-rs | from Python: cinch-arrow | pyarrow |
+|---|---|---|---|---|
+| int64 | 10.5 | 9.5 (0.91) | 10.8 | 11.9 (1.10) |
+| int8 | 9.4 | 14.6 (1.54) | 9.4 | 19.7 (2.10) |
+| uint16 | 8.2 | 13.5 (1.63) | 8.2 | 11.8 (1.43) |
+| int32 | 9.8 | 13.8 (1.41) | 10.0 | 13.1 (1.31) |
+
+The Rust column is the shared library; linked static, cinch-arrow is within 2% of it
+(10.6, 9.2, 8.1, 9.6 ms). Called from Rust, Python or its own program, cinch-arrow takes
+the same time, and the ratios match the Cinch-side table: the library boundary costs
+nothing measurable on a 10 ms call. All agree on every sum.
 
 Users install Stage 3, the compiler written in Cinch; the figures below are Stage 3's,
 patched (`upstream/stage3/`, main `afc1a8f94`, built through `cinch-project` at `--opt 2`,
@@ -731,6 +756,23 @@ this one only once they reproduce on Stage 3.
     foreign import is not first-class. *Workaround:* one wrapper per import
     (`compare.cinch`). *Alternative:* the guide's foreign-import section states it, and the
     message says "a foreign import cannot be passed as a value; wrap it in a function".
+
+25. **`cinch_` is reserved for foreign export symbols, and nothing says so.** Exporting
+    `cinch_arrow_sum` stops Stage 3 with "reserved foreign export symbol", naming no rule;
+    `compiler/cinch/foreign.cinch` reserves `llvm.`, `cinch.` and `cinch_`, all but
+    `cinch_export_`. Neither reference/15's foreign-export section nor learn/20 mentions
+    it. *Workaround:* `cmp_cinch_arrow_sum`. *Alternative:* the reference lists the
+    reserved prefixes, and the message names them and the `cinch_export_` escape.
+26. **CONFORMANCE.md D65 says an export program "may be linked as a library", and nothing
+    links one.** Stage 3's CLI and the bootstrap crate's pass link executables only, no
+    document says what a C caller must set up, and the runtime's `cinch_reclaim_enable`
+    says "the code generator's global constructor calls it" while Stage 3 calls it from
+    the generated `main`, which a library lacks. Nor can the output be a shared library
+    by ordinary means: symbol names carry `@`, which ELF linkers read as versions, and
+    closure entries hold absolute pointers in `.text`. *Workaround:* `cinch-project
+    --lib` ([project/README.md](project/README.md)). *Alternative:* a library output in
+    the build, its caller's rule in reference/15, and the four changes
+    docs/cross-language.md ("Library mode on Stage 3") proposes.
 
 ### To recheck on Stage 3
 
