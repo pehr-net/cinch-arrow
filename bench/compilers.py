@@ -54,6 +54,8 @@ ROUNDS = 21
 # Most CPUs, on average, that work other than this run may keep busy, before it and during it
 # (portbench's reviewed method: a run is timed only on a quiet chatg).
 QUIET_CPUS = 1.0
+# Largest share of CPU time the hypervisor may steal, likewise.
+QUIET_STEAL = 0.01
 BUSY = ("user", "nice", "system", "irq", "softirq")
 # Each file's cases: (case, bench mode, whether pyarrow does the same work).
 FILES = {
@@ -75,13 +77,24 @@ def run(argv):
     return wall, done.stdout.split()
 
 
-def busy_seconds():
-    """The machine's busy CPU seconds so far, from /proc/stat's first line."""
-    ticks = os.sysconf("SC_CLK_TCK")
+def cpu_ticks():
+    """The machine's CPU ticks so far by kind, from /proc/stat's first line."""
     kinds = ("user", "nice", "system", "idle", "iowait", "irq", "softirq", "steal")
     line = Path("/proc/stat").read_text().splitlines()[0].split()[1:]
-    t = dict(zip(kinds, map(int, line), strict=False))
-    return sum(t[k] for k in BUSY) / ticks
+    return dict(zip(kinds, map(int, line), strict=False))
+
+
+def busy_seconds():
+    """The machine's busy CPU seconds so far."""
+    t = cpu_ticks()
+    return sum(t[k] for k in BUSY) / os.sysconf("SC_CLK_TCK")
+
+
+def steal_share(t0):
+    """Share of all CPU ticks since snapshot `t0` that the hypervisor stole."""
+    t = cpu_ticks()
+    total = sum(t.values()) - sum(t0.values())
+    return (t["steal"] - t0["steal"]) / total if total else 0.0
 
 
 def own_seconds():
@@ -140,13 +153,14 @@ def main():
     impls[PYARROW] = {"role": "python", "package": "pyarrow", "version": record.dist_version("pyarrow"),
                       "via": "pyarrow.compute.sum in its own process, timed after its imports"}
 
-    began, busy0, own0 = time.monotonic(), busy_seconds(), own_seconds()
+    began, busy0, own0, ticks0 = time.monotonic(), busy_seconds(), own_seconds(), cpu_ticks()
     time.sleep(10)
-    before = others_busy(began, busy0, own0)
-    if before > QUIET_CPUS:
-        sys.exit(f"not quiet: other work keeps {before:.2f} CPUs busy, over {QUIET_CPUS}; not timed")
-    print(f"quiet: other work {before:.2f} CPUs over 10 s", flush=True)
-    began, busy0, own0 = time.monotonic(), busy_seconds(), own_seconds()
+    before, steal_before = others_busy(began, busy0, own0), steal_share(ticks0)
+    if before > QUIET_CPUS or steal_before >= QUIET_STEAL:
+        sys.exit(f"not quiet: other work {before:.2f} CPUs (limit {QUIET_CPUS}), steal "
+                 f"{steal_before:.2%} (under {QUIET_STEAL:.0%}); not timed")
+    print(f"quiet: other work {before:.2f} CPUs, steal {steal_before:.2%} over 10 s", flush=True)
+    began, busy0, own0, ticks0 = time.monotonic(), busy_seconds(), own_seconds(), cpu_ticks()
 
     args.work.mkdir(parents=True, exist_ok=True)
     path = args.work / "bench.arrow"
@@ -182,8 +196,8 @@ def main():
     finally:
         path.unlink(missing_ok=True)
 
-    during = others_busy(began, busy0, own0)
-    print(f"quiet: other work {during:.2f} CPUs on average during the run", flush=True)
+    during, steal_during = others_busy(began, busy0, own0), steal_share(ticks0)
+    print(f"quiet: other work {during:.2f} CPUs, steal {steal_during:.2%} during the run", flush=True)
     # Each Cinch implementation's start-up, a median over the measured rounds, comes off its other cases.
     start = {n: statistics.median(ns for c, i, r, ns, _ in raw if c == "start-up/int64" and i == n and r > 0)
              for n in exes}
@@ -207,7 +221,10 @@ def main():
         port_commit=args.port_commit, sources=dict(s.split("=", 1) for s in args.source))
     ctx["bench"] = args.bench
     ctx["quiet"] = {"limit_cpus": QUIET_CPUS, "others_cpus_before": round(before, 3),
-                    "others_cpus_during": round(during, 3), "held": during <= QUIET_CPUS}
+                    "others_cpus_during": round(during, 3),
+                    "steal_limit": QUIET_STEAL, "steal_before": round(steal_before, 4),
+                    "steal_during": round(steal_during, 4),
+                    "held": during <= QUIET_CPUS and steal_during < QUIET_STEAL}
     record.write(args.record, ctx, samples, args.rounds - 1)
     print(f"record: {args.record}; start-up medians: " + ", ".join(f"{n} {v / 1e6:.2f} ms" for n, v in start.items()))
 
