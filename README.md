@@ -50,9 +50,10 @@ Anything refused comes back as `Err (Unsupported ...)`, never as wrong data.
 | `conformance/run-gold.py` | Runs the driver over every gold file and stream in an arrow-testing checkout and reports pass, not covered or fail |
 | `bench.cinch`, `bench/run-bench.py` | A timing probe over a mapped file, and the run that times it against pyarrow ([Speed](#speed)) |
 | `compare.cinch`, `competitors/`, `bench/compare.py` | A Cinch program timing cinch-arrow against arrow-rs and pyarrow, which `competitors/` exposes through a C ABI ([Speed](#speed)) |
-| `cinch-arrow.cinch` | cinch-arrow as a C library, built by `cinch-project --lib`: `cmp_cinch_arrow_sum` |
-| `competitors/src/bin/embed.rs`, `bench/embed-python.py`, `bench/embed.py` | Rust and Python calling that library, each timing it against its own Arrow library ([Speed](#speed)) |
-| `project/` | `cinch-project`, the driver that builds a program, or a library (`--lib`), on Stage 3 ([project/README.md](project/README.md)) |
+| `cinch-arrow.cinch` | cinch-arrow as a library other languages call: `sum`, exported as `cmp_cinch_arrow_sum` |
+| `Cargo.toml` | cinch-arrow as a Rust crate, the `rust` route: configuration only, naming the driver's build script and crate root |
+| `bench/embed-rust/`, `bench/embed-python.py`, `bench/embed.py` | Rust (`cinch_arrow::sum`) and Python (`cinch_arrow.sum`) calling that library through their routes, each timing it against its own Arrow library ([Speed](#speed)) |
+| `project/` | `cinch-project`, the driver that builds a program, a library (`--lib`) or a route's package (`--route rust\|python`), on Stage 3, with each route's fixed files ([project/README.md](project/README.md)) |
 
 ## Design choices
 
@@ -219,6 +220,10 @@ command:
 Every tool below takes `--stack alpha|girdwood|any` (`infra/hosts.py`): `any` sends the job to
 the first VM that answers with its build lock free. alpha is the default. girdwood sleeps and
 travels with the laptop, so a job sent there may find it gone; `any` passes over it then.
+A checkout in a workspace has its own lane on each VM
+(`sandbox.LANE`): its tree, outputs and Stage 3 compilers are suffixed `-NAME`, so sessions
+working side by side never replace each other's files, and a workspace builds its own
+patched Stage 3 once (`infra/stage3.py build --patched`, about ten minutes with the cache).
 
 Then each change is tried there, without a deploy:
 
@@ -344,13 +349,15 @@ users install; the Python and Rust libraries are what a user would otherwise cho
 C-ABI function per workload is implemented three times: in Cinch (`foreign export ccall`),
 in the Rust library (an `extern "C"` function in a competitor crate) and in the Python
 library (the same crate, embedding CPython through pyo3). A Cinch bench calls the Rust
-and Python ones through `foreign import ccall`; a Rust bench and a Python bench (`ctypes`)
-call the Cinch one, linked as a library with the caller supplying `main`. Each times all
+and Python ones through `foreign import ccall`; a Rust bench and a Python bench call the
+Cinch one through the `rust` and `python` routes, as a crate and as a wheel, with the caller
+supplying `main`. Each times all
 three in one process on one clock and requires the same answer, so the comparison is
 also a differential test. Stage 3 emits a `foreign export` as a plain C symbol, and
 `cinch-project --lib shared|static` links a program with exports and no `main` into a
-library ([project/README.md](project/README.md), "Library mode", gives what it does and the
-rule a caller keeps).
+library, and `--route rust|python` into a crate's static library or a wheel
+([project/README.md](project/README.md), "Library mode" and "Routes", give what it does and
+the rule a caller keeps).
 
 The Cinch side runs: `python3 infra/stage3.py compare --patched` builds `competitors/` and
 `compare.cinch` on patched Stage 3 at `--opt 2`, and the program times each library around
@@ -372,25 +379,30 @@ way), and pyarrow's sum widens in its kernel too but pays Python's calls per col
 three agree on every sum. Reconnaissance: one machine, one shape of data, nothing chosen on
 it; what it changes is where kernel work goes first (int64, the one type behind arrow-rs).
 
-The other direction runs too: `python3 infra/stage3.py embed --patched` builds
-`cinch-arrow.cinch` as a library at `--opt 2`, shared and static, links the Rust bench
-(`competitors/src/bin/embed.rs`) with each, and runs it and the Python bench
-(`bench/embed-python.py`, ctypes on the shared library); each times cinch-arrow against its
-own library in its own process, on its monotonic clock, with the same files, rounds and
-warm-up as above, and every caller must get the same sum (main `e5cec2255`, 2026-12-22,
-cincha; ms, the ratio to cinch-arrow in the same process in brackets):
+The other direction runs too, through the `rust` and `python` routes
+(docs/cross-language.md): `python3 infra/stage3.py embed --patched` builds `cinch-arrow.cinch`
+at `--opt 2` as a wheel and installs it into a venv, and builds the Rust bench
+(`bench/embed-rust`) with cargo against the cinch-arrow crate, whose build script builds the
+static library; then it runs the Rust bench and the Python bench (`bench/embed-python.py`).
+A Rust caller writes `cinch_arrow::sum(path)` and a Python one `cinch_arrow.sum(path)`, with
+nothing typed by hand. Each times cinch-arrow against its own library in its own process, on
+its monotonic clock, with the same files, rounds and warm-up as above, and every caller must
+get the same sum (main `e5cec2255` patched, 2026-12-22, cincha shared with another session's
+builds, load 3 to 4 on 8 cores; ms, the ratio to cinch-arrow in the same process in brackets):
 
 | file | from Rust: cinch-arrow | arrow-rs | from Python: cinch-arrow | pyarrow |
 |---|---|---|---|---|
-| int64 | 10.5 | 9.5 (0.91) | 10.8 | 11.9 (1.10) |
-| int8 | 9.4 | 14.6 (1.54) | 9.4 | 19.7 (2.10) |
-| uint16 | 8.2 | 13.5 (1.63) | 8.2 | 11.8 (1.43) |
-| int32 | 9.8 | 13.8 (1.41) | 10.0 | 13.1 (1.31) |
+| int64 | 11.7 | 10.3 (0.88) | 12.5 | 13.5 (1.08) |
+| int8 | 9.6 | 14.7 (1.53) | 9.9 | 21.2 (2.15) |
+| uint16 | 8.6 | 14.0 (1.64) | 8.7 | 12.5 (1.43) |
+| int32 | 10.4 | 14.8 (1.42) | 10.6 | 13.7 (1.30) |
 
-The Rust column is the shared library; linked static, cinch-arrow is within 2% of it
-(10.6, 9.2, 8.1, 9.6 ms). Called from Rust, Python or its own program, cinch-arrow takes
-the same time, and the ratios match the Cinch-side table: the library boundary costs
-nothing measurable on a 10 ms call. All agree on every sum.
+The absolute times are about 10% above the Cinch-side table's, as are arrow-rs's and
+pyarrow's in the same runs, which is the shared VM; the ratios match it, and a Cinch-side
+run straight after (`compare --patched`) gave arrow-rs 0.90, 1.57, 1.56 and 1.45 times
+cinch-arrow. So the library boundary costs nothing measurable on a 10 ms call, and neither
+does the copy of the standard library object a library links without tail-call twins
+(project/README.md, "Library mode"). All agree on every sum.
 
 Users install Stage 3, the compiler written in Cinch; the figures below are Stage 3's,
 patched (`upstream/stage3/`, main `afc1a8f94`, built through `cinch-project` at `--opt 2`,
@@ -769,10 +781,30 @@ this one only once they reproduce on Stage 3.
     says "the code generator's global constructor calls it" while Stage 3 calls it from
     the generated `main`, which a library lacks. Nor can the output be a shared library
     by ordinary means: symbol names carry `@`, which ELF linkers read as versions, and
-    closure entries hold absolute pointers in `.text`. *Workaround:* `cinch-project
-    --lib` ([project/README.md](project/README.md)). *Alternative:* a library output in
-    the build, its caller's rule in reference/15, and the four changes
-    docs/cross-language.md ("Library mode on Stage 3") proposes.
+    the standard library object's apply stubs hold absolute pointers in `.text` (item 28).
+    *Workaround:* `cinch-project --lib` ([project/README.md](project/README.md)).
+    *Alternative:* a library output in the build, its caller's rule in reference/15, and
+    the four changes docs/cross-language.md ("Library mode on Stage 3") proposes.
+27. **`cinch build --shared` is documented as the way to build a library, and the compiler
+    users install has no such option.** reference/01's command table and reference/15
+    ("produces a shared library without requiring `main`") state it without a qualifier,
+    as does examples/cxx/exports/README.md; only reference/16's support table says "Rust
+    seed only ... the self-hosted driver does not implement these yet". *Workaround:*
+    `cinch-project --lib` and `--route`. *Alternative:* the same qualifier beside the
+    option in reference/01 and reference/15, until Stage 3 has it.
+28. **The standard library object makes every library carry text relocations, and no
+    option builds it without them.** The object Stage 3 links is the pinned
+    library-provider seed's (`compiler/pins/library-provider.lock.json`); each of its
+    10,415 apply stubs has prefix data in code holding the absolute address of its
+    tail-call twin, an `R_X86_64_64` in `.text`. A shared library then needs `-z notext`,
+    loads only where text relocations are allowed, and a static one cannot link into a
+    position-independent executable (Rust's default) without the same flag. The seed's
+    codegen drops the prefix for `--shared` (`tail_apply`), but `emit-object`, which
+    builds the provider's object, refuses `--shared`. *Workaround:* cinch-project links a
+    copy compiled from the object's own `library.ll` with the prefix words zero, which
+    every reader treats as "no twin" (project/README.md, "Library mode"). *Alternative:*
+    the provider also emits a position-independent object without the prefix (or with a
+    stub-relative offset), for a library build to link.
 
 ### To recheck on Stage 3
 

@@ -245,6 +245,7 @@ decides to send one.
 | 1, 2 | Build-system choices (committing the generated parser, where the runtime builds) that upstream should weigh; the README gives the alternatives |
 | 3, 4, 19 | Diagnostics and CLI output: small, but each is a choice of wording upstream owns |
 | 9, 10 | Language-design questions (redefining `Array`, Haskell's `DoAndIfThenElse`) as much as docs |
+| 26, 28 (the routes) | A library output and a standard library object without text relocations need changes to the build and to the pinned library-provider seed, upstream's to make; cinch-project does both today without a compiler patch, so no `--route` patch is kept. docs/cross-language.md, "Library mode on Stage 3", has each proposal |
 
 ## Reconnaissance, not claims
 
