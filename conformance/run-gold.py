@@ -18,6 +18,12 @@ arrow-testing checkout (data/arrow-ipc-stream/integration/<dir>/), it:
      and must find it equal to the gold file. This is the one step in which
      another implementation judges what we wrote.
 
+The gold files' batches hold at most 20 rows, fewer than the 64 slots of one
+validity word, so they never reach the kernel's word loop. When pyarrow imports,
+one more file does: every integer type in batches of 1,000 and 333 rows, the
+values random over each type's whole range and kept under the null slots, one
+column of each type with nulls and one without, and SUMS must hold on it.
+
 The driver exits 3 for a case using something the package does not support;
 such a case is reported as not covered, not as a failure. The runner exits 1
 when any case fails.
@@ -93,6 +99,35 @@ def run_case(driver, gold_dir, case, work):
     return "pass", "" if same else "(no pyarrow: cross-check skipped)"
 
 
+def kernel_words(driver, work):
+    """None without pyarrow, else SUMS on a file whose batches fill validity words:
+    ('pass' | 'FAIL', detail)."""
+    try:
+        import numpy as np  # noqa: PLC0415 - optional, as pyarrow is
+        import pyarrow as pa  # noqa: PLC0415
+        import pyarrow.ipc as ipc  # noqa: PLC0415
+    except ImportError:
+        return None
+    rng = np.random.default_rng(20261222)
+    kinds = ["int8", "uint8", "int16", "uint16", "int32", "uint32", "int64", "uint64"]
+    path = work / "kernel-words.arrow"
+    batches = []
+    for rows in (1000, 333):
+        columns = []
+        for kind in kinds:
+            info = np.iinfo(kind)
+            values = rng.integers(info.min, info.max, size=rows, dtype=kind, endpoint=True)
+            values[:4] = [info.min, info.max, info.min, info.max]
+            columns.append(pa.array(values, mask=rng.random(rows) < 0.3))
+            columns.append(pa.array(values))
+        batches.append(pa.record_batch(columns, names=[f"{k}-{n}" for k in kinds for n in ("nulls", "full")]))
+    with ipc.new_file(str(path), batches[0].schema) as w:
+        for batch in batches:
+            w.write_batch(batch)
+    status, out = run(driver, "SUMS", path, path)
+    return ("pass", "") if status == 0 else ("FAIL", f"SUMS: {out}")
+
+
 def main():
     if len(sys.argv) < 3:
         sys.exit(__doc__)
@@ -109,8 +144,11 @@ def main():
                 verdict, detail = run_case(driver, gold_dir, case, Path(tmp))
                 counts[verdict] += 1
                 print(f"{verdict:12} {gold_dir.name}/{case}  {detail}".rstrip())
+        words = kernel_words(driver, Path(tmp))
+    if words:
+        print(f"{words[0]:12} kernel words  {words[1]}".rstrip())
     print(f"\n{counts['pass']} passed, {counts['not covered']} not covered, {counts['FAIL']} failed")
-    sys.exit(1 if counts["FAIL"] else 0)
+    sys.exit(1 if counts["FAIL"] or (words and words[0] == "FAIL") else 0)
 
 
 if __name__ == "__main__":
