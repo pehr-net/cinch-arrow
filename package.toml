@@ -1,0 +1,40 @@
+# cinch-arrow as a Cinch package: Cinch's own manifest (schema 2), which upstream's tools read
+# for the package's name, version and licence (`cinch pkg licenses`, `cinch pkg sbom`). The
+# version is the repository's one number: a release moves it here and nowhere else.
+#
+# Its modules are found from each program's imports (cinch-project and Stage 3 take the files
+# under the root, the seed the files beside the entry), so `modules` names none; the seed
+# refuses a manifest without the key.
+schema = 2
+name = "pehr-net/cinch-arrow"
+version = "0.1.0"
+description = "Apache Arrow arrays and IPC files, read in place, written in Cinch"
+license = "Apache-2.0"
+license-file = "LICENSE"
+modules = []
+
+# What `cinch-project --make-pypi DIR --make-cargo DIR` writes into a PyPI project and a crate
+# (project/README.md, "Publishing to PyPI and crates.io"). Cinch's tools ignore this table.
+# The names on PyPI and crates.io are the entry file's stem (`cinch-arrow.cinch`), as the
+# rust and python routes name them; name, version, description and licence come from above.
+[publish]
+# The package page's text on PyPI and crates.io: what a user installs and calls.
+readme = "docs/package-readme.md"
+# Shipped beside `license-file` in both artifacts: Apache-2.0's NOTICE must travel with it.
+notices = ["NOTICE"]
+authors = ["Pehr Anderson"]
+repository = "https://github.com/pehr-net/cinch-arrow"
+# crates.io takes at most five keywords; PyPI takes them all.
+keywords = ["arrow", "columnar", "ipc", "cinch", "dataframe"]
+# crates.io's category slugs (crates.io/category_slugs).
+categories = ["encoding", "parser-implementations"]
+# PyPI's trove classifiers, licence ones excepted: the licence is an SPDX expression.
+classifiers = [
+  "Development Status :: 2 - Pre-Alpha",
+  "Intended Audience :: Developers",
+  "Operating System :: POSIX :: Linux",
+  "Programming Language :: Python :: 3",
+  "Topic :: Software Development :: Libraries",
+]
+# The oldest Python the loader (project/python/cinch_library.py) runs on.
+requires-python = ">=3.9"
