@@ -1,0 +1,49 @@
+-- expect: run 0
+-- `clear` gets a `%1` record that the tuple from `step` still holds, so its
+-- count is two and the arm must not free the cell. Freed, the cell goes to
+-- the records `churn` builds while `r` still points at it.
+data %1 B = { buf: Bytes, head: I64 }
+
+#[noinline]
+step: B %1 -> (B, I64)
+step b = case b of
+  B { buf = buf, head = h } -> (B { buf = buf, head = wrapping-add-i64 h 1 }, h)
+
+#[noinline]
+bump: B %1 -> B
+bump b = case b of
+  B { buf = buf, head = h } -> B { buf = buf, head = wrapping-add-i64 h 1 }
+
+#[noinline]
+clear: B %1 -> B
+clear b = case b of
+  B { buf = buf, head = h } ->
+    let b1 = B { buf = buf, head = 0 } in
+    bump b1
+
+#[noinline]
+total: B %1 -> I64
+total b = case b of
+  B { buf = buf, head = h } -> wrapping-add-i64 h (bytes-len-i64 buf)
+
+#[noinline]
+make: I64 -> B
+make h = B { buf = bytes-new 4, head = h }
+
+#[noinline]
+one: Unit -> B
+one _ =
+  let (b, _) = step (make 0) in
+  clear b
+
+-- Builds and consumes n records; 0 when each reads back its own fields.
+#[decreases(n)]
+churn: Nat -> I64 -> I64
+churn n acc = if n == 0 then acc else churn (n - 1) (wrapping-add-i64 acc (wrapping-sub-i64 (total (make 50)) 54))
+
+main: Int
+main =
+  let r = one () in
+  let k = churn 100 0 in
+  let t = total r in
+  if eq-i64 t 5 && eq-i64 k 0 then 0 else 1
