@@ -387,6 +387,16 @@ library, and `--route rust|python` into a crate's static library or a wheel
 ([project/README.md](project/README.md), "Library mode" and "Routes", give what it does and
 the rule a caller keeps).
 
+### The newest run
+
+Rendered from the newest record in `bench/results/` by `uv run portbench/render.py .` after
+`python3 infra/stage3.py compare --patched --stack girdwood`; [portbench/README.md](portbench/README.md)
+says what a record holds and how the intervals and tests are computed. The sections after
+this one are earlier, dated runs.
+
+<!-- portbench:begin -->
+<!-- portbench:end -->
+
 The Cinch side runs: `python3 infra/stage3.py compare --patched` builds `compare.cinch` on
 patched Stage 3 at `--opt 2` with both routes and the crates manifest `routes/crates`, and
 the program times each library around one sum that maps the file, reads its table and sums

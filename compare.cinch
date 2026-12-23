@@ -58,7 +58,7 @@ foreign import ccall "cmp_pyarrow_sum" raw-pyarrow-sum: I64 -> I64 -> [IO] I64
 
 -- | The rounds run: the first warms the page cache and the libraries' code.
 rounds-wanted: Nat
-rounds-wanted = 8
+rounds-wanted = 21
 
 say: String -> [IO] Unit
 say s = ioWrite (string-to-bytes (string-concat s "\n"))
