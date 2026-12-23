@@ -50,7 +50,8 @@
 import arrow/array
 import arrow/buf
 import arrow/endian
-import arrow/flatbuf
+import arrow/flatbuf (FbB, Slot (..), fb-new, fb-table-build, fb-string-build, fb-vec-refs, fb-vec-structs, fb-finish, le32, le64, zeros)
+import arrow/metadata
 import data/bytes
 import data/bytes/build
 import data/bool
@@ -110,17 +111,23 @@ read-n k i f acc =
       Err e -> Err e
       Ok x -> read-n (k - 1) (wrapping-add-i64 i 1) f (Cons x acc)
 
+-- | `f i, f (i+1), ...`, k calls.
+gather: forall a. Nat -> I64 -> (I64 -> a) -> List a -> List a
+gather k i f acc =
+  if k == 0 then reverse acc
+    else gather (k - 1) (wrapping-add-i64 i 1) f (Cons (f i) acc)
+
+-- | Each element of vector `v`, read by `f`.
+each-of: forall a. FbTable -> (I64 -> a) -> List a
+each-of v f = gather (to-nat (vec-count v)) 0 f Nil
+
 -- | A vector of 32-bit integers in table `t` at field `k`.
-read-i32s: FbTable -> I64 -> Result ArrowError (List I64)
-read-i32s t k = do
-  v <-? fb-vector t k
-  read-n (to-nat (pair-one v)) 0 (\i -> rd-i32 t.tbuf (wrapping-add-i64 (pair-two v) (wrapping-mul-i64 4 i))) Nil
+read-i32s: FbTable -> I64 -> List I64
+read-i32s t k = let v = fb-vector t k in each-of v (\i -> vec-i32 v 4 i 0)
 
 -- | A vector of 64-bit integers in table `t` at field `k`.
-read-i64s: FbTable -> I64 -> Result ArrowError (List I64)
-read-i64s t k = do
-  v <-? fb-vector t k
-  read-n (to-nat (pair-one v)) 0 (\i -> rd-i64 t.tbuf (wrapping-add-i64 (pair-two v) (wrapping-mul-i64 8 i))) Nil
+read-i64s: FbTable -> I64 -> List I64
+read-i64s t k = let v = fb-vector t k in each-of v (\i -> vec-i64 v 8 i 0)
 
 -- Reading the schema --------------------------------------------------------
 
@@ -131,15 +138,12 @@ int-type width is-signed =
 
 -- | Int: bitWidth 0, is_signed 1.
 read-int-type: FbTable -> Result ArrowError ArrowType
-read-int-type tb = do
-  width <-? fb-i32 tb 0 0
-  is-signed <-? fb-bool tb 1 False
-  int-type width is-signed
+read-int-type tb = int-type (fb-i32 tb 0 0) (fb-bool tb 1 False)
 
 -- | FloatingPoint: precision 0, HALF 0 (the default), SINGLE 1, DOUBLE 2.
 read-float-type: FbTable -> Result ArrowError ArrowType
-read-float-type tb = do
-  precision <-? fb-u16 tb 0 0
+read-float-type tb =
+  let precision = fb-u16 tb 0 0 in
   if eq-i64 precision 0 then Ok (TFloat 16)
     else if eq-i64 precision 1 then Ok (TFloat 32)
     else if eq-i64 precision 2 then Ok (TFloat 64)
@@ -161,41 +165,37 @@ time-unit u =
 
 -- | Decimal: precision 0, scale 1, bitWidth 2 (default 128).
 read-decimal: FbTable -> Result ArrowError ArrowType
-read-decimal tb = do
-  precision <-? fb-i32 tb 0 0
-  scale <-? fb-i32 tb 1 0
-  width <-? fb-i32 tb 2 128
+read-decimal tb =
+  let precision = fb-i32 tb 0 0 in
+  let scale = fb-i32 tb 1 0 in
+  let width = fb-i32 tb 2 128 in
   if eq-i64 width 32 || eq-i64 width 64 || eq-i64 width 128 || eq-i64 width 256 then Ok (TDecimal width precision scale)
     else Err (Malformed "decimal width")
 
 -- | Date: unit 0, DAY 0 (32-bit) or MILLISECOND 1 (64-bit, the default).
 read-date: FbTable -> Result ArrowError ArrowType
-read-date tb = do
-  unit <-? fb-u16 tb 0 1
+read-date tb =
+  let unit = fb-u16 tb 0 1 in
   if eq-i64 unit 0 then Ok (TDate 32) else if eq-i64 unit 1 then Ok (TDate 64) else Err (Malformed "date unit")
 
 -- | Time: unit 0 (default MILLISECOND), bitWidth 1 (default 32): 32 bits for
 -- seconds and milliseconds, 64 for micro- and nanoseconds.
 read-time: FbTable -> Result ArrowError ArrowType
 read-time tb = do
-  code <-? fb-u16 tb 0 1
-  width <-? fb-i32 tb 1 32
+  let code = fb-u16 tb 0 1
+  let width = fb-i32 tb 1 32
   unit <-? time-unit code
   let wanted = if code <= 1 then 32 else 64
   if eq-i64 width wanted then Ok (TTime unit width) else Err (Malformed "time width does not suit its unit")
 
 -- | Timestamp: unit 0 (default SECOND), timezone 1.
 read-timestamp: FbTable -> Result ArrowError ArrowType
-read-timestamp tb = do
-  code <-? fb-u16 tb 0 0
-  zone <-? fb-string tb 1
-  unit <-? time-unit code
-  Ok (TTimestamp unit zone)
+read-timestamp tb = map-result (\unit -> TTimestamp unit (fb-string tb 1)) (time-unit (fb-u16 tb 0 0))
 
 -- | Interval: unit 0, YEAR_MONTH 0 (the default), DAY_TIME 1, MONTH_DAY_NANO 2.
 read-interval: FbTable -> Result ArrowError ArrowType
-read-interval tb = do
-  code <-? fb-u16 tb 0 0
+read-interval tb =
+  let code = fb-u16 tb 0 0 in
   if eq-i64 code 0 then Ok (TInterval YearMonth)
     else if eq-i64 code 1 then Ok (TInterval DayTime)
     else if eq-i64 code 2 then Ok (TInterval MonthDayNano)
@@ -203,15 +203,12 @@ read-interval tb = do
 
 -- | Duration: unit 0 (default MILLISECOND).
 read-duration: FbTable -> Result ArrowError ArrowType
-read-duration tb = do
-  code <-? fb-u16 tb 0 1
-  unit <-? time-unit code
-  Ok (TDuration unit)
+read-duration tb = map-result TDuration (time-unit (fb-u16 tb 0 1))
 
 -- | FixedSizeBinary: byteWidth 0. A width of 0 is legal and holds no bytes.
 read-fixed-type: FbTable -> Result ArrowError ArrowType
-read-fixed-type tb = do
-  width <-? fb-i32 tb 0 0
+read-fixed-type tb =
+  let width = fb-i32 tb 0 0 in
   if width < 0 then Err (Malformed "negative byteWidth") else Ok (TFixedBinary width)
 
 -- | The one child a list-like type needs.
@@ -223,7 +220,7 @@ only-child what kids = case kids of
 -- | FixedSizeList: listSize 0.
 read-fixed-list: List Field -> FbTable -> Result ArrowError ArrowType
 read-fixed-list kids tb = do
-  size <-? fb-i32 tb 0 0
+  let size = fb-i32 tb 0 0
   child <-? only-child "FixedSizeList" kids
   if size < 0 then Err (Malformed "negative listSize") else Ok (TFixedList child size)
 
@@ -240,7 +237,7 @@ entries-ok e = case e.atype of
 -- | Map: keysSorted 0.
 read-map: List Field -> FbTable -> Result ArrowError ArrowType
 read-map kids tb = do
-  sorted <-? fb-bool tb 0 False
+  let sorted = fb-bool tb 0 False
   child <-? only-child "Map" kids
   entries <-? entries-ok child
   Ok (TMap entries sorted)
@@ -249,8 +246,8 @@ read-map kids tb = do
 -- Type ids are 8-bit in the data, so each lies in [0, 127].
 read-union: List Field -> FbTable -> Result ArrowError ArrowType
 read-union kids tb = do
-  code <-? fb-u16 tb 0 0
-  ids <-? read-i32s tb 1
+  let code = fb-u16 tb 0 0
+  let ids = read-i32s tb 1
   mode <-? (if eq-i64 code 0 then Ok Sparse else if eq-i64 code 1 then Ok Dense else Err (Malformed "union mode"))
   count-ok <-? refuse-if (is-cons ids && ne-i64 (count-i64 ids) (count-i64 kids)) (Malformed "union typeIds do not match its children")
   range-ok <-? refuse-if (not (all (\i -> 0 <= i && i <= 127) ids)) (Malformed "union type id out of range")
@@ -325,10 +322,10 @@ read-dict-encoding: Option FbTable -> Result ArrowError (Option DictEncoding)
 read-dict-encoding o = case o of
   None -> Ok None
   Some dt -> do
-    did <-? fb-i64 dt 0 0
-    index-table <-? fb-table dt 1
-    ordered <-? fb-bool dt 2 False
-    kind <-? fb-u16 dt 3 0
+    let did = fb-i64 dt 0 0
+    let index-table = fb-table dt 1
+    let ordered = fb-bool dt 2 False
+    let kind = fb-u16 dt 3 0
     kind-ok <-? refuse-if (ne-i64 kind 0) (Unsupported "dictionary kind")
     index <-? (case index-table of
                  None -> Ok (TInt 32 True)
@@ -338,18 +335,12 @@ read-dict-encoding o = case o of
       _ -> Err (Malformed "dictionary index type")
 
 -- | KeyValue: key 0, value 1.
-read-key-value: Buf -> I64 -> I64 -> Result ArrowError Meta
-read-key-value b start i = do
-  kv <-? fb-vec-table b start i
-  k <-? fb-string kv 0
-  v <-? fb-string kv 1
-  Ok (Meta { key = from-option "" k, value = from-option "" v })
+read-key-value: FbTable -> Meta
+read-key-value kv = Meta { key = from-option "" (fb-string kv 0), value = from-option "" (fb-string kv 1) }
 
 -- | A vector of KeyValue tables at field `k`.
-read-meta: FbTable -> I64 -> Result ArrowError (List Meta)
-read-meta t k = do
-  v <-? fb-vector t k
-  read-n (to-nat (pair-one v)) 0 (read-key-value t.tbuf (pair-two v)) Nil
+read-meta: FbTable -> I64 -> List Meta
+read-meta t k = let v = fb-vector t k in each-of v (\i -> read-key-value (vec-table v i))
 
 -- | Field: name 0, nullable 1, type_type 2, type 3, dictionary 4, children 5,
 -- custom_metadata 6. Children are read first, since the type is built from
@@ -357,53 +348,31 @@ read-meta t k = do
 #[decreases(depth)]
 read-field: Nat -> FbTable -> Result ArrowError Field
 read-field depth f = do
-  name <-? fb-string f 0
-  nullable <-? fb-bool f 1 False
-  tag <-? fb-u8 f 2 0
-  type-table <-? fb-table f 3
-  dictionary <-? fb-table f 4
-  children <-? fb-vector f 5
-  let (child-count, child-start) = children
+  let children = fb-vector f 5
+  let child-count = vec-count children
   kids <-? (if child-count <= 0 then Ok Nil
              else if depth == 0 then (too-deep ())
-             else read-n (to-nat child-count) 0 (\i -> with-vec-table f.tbuf child-start i (\ft -> read-field (depth - 1) ft)) Nil)
-  ty <-? read-type tag type-table kids
+             else read-n (to-nat child-count) 0 (\i -> read-field (depth - 1) (vec-table children i)) Nil)
+  ty <-? read-type (fb-u8 f 2 0) (fb-table f 3) kids
   fit <-? kids-fit ty kids
-  dict <-? read-dict-encoding dictionary
-  metadata <-? read-meta f 6
-  Ok (Field { name = from-option "" name, nullable = nullable, atype = ty, dict = dict, metadata = metadata })
-
--- | `k` applied to table `i` of the vector at `start`.
-with-vec-table: forall a. Buf -> I64 -> I64 -> (FbTable -> Result ArrowError a) -> Result ArrowError a
-with-vec-table b start i k = do
-  ft <-? fb-vec-table b start i
-  k ft
-
--- | Field `i` of the vector at `start`, read with `depth` levels left.
-field-at: Nat -> Buf -> I64 -> I64 -> Result ArrowError Field
-field-at depth b start i = with-vec-table b start i (\ft -> read-field depth ft)
+  dict <-? read-dict-encoding (fb-table f 4)
+  Ok (Field { name = from-option "" (fb-string f 0), nullable = fb-bool f 1 False, atype = ty, dict = dict, metadata = read-meta f 6 })
 
 -- | Schema: endianness 0 (Little 0, Big 1), fields 1, custom_metadata 2.
 -- Also returns whether the data is big-endian.
 read-schema: FbTable -> Result ArrowError (List Field, List Meta, Bool)
 read-schema s = do
-  endianness <-? fb-u16 s 0 0
+  let endianness = fb-u16 s 0 0
   order-ok <-? refuse-if (1 < endianness) (Malformed "endianness")
-  fields <-? fb-vector s 1
-  let (count, start) = fields
-  fs <-? read-n (to-nat count) 0 (field-at max-depth s.tbuf start) Nil
-  metadata <-? read-meta s 2
-  Ok (fs, metadata, eq-i64 endianness 1)
+  let fields = fb-vector s 1
+  fs <-? read-n (to-nat (vec-count fields)) 0 (\i -> read-field max-depth (vec-table fields i)) Nil
+  Ok (fs, read-meta s 2, eq-i64 endianness 1)
 
 -- Reading arrays ------------------------------------------------------------
 
 -- | Element `i` of a vector of 16-byte structs of two int64s (FieldNode, Buffer).
-read-pair: Buf -> I64 -> I64 -> Result ArrowError (I64, I64)
-read-pair b start i = do
-  let e = wrapping-add-i64 start (wrapping-mul-i64 16 i)
-  one <-? rd-i64 b e
-  two <-? rd-i64 b (wrapping-add-i64 e 8)
-  Ok (one, two)
+read-pair: FbTable -> I64 -> (I64, I64)
+read-pair v i = (vec-i64 v 16 i 0, vec-i64 v 16 i 8)
 
 is-union: ArrowType -> Bool
 is-union t = case t of
@@ -646,14 +615,11 @@ check-array a = do
 -- Message: version 0, header_type 1, header 2, bodyLength 3.
 read-message-any: Buf -> Result ArrowError (I64, I64, FbTable, I64)
 read-message-any metadata = do
-  msg <-? fb-root metadata
-  version <-? fb-u16 msg 0 0
-  tag <-? fb-u8 msg 1 0
+  msg <-? message-open metadata
+  let version = fb-u16 msg 0 0
   old <-? refuse-if (version < metadata-v4) (Unsupported "metadata older than V4")
-  header <-? fb-table msg 2
-  h <-? need "message header" header
-  body-len <-? fb-i64 msg 3 0
-  Ok (version, tag, h, body-len)
+  h <-? need "message header" (fb-table msg 2)
+  Ok (version, fb-u8 msg 1 0, h, fb-i64 msg 3 0)
 
 -- | A message's metadata version and header table, which must have tag `want`.
 read-message: Buf -> I64 -> Result ArrowError (I64, FbTable)
@@ -680,8 +646,8 @@ is-compressed c = case c of
 -- its own, is the only method the format defines.
 codec-of: FbTable -> Result ArrowError Codec
 codec-of c = do
-  codec <-? fb-u8 c 0 0
-  method <-? fb-u8 c 1 0
+  let codec = fb-u8 c 0 0
+  let method = fb-u8 c 1 0
   method-ok <-? refuse-if (ne-i64 method 0) (Unsupported "body compression method other than BUFFER")
   if eq-i64 codec 0 then Ok Lz4Frame
     else if eq-i64 codec 1 then Ok Zstd
@@ -705,12 +671,11 @@ data Scan = { sfields: List Field, smeta: List Meta, sbig: Bool, sdicts: List Di
 -- variadicBufferCounts 4. The message's buffers as stored.
 read-body: I64 -> FbTable -> Buf -> Result ArrowError Body
 read-body version rb body = do
-  compression <-? fb-table rb 3
-  codec <-? (case compression of
+  codec <-? (case fb-table rb 3 of
                None -> Ok Plain
                Some c -> codec-of c)
-  buffer-vec <-? fb-vector rb 2
-  specs <-? read-n (to-nat (pair-one buffer-vec)) 0 (read-pair rb.tbuf (pair-two buffer-vec)) Nil
+  let buffer-vec = fb-vector rb 2
+  let specs = each-of buffer-vec (read-pair buffer-vec)
   bufs <-? slice-buffers body specs Nil
   Ok (Body { bversion = version, btable = rb, bcodec = codec, bbufs = bufs })
 
@@ -720,10 +685,10 @@ read-arrays: Bool -> Body -> List Field -> Result ArrowError (I64, List ArrowArr
 read-arrays big b fields = do
   plain <-? refuse-if (is-compressed b.bcodec) (Unsupported "compressed body (read it with arrow/compress)")
   let rb = b.btable
-  rows <-? fb-i64 rb 0 0
-  node-vec <-? fb-vector rb 1
-  counts <-? read-i64s rb 4
-  nodes <-? read-n (to-nat (pair-one node-vec)) 0 (read-pair rb.tbuf (pair-two node-vec)) Nil
+  let rows = fb-i64 rb 0 0
+  let node-vec = fb-vector rb 1
+  let counts = read-i64s rb 4
+  let nodes = each-of node-vec (read-pair node-vec)
   taken <-? take-arrays max-depth fields (Rest { nodes = nodes, bufs = b.bbufs, counts = counts, legacy = b.bversion < metadata-v5, big = big }) Nil
   Ok (rows, pair-one taken)
 
@@ -731,11 +696,11 @@ read-arrays big b fields = do
 -- the message's file offset, its metadata length (prefix included) and 4
 -- bytes of padding, its body length. Writers before 0.15 omit the
 -- 0xFFFFFFFF prefix.
-read-block: Buf -> Buf -> I64 -> Result ArrowError (Buf, Buf)
-read-block file footer e = do
-  offset <-? rd-i64 footer e
-  meta-len <-? rd-i32 footer (wrapping-add-i64 e 8)
-  body-len <-? rd-i64 footer (wrapping-add-i64 e 16)
+read-block: Buf -> FbTable -> I64 -> Result ArrowError (Buf, Buf)
+read-block file blocks i = do
+  let offset = vec-i64 blocks 24 i 0
+  let meta-len = vec-i32 blocks 24 i 8
+  let body-len = vec-i64 blocks 24 i 16
   block-ok <-? refuse-if (not (aligned8 offset && aligned8 meta-len && aligned8 body-len))
                  (Malformed "block not aligned to 8 bytes")
   marker <-? rd-u32 file offset
@@ -745,13 +710,9 @@ read-block file footer e = do
   body <-? buf-slice file (wrapping-add-i64 offset meta-len) body-len
   Ok (metadata, body)
 
--- | Block `i` of a footer vector given as (count, start).
-block-at: (I64, I64) -> I64 -> I64
-block-at v i = wrapping-add-i64 (pair-two v) (wrapping-mul-i64 24 i)
-
-scan-dictionary: Buf -> Buf -> I64 -> Result ArrowError DictBody
-scan-dictionary file footer e = do
-  block <-? read-block file footer e
+scan-dictionary: Buf -> FbTable -> I64 -> Result ArrowError DictBody
+scan-dictionary file blocks i = do
+  block <-? read-block file blocks i
   let (metadata, body) = block
   message <-? read-message metadata header-dictionary
   let (version, db) = message
@@ -760,16 +721,13 @@ scan-dictionary file footer e = do
 -- | DictionaryBatch: id 0, data 1, isDelta 2.
 dictionary-body: I64 -> FbTable -> Buf -> Result ArrowError DictBody
 dictionary-body version db body = do
-  did <-? fb-i64 db 0 0
-  data-table <-? fb-table db 1
-  rb <-? need "dictionary data" data-table
-  delta <-? fb-bool db 2 False
+  rb <-? need "dictionary data" (fb-table db 1)
   stored <-? read-body version rb body
-  Ok (DictBody { dkey = did, ddelta = delta, dbody = stored })
+  Ok (DictBody { dkey = fb-i64 db 0 0, ddelta = fb-bool db 2 False, dbody = stored })
 
-scan-batch: Buf -> Buf -> I64 -> Result ArrowError Body
-scan-batch file footer e = do
-  block <-? read-block file footer e
+scan-batch: Buf -> FbTable -> I64 -> Result ArrowError Body
+scan-batch file blocks i = do
+  block <-? read-block file blocks i
   let (metadata, body) = block
   message <-? read-message metadata header-record-batch
   let (version, rb) = message
@@ -785,15 +743,14 @@ ipc-scan file = do
   magic-ok <-? refuse-if (not (buf-equals opening (magic ()) && buf-equals closing (magic ()))) BadMagic
   footer-len <-? rd-i32 file (wrapping-sub-i64 n 10)
   footer <-? buf-slice file (wrapping-sub-i64 (wrapping-sub-i64 n 10) footer-len) footer-len
-  root <-? fb-root footer
-  schema-table <-? fb-table root 1
-  st <-? need "footer schema" schema-table
+  root <-? footer-open footer
+  st <-? need "footer schema" (fb-table root 1)
   schema <-? read-schema st
   let (fields, metadata, big) = schema
-  dict-blocks <-? fb-vector root 2
-  dicts <-? read-n (to-nat (pair-one dict-blocks)) 0 (\i -> scan-dictionary file footer (block-at dict-blocks i)) Nil
-  blocks <-? fb-vector root 3
-  batches <-? read-n (to-nat (pair-one blocks)) 0 (\i -> scan-batch file footer (block-at blocks i)) Nil
+  let dict-blocks = fb-vector root 2
+  dicts <-? read-n (to-nat (vec-count dict-blocks)) 0 (scan-dictionary file dict-blocks) Nil
+  let blocks = fb-vector root 3
+  batches <-? read-n (to-nat (vec-count blocks)) 0 (scan-batch file blocks) Nil
   Ok (Scan { sfields = fields, smeta = metadata, sbig = big, sdicts = dicts, sbatches = batches })
 
 -- Reading a stream ----------------------------------------------------------
