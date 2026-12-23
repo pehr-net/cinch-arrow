@@ -284,6 +284,16 @@ rebuilds it after the fork moves: `python3 infra/deb.py all --stack girdwood`. I
 to devops only; `pr/0016` to the fork and devops, as an item waiting on Pehr's decision to
 send it.
 
+What it gave, 2026-12-23, `0.0~git20261222.e5cec2255-1+pehr13` on girdwood's VM: a .deb of
+29 MB installing 313 MB under `/usr/lib/cinch` (apt adds clang 20 and lld 20 beside it).
+The ladder took 7.4 to 12 min with the bootstrap's content-addressed cache warm, Stage 3
+alone 2.5 min; the first cold build, stage 0's Rust seed built from the vendored crates
+included, about an hour. Lintian, pedantic: no error and no warning; info and pedantic
+tags only (patches not forwarded, no watch file, eight prebuilt wasm files in website/,
+no bindnow in Stage 3's own link, and 717 long lines in sources). Installed with apt and
+tried there: `cinch --version`; `main.cinch` built and run; `stage3.py gold`, `routes`
+and `embed --installed` all pass (gold 91 of 91). It was left installed.
+
 Waiting on decisions:
 
 - **Which apt repository hosts it.** Not chosen; nothing is published.
