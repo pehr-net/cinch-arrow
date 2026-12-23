@@ -1,0 +1,40 @@
+# The libraries cinch-arrow competes with, behind the C ABI a Cinch program calls:
+# arrow-rs, and pyarrow through an embedded CPython. One function per workload and
+# library, the same contract cinch-arrow's own implementation keeps (src/lib.rs).
+# Built as a static library for Stage 3's `--link`, on the VM only.
+[package]
+name = "cinch-arrow-competitors"
+version = "0.1.0"
+edition = "2024"
+publish = false
+
+# Standalone: this crate is not part of any enclosing workspace.
+[workspace]
+
+[lib]
+name = "cinch_arrow_competitors"
+crate-type = ["staticlib", "rlib"]
+
+[dependencies]
+# Apache-2.0. arrow-rs, the Rust Arrow library: its IPC file reader, decoding in place
+# over the mapped file, and its sum kernel. Default features off: no IPC compression,
+# whose codecs would bring C.
+arrow-array = { version = "60.2.0", default-features = false }
+arrow-arith = { version = "60.2.0", default-features = false }
+arrow-buffer = { version = "60.2.0", default-features = false }
+arrow-ipc = { version = "60.2.0", default-features = false }
+arrow-schema = { version = "60.2.0", default-features = false }
+# MIT. The owner a mapped file hands to arrow-rs's buffers, as arrow-rs's zero-copy example does.
+bytes = "1.12.2"
+# MIT OR Apache-2.0. Maps the file, as pyarrow's memory_map and Cinch's map-file do.
+memmap2 = "0.9.12"
+# MIT OR Apache-2.0. CPython, embedded, to call pyarrow in the same process. A binding
+# over C, since CPython is C: there is no Rust-native Python to call pyarrow from.
+pyo3 = { version = "0.30.1", features = ["auto-initialize"] }
+
+# A panic must never unwind into Cinch, which cannot take one across the C ABI.
+[profile.dev]
+panic = "abort"
+
+[profile.release]
+panic = "abort"
