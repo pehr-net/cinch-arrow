@@ -100,6 +100,7 @@ def main():
             {"opt": args.opt, "lto": args.lto, "driver": "cinch-project"}, implementations(), WARMUP,
             "the Cinch runtime's monotonic clock (cinch_clock_monotonic_ns) around one call",
             port_commit=args.port_commit, sources=dict(s.split("=", 1) for s in args.source),
+            upstreams=record.upstreams(HERE.parent / "upstream.json"),
             notes=(f"Each case maps an Arrow IPC file of {bench.COLUMNS} columns of {bench.ROWS:,} rows "
                    f"in batches of {bench.BATCH:,}, a tenth null, reads its table in place and sums "
                    f"every column, nulls as zero. The answer is that sum."))

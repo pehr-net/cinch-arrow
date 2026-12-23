@@ -1,6 +1,9 @@
 -- | Big-endian arrays turned little-endian, so every array this package holds
 -- has one byte order whatever file it came from.
 --
+-- Upstream (upstream.json): apache/arrow apache-arrow-27.0.0 at 90e35ebf8, format/Schema.fbs,
+-- docs/source/format/Columnar.rst.
+--
 -- A file whose schema says Big has its body buffers in big-endian order (its
 -- FlatBuffers metadata is little-endian regardless). `to-little` rewrites one
 -- array's own buffers by role:

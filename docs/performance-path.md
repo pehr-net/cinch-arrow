@@ -23,7 +23,7 @@ dictionary decode) with a patched compiler.
 
 ## What arrow-rs does
 
-Read at arrow-rs 60.2.0 (commit 5d46410e), its newest stable release. arrow-rs has no
+Read at arrow-rs 60.2.0 (commit 5d46410e4), its newest stable release. arrow-rs has no
 hand-written SIMD: no `simd` feature, no `std::simd`, no intrinsics in `sum`. Its README
 says it "relies heavily on LLVM auto-vectorisation". Every technique is code shaped so
 that LLVM's loop vectoriser can do the work:

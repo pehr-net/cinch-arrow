@@ -1,4 +1,4 @@
-# Copied unchanged from portbench/record.py at 94e9cbd89; copy it again rather than edit it here.
+# Copied unchanged from portbench/record.py at 857006411; copy it again rather than edit it here.
 """The results record a Cinch port's bench run writes on the VM (portbench/README.md).
 
 Standard library only, since it runs in the VM's build sandbox beside the port's compare.py.
@@ -48,6 +48,18 @@ def git(tree, *args):
     return out.stdout.strip() if out.returncode == 0 else None
 
 
+def upstreams(path):
+    """The port's upstream pins from its upstream.json (portbench/README.md, "Tracking
+    upstream"): {name: {"repo", "tag", "commit", "roles"}}, so a record says which upstream it
+    was measured against. {} when the port has no upstream.json."""
+    try:
+        doc = json.loads(Path(path).read_text())
+    except FileNotFoundError:
+        return {}
+    return {name: {k: u.get(k) for k in ("repo", "tag", "commit", "roles")}
+            for name, u in doc["upstreams"].items()}
+
+
 def compiler(tree, patches_dir=None, name="Cinch Stage 3"):
     """What built the port: the compiler tree's upstream revision and the patches applied to it.
 
@@ -80,11 +92,12 @@ def cpu_model():
 
 
 def context(port, machine, executable, compiler_info, build, implementations, warmup_rounds, clock, notes="",
-            port_commit=None, sources=None):
+            port_commit=None, sources=None, upstreams=None):
     """The record's `context`: Google Benchmark's keys first, then ours (portbench/README.md).
     `port_commit` is the port's commit as the workstation's infra script read it, `-dirty`
     appended when the shipped tree held uncommitted changes. `sources` maps each other
     repository the build read (the bindings, the patch series) to its commit, read the same way.
+    `upstreams` is the port's pins, as `upstreams(path)` reads them from its upstream.json.
 
     `implementations` maps each implementation's name to {"role": cinch|rust|python, "package",
     "version", and optionally "variant" (a second way to the same library, left out of the
@@ -103,6 +116,7 @@ def context(port, machine, executable, compiler_info, build, implementations, wa
         "port": port,
         "port_commit": port_commit,
         "sources": sources or {},
+        "upstreams": upstreams or {},
         "machine": machine,
         "cpu_model": cpu_model(),
         "kernel": platform.release(),

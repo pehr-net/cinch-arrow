@@ -1,6 +1,8 @@
 -- | Compressed bodies: reading an Arrow file whose record batches and
 -- dictionary batches carry a BodyCompression, LZ4_FRAME or ZSTD.
 --
+-- Upstream (upstream.json): apache/arrow apache-arrow-27.0.0 at 90e35ebf8, format/Message.fbs.
+--
 -- The decompressors are Rust, `codecs/` beside this package (lz4_flex and
 -- ruzstd, both pure Rust), reached through one C-ABI function. This is the
 -- one module with foreign code, so its decoding carries `IO`, the effect the

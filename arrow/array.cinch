@@ -3,6 +3,9 @@
 -- bitmaps, 32-bit or 64-bit offsets. An empty validity buffer means no nulls,
 -- as the format allows.
 --
+-- Upstream (upstream.json): apache/arrow apache-arrow-27.0.0 at 90e35ebf8, format/Schema.fbs,
+-- docs/source/format/Columnar.rst.
+--
 -- Every type in Schema.fbs is held: Null; Int; FloatingPoint (16, 32 and 64
 -- bits); Bool; Decimal (32, 64, 128 and 256 bits); Date, Time, Timestamp,
 -- Duration and Interval; Utf8, Binary and their Large and View forms;

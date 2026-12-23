@@ -1,6 +1,9 @@
 -- | The Arrow IPC file format with version 5 metadata: read a file into a
 -- `Table` without copying its buffers, and write a `Table` back.
 --
+-- Upstream (upstream.json): apache/arrow apache-arrow-27.0.0 at 90e35ebf8, format/File.fbs,
+-- format/Message.fbs, format/Schema.fbs, docs/source/format/IPC.rst.
+--
 -- The reader finds the schema, every dictionary batch and every record batch
 -- through the footer, as the format's file readers do. Every type in
 -- Schema.fbs is read, nested to any depth, with custom metadata on fields and

@@ -3,5 +3,5 @@
  "codecs/Cargo.toml", "codecs/Cargo.lock", "codecs/src",
  "competitors/Cargo.toml", "competitors/Cargo.lock", "competitors/build.rs", "competitors/src",
  "conformance", "bench/compare.py", "bench/run-bench.py", "bench/record.py",
- "Cargo.toml", "package.toml", "LICENSE", "NOTICE", "docs/package-readme.md"
+ "Cargo.toml", "package.toml", "upstream.json", "LICENSE", "NOTICE", "docs/package-readme.md"
 ]

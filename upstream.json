@@ -1,0 +1,50 @@
+{
+ "upstreams": {
+  "arrow-format": {
+   "repo": "https://github.com/apache/arrow.git",
+   "tag": "apache-arrow-27.0.0",
+   "commit": "90e35ebf8f39f2919a806b393216ba4dc8e1ca5d",
+   "licence": "Apache-2.0",
+   "licence_file": "LICENSE.txt",
+   "roles": ["format-spec"],
+   "stable": "^apache-arrow-(\\d+)\\.(\\d+)\\.(\\d+)$",
+   "note": "The format's home: format/*.fbs and docs/source/format/. Pinned at the newest release on 2026-12-23, when the pin was first recorded; the port was written from the version 5 format as published then.",
+   "modules": {
+    "arrow/ipc.cinch": ["format/File.fbs", "format/Message.fbs", "format/Schema.fbs", "docs/source/format/IPC.rst"],
+    "arrow/array.cinch": ["format/Schema.fbs", "docs/source/format/Columnar.rst"],
+    "arrow/flatbuf.cinch": ["format/File.fbs", "format/Message.fbs", "format/Schema.fbs"],
+    "arrow/compress.cinch": ["format/Message.fbs"],
+    "arrow/endian.cinch": ["format/Schema.fbs", "docs/source/format/Columnar.rst"],
+    "arrow/integration.cinch": ["docs/source/format/Integration.rst"]
+   }
+  },
+  "arrow-rs": {
+   "repo": "https://github.com/apache/arrow-rs.git",
+   "tag": "60.2.0",
+   "commit": "5d46410e46b2f5c09fc5dbdef856efcc28541c85",
+   "licence": "Apache-2.0",
+   "licence_file": "LICENSE.txt",
+   "roles": ["reference"],
+   "stable": "^(\\d+)\\.(\\d+)\\.(\\d+)$",
+   "note": "Followed for an interface and read for technique, not ported: the integration driver keeps its command line, and the docs cite its code by line at this commit.",
+   "modules": {
+    "json-integration-test.cinch": ["arrow-integration-testing/src/bin/arrow-json-integration-test.rs"],
+    "docs/performance-path.md": ["arrow-ipc/src/reader.rs", "arrow-buffer/src/alloc/mod.rs"],
+    "docs/stdlib-for-arrow.md": ["arrow-ipc/src/reader.rs", "arrow-ipc/src/writer.rs"]
+   }
+  },
+  "arrow-testing": {
+   "repo": "https://github.com/apache/arrow-testing.git",
+   "tag": null,
+   "commit": "5a26d35785ff8761e56d79eebff971f6f737e18c",
+   "licence": "Apache-2.0",
+   "licence_file": "LICENSE.txt",
+   "roles": ["test-data"],
+   "branch": "master",
+   "note": "No releases: tracked by its master branch. Fetched by the maintainers' tooling's deploy, whose conf.ARROW_TESTING reads this entry.",
+   "reads": {
+    "data/arrow-ipc-stream/integration/": "conformance/run-gold.py, through the maintainers' tooling's check.py gold and stage3.py gold"
+   }
+  }
+ }
+}

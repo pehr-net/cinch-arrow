@@ -2,6 +2,9 @@
 -- checked against: `json-table` turns a file of that format into a `Table`,
 -- and `table-diff` names the first place two tables differ.
 --
+-- Upstream (upstream.json): apache/arrow apache-arrow-27.0.0 at 90e35ebf8,
+-- docs/source/format/Integration.rst.
+--
 -- The format (Arrow's "Integration testing" page) is an object with `schema`,
 -- `batches` and, when a field is dictionary-encoded, `dictionaries`. A field
 -- is `name`, `nullable`, `type`, `children`, and optionally `dictionary` and

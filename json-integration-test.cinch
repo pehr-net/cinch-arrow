@@ -2,6 +2,9 @@
 -- every implementation, with the same command line as arrow-rs's
 -- `arrow-json-integration-test`:
 --
+-- Upstream (upstream.json): apache/arrow-rs 60.2.0 at 5d46410e4, arrow-integration-
+-- testing/src/bin/arrow-json-integration-test.rs.
+--
 --   json-integration-test --integration --json=PATH --arrow=PATH --mode=MODE
 --
 -- JSON_TO_ARROW reads the integration JSON file and writes the table as an

@@ -8,7 +8,7 @@ the breadth question beside it.
 
 Sources, read 2026-12-19:
 
-- arrow-rs 60.2.0 (commit 5d46410e) at `~/src/github.com/arrow-rs`: arrow-buffer,
+- arrow-rs 60.2.0 (commit 5d46410e4) at `~/src/github.com/arrow-rs`: arrow-buffer,
   arrow-data, arrow-array, arrow-ipc, arrow-arith, arrow-select, arrow-cast, arrow-string,
   arrow-ord. Parquet, flight, pyarrow and object_store are out of scope.
 - Cinch at commit `19f6497a8f86`, the commit this repository pins, on the VM. Paths below

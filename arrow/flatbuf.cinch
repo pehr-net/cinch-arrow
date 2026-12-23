@@ -1,6 +1,9 @@
 -- | A FlatBuffers table reader over `Buf`, and a back-to-front FlatBuffers
 -- builder.
 --
+-- Upstream (upstream.json): apache/arrow apache-arrow-27.0.0 at 90e35ebf8, format/File.fbs,
+-- format/Message.fbs, format/Schema.fbs.
+--
 -- Own code: Cinch has no FlatBuffers package, and Arrow's IPC metadata is
 -- FlatBuffers. This covers only what Arrow's schema uses: tables, strings,
 -- vectors of tables and vectors of structs.
