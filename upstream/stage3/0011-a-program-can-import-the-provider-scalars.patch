@@ -1,3 +1,6 @@
+From 93c69fdc8de54f54e6d5da4e1c8ba416066e135c Mon Sep 17 00:00:00 2001
+From: Pehr Anderson <371595371+pehr-net@users.noreply.github.com>
+Date: Tue, 22 Dec 2026 14:32:15 -0600
 Subject: [PATCH] A program's build can import the provider's scalars
 
 Since 1f5110689, an optimised bootstrap build can give LLVM the library
@@ -19,11 +22,23 @@ is built by the same code (`Imports::from_ir`, split out of
 `Imports::build`), and reaches the object cache's key the same way. A
 caller opts in; nothing changes for a base that does not.
 
+A unit test gives a base another library's IR, refused before clang
+runs; the recorded IR with no scalar implementation, which leaves the
+base as it was; and the recorded IR with one, which gives it the
+bitcode.
+
 Measured on an Arrow reader built at -O2 through `run_pass` on Stage 3:
 the column sum over 32M int64 slots goes from 0.31 s to 0.02 s (pyarrow,
 Arrow C++: 0.012 s), and the calls into `prim/machine` left in the
 executable from 344 to 3. Every sum is unchanged, and the program's
 integration suite passes as before (91 of 91 gold files).
+
+---
+ .../src/module_build/scalars.rs               | 70 ++++++++++++++++++-
+ 1 file changed, 69 insertions(+), 1 deletion(-)
+
+diff --git a/tools/cinch-bootstrap/src/module_build/scalars.rs b/tools/cinch-bootstrap/src/module_build/scalars.rs
+index 2edd05cee..9bb1e2486 100644
 --- a/tools/cinch-bootstrap/src/module_build/scalars.rs
 +++ b/tools/cinch-bootstrap/src/module_build/scalars.rs
 @@ -42,11 +42,34 @@ impl Base {
@@ -62,4 +77,58 @@ integration suite passes as before (91 of 91 gold files).
          let source = scalar_definitions(ir);
          if source.is_empty() {
              return Ok(None);
+@@ -227,6 +250,51 @@ attributes #5 = { memory(none) norecurse nounwind }
+         assert!(scalar_definitions(&ir.replace("add i64", "load i64")).is_empty());
+     }
  
++    fn base_beside(ir: &[u8], recorded: &[u8]) -> (sys::TempDir, Base) {
++        let dir = sys::TempDir::new("cinch-import-scalars-").unwrap();
++        fs::write(dir.path().join("library.ll"), ir).unwrap();
++        let path = |name: &str| dir.path().join(name);
++        let base = Base {
++            scalar_imports: None,
++            runtime: path("libcinchruntime.a"),
++            object: path("library.o"),
++            object_sha: String::new(),
++            interface_package: path("interfaces.cpk"),
++            interface_package_sha: String::new(),
++            target: "x86_64-unknown-linux-gnu".into(),
++            manifest: json::obj([(
++                "ir_content_hash",
++                Json::Str(crate::bootstrap_interfaces::content_hash(recorded)),
++            )]),
++            rows: BTreeMap::new(),
++            identity: String::new(),
++            stub: path("stub.o"),
++            stub_sha: String::new(),
++            stub_fnv: String::new(),
++        };
++        (dir, base)
++    }
++
++    #[test]
++    fn a_base_imports_scalars_only_from_the_ir_its_interfaces_record() {
++        let step = "\ndefine i64 @\"math.step\"(i64 %x) #3 {\n  %r = add i64 %x, 1\n  ret i64 %r\n}\n\
++            attributes #3 = { alwaysinline memory(none) norecurse nounwind }\n";
++        // Another library's IR is refused before clang runs.
++        let (_dir, base) = base_beside(step.as_bytes(), b"other IR");
++        let refused = base.import_scalars("/nonexistent/clang").err().unwrap();
++        assert!(refused.contains("is not the IR of the base's interfaces"), "{refused}");
++        // The recorded IR with no scalar implementation leaves the base as it was.
++        let plain = "\ndefine i64 @\"math.open\"(i64 %x) {\n  ret i64 %x\n}\n";
++        let (_dir, base) = base_beside(plain.as_bytes(), plain.as_bytes());
++        assert!(base.import_scalars("/nonexistent/clang").unwrap().scalar_imports.is_none());
++        // The recorded IR with one gives the base its bitcode.
++        let clang = std::env::var("CINCH_CLANG").unwrap_or_else(|_| "clang".into());
++        let (_dir, base) = base_beside(step.as_bytes(), step.as_bytes());
++        let imports = base.import_scalars(&clang).unwrap().scalar_imports.unwrap();
++        assert!(imports.directory.path().join("scalar.bc").is_file());
++        assert_eq!(imports.digest.len(), 64);
++    }
++
+     #[test]
+     fn cache_tracks_import_content_independently_of_the_build_directory() {
+         fn keys(digest: &str) -> (Vec<String>, Vec<String>) {
+-- 
+2.53.0
+
