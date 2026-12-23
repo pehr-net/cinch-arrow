@@ -251,6 +251,53 @@ many patterns"), `grind_omega` (`presburger_exchange_saturates_beyond_four_round
 test source the current parser no longer reads, not a wrong proof. A report, if Pehr
 decides to send one.
 
+## The fork's branches and this directory
+
+Each fix exists twice today: as a branch of the fork, `pr/NNNN` (made from the files here by
+`infra/pr.py check N`, then `take`), and as the patch files here it was made from,
+`stage3/NNNN-*` and `compiler/NNNN-*`. They hold the same change, and the branch is the one
+that counts once it exists: it carries the tests, the commit messages and any rebase.
+
+- **The Debian package reads the fork.** `infra/deb.py branch` turns every `pr/NNNN` that is
+  not documentation into a quilt patch, and takes a `stage3/` file only for a number with no
+  branch yet (0015, until its branch lands). So the package is built from the branches.
+- **`infra/stage3.py --patched` and `infra/upstream.py` still read the files here.** Moving
+  them to the fork's branches makes the fork the single source of our patches; until then a
+  fix changed on its branch is changed here by hand, in the same commit series.
+
+## The Debian package (`pr/0016`, `pehr/patched-deb`)
+
+Cinch has no package of its own; upstream ships a nightly binary and Nix. `pr/0016` adds
+`debian/`, shaped so upstream could take it as it is: it builds the bootstrap ladder from
+source with no network (stage 0 from the pinned revision's sources, a `pinned-seed` orig
+component, its crates from a `vendor` component) with clang 20, the version upstream's CI
+uses, and installs Stage 3 with the library object, its IR, the runtime archive and
+`packages/stdlib` under `/usr/lib/cinch`, and `/usr/bin/cinch`. `debian/get-orig-source`
+makes the three orig tarballs from a git clone; `debian/README.source` says how. It names
+none of our patches.
+
+`pehr/patched-deb` is ours: `pr/0016` plus a quilt patch per fix, version
+`0.0~gitYYYYMMDD.HASH-1+pehrN`, N the number of patches. That sorts after upstream's `-1` of
+the same revision and before its `-2`; at one revision, a build with fewer patches would
+sort lower than one with more, so N only grows while the revision stays. One command
+rebuilds it after the fork moves: `python3 infra/deb.py all --stack girdwood`. It is pushed
+to devops only; `pr/0016` to the fork and devops, as an item waiting on Pehr's decision to
+send it.
+
+Waiting on decisions:
+
+- **Which apt repository hosts it.** Not chosen; nothing is published.
+- **The build tools on the VMs.** `conf.APT` lacks the Build-Depends (debhelper, cargo and
+  rustc from the archive, clang-20, llvm-20, lld-20, libclang-rt-20-dev) and lintian;
+  `infra/deb.py tools` unpacks them into `src/deb-tools` meanwhile, without installing
+  anything (its docstring). devscripts and sbuild are not needed.
+- **The pinned seed's licence.** The revision the pins name, `00f57ec7a` (2026-12-18),
+  predates the LICENSE file (2026-12-21), and its `seed/Cargo.toml` says `UNLICENSED`. The
+  package carries that source as the `pinned-seed` component, so publishing the source
+  package redistributes it; a question for upstream before anything is published. Every
+  vendored crate is under a permissive licence (MIT, Apache-2.0, BSL-1.0, Unicode-3.0,
+  Unlicense, Zlib; one offers LGPL-2.1+ as a third choice).
+
 ## Not patched
 
 | Item | Why not |
