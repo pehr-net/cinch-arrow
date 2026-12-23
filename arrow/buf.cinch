@@ -718,16 +718,19 @@ slot-of kind a i =
     else slot-u8 a i
 
 -- | Words `word` onward, `k` of them: each validity word governs 64 slots, summed as
--- one straight-line block of masked loads that LLVM turns into vector adds. The loop
--- counts down a `Nat`, so it terminates by proof; the slots after the last whole word
--- go through `sum-tail`.
+-- one straight-line block of masked loads without a branch. The word is read as two
+-- 32-bit halves: LLVM spreads a bit of the low 32 into a mask with a shift pair, while
+-- a bit above them becomes a test and a branch around the load, 20% slower on int64.
+-- The loop counts down a `Nat`, so it terminates by proof; the slots after the last
+-- whole word go through `sum-tail`.
 #[decreases(k)]
 sum-words: I64 -> I64 -> I64 -> Nat -> I64 -> I64 -> I64 -> I64
 sum-words kind a v k word n acc =
   if k == 0 then sum-tail kind a v (nat-of (wrapping-sub-i64 n (wrapping-shl-i64 word 6))) (wrapping-shl-i64 word 6) acc
     else
-      let w = if eq-i64 v 0 then wrapping-sub-i64 0 1 else wrapping-u64-to-i64 (raw-le64 v (wrapping-shl-i64 word 3)) in
-      sum-words kind a v (k - 1) (wrapping-add-i64 word 1) n (wrapping-add-i64 acc (sum-block kind a w (wrapping-shl-i64 word 6)))
+      let lo = if eq-i64 v 0 then 4294967295 else u32-to-i64 (raw-le32 v (wrapping-shl-i64 word 3)) in
+      let hi = if eq-i64 v 0 then 4294967295 else u32-to-i64 (raw-le32 v (wrapping-add-i64 (wrapping-shl-i64 word 3) 4)) in
+      sum-words kind a v (k - 1) (wrapping-add-i64 word 1) n (wrapping-add-i64 acc (sum-block kind a lo hi (wrapping-shl-i64 word 6)))
 
 -- | Slot `base + b`, masked by bit `b` of `w`.
 masked-slot: I64 -> I64 -> I64 -> I64 -> I64 -> I64
@@ -743,13 +746,16 @@ sum-eight-slots kind a w base b =
                    (wrapping-add-i64 (wrapping-add-i64 (masked-slot kind a w base (wrapping-add-i64 b 4)) (masked-slot kind a w base (wrapping-add-i64 b 5)))
                                      (wrapping-add-i64 (masked-slot kind a w base (wrapping-add-i64 b 6)) (masked-slot kind a w base (wrapping-add-i64 b 7))))
 
--- | The 64 slots from `base`, masked by `w`.
-sum-block: I64 -> I64 -> I64 -> I64 -> I64
-sum-block kind a w base =
-  wrapping-add-i64 (wrapping-add-i64 (wrapping-add-i64 (sum-eight-slots kind a w base 0) (sum-eight-slots kind a w base 8))
-                                     (wrapping-add-i64 (sum-eight-slots kind a w base 16) (sum-eight-slots kind a w base 24)))
-                   (wrapping-add-i64 (wrapping-add-i64 (sum-eight-slots kind a w base 32) (sum-eight-slots kind a w base 40))
-                                     (wrapping-add-i64 (sum-eight-slots kind a w base 48) (sum-eight-slots kind a w base 56)))
+-- | The 64 slots from `base`: the first 32 masked by `lo`, the rest by `hi`, each
+-- half of the validity word loaded on its own, so every mask is a bit of a 32-bit
+-- value.
+sum-block: I64 -> I64 -> I64 -> I64 -> I64 -> I64
+sum-block kind a lo hi base =
+  let up = wrapping-add-i64 base 32 in
+  wrapping-add-i64 (wrapping-add-i64 (wrapping-add-i64 (sum-eight-slots kind a lo base 0) (sum-eight-slots kind a lo base 8))
+                                     (wrapping-add-i64 (sum-eight-slots kind a lo base 16) (sum-eight-slots kind a lo base 24)))
+                   (wrapping-add-i64 (wrapping-add-i64 (sum-eight-slots kind a hi up 0) (sum-eight-slots kind a hi up 8))
+                                     (wrapping-add-i64 (sum-eight-slots kind a hi up 16) (sum-eight-slots kind a hi up 24)))
 
 -- | The last `k` slots from `i`, each masked by its validity bit (all valid when `v` is 0).
 #[decreases(k)]
