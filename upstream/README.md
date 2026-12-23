@@ -37,8 +37,12 @@ work, we expect that branch to land, and offer nothing that would compete with i
   picks the cheap form. Every speed patch is measured on both forms of one workload, and
   the series is extended until the strong form is within noise of the cheap one, or the gap
   is named with its cause as the next item. The workload is cinch-flatbuffers' reader
-  bench: `python3 infra/run.py --bench --patched` there times the shipped reader on `I64`
+  bench: `python3 infra/run.py --bench --stage3` there times the shipped reader on `I64`
   positions against one on `Nat` positions, 2M table reads each; both are proved in bounds.
+- **Speed is Stage 3's** (Pehr, 2026-12-22). Stage 3 is the compiler users install, and
+  its behaviour and speed are where Cinch succeeds or fails; nobody needs the Rust seed to
+  be faster. A patch's speed is measured on Stage 3, and the seed's own speed is not a
+  question we pursue. The seed still has to accept and refuse what Stage 3 does.
 - **A speed gap that can be closed without weakening a proof is closed in the compiler,
   not in every program.** Where today's compiler is fast only when the author restructures
   code by hand (a branch per width so constant-argument clones fire, `if` in place of

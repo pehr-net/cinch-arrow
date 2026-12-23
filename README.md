@@ -323,7 +323,8 @@ which imports the library's scalars and links the program's modules with ThinLTO
 the Rust seed's from 2026-12-20. Unpatched Stage 3 does not build Arrow (friction 9). Re-measured on main `e5cec2255`
 (2026-12-22, `python3 infra/stage3.py program bench.cinch --patched --opt 2`): the same
 within noise, the paths that allocate per read 5 to 10% slower. On that main the Rust seed's
-own figures are 25 to 30% slower than on our earlier pin (`19f6497a`), pyarrow unchanged.
+own figures are 25 to 30% slower than on our earlier pin (`19f6497a`), pyarrow unchanged. The seed's speed
+is not pursued: Stage 3 is the compiler users install.
 [docs/stage3-evaluation.md](docs/stage3-evaluation.md) is the full evaluation.
 
 Reconnaissance: nothing is chosen on these numbers. They say where a Cinch reader's time
