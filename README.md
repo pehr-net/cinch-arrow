@@ -174,8 +174,9 @@ nowhere else, and on neither can Cinch reach anything of ours:
   rules below hold the whole machine.
 - **chatg** (stack `girdwood`), a VM on the laptop girdwood, shared with LiftOff jobs and
   reached through girdwood. There Cinch runs as its own user: the firewall holds that user,
-  every sandbox hides the other users' homes, and `cinch.slice` holds Cinch's jobs to 6 cores
-  and 12 GB (`conf.LIMITS`). Nothing runs on girdwood itself.
+  every sandbox hides the other users' homes, and Cinch has priority there: every core and
+  24 GB of the VM's 27 (`cinch.slice`, `conf.LIMITS`), three builds at once. Nothing runs on
+  girdwood itself.
 
 | | the workstation | the VM |
 |---|---|---|
