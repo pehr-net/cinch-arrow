@@ -706,6 +706,15 @@ this one only once they reproduce on Stage 3.
     compiles on both compilers. cinch-flatbuffers' `u32` load takes the `I64` bound with
     them: 24% fewer instructions in its Stage 3 reader bench, 0.06 s to 0.05 s (Rust 0.03).
 
+24. **A foreign import is not a value.** Passing one to a function
+    (`foreign-sum raw-arrow-rs-sum path`, with `foreign-sum` applying it) stops Stage 3 with
+    "foreign call must supply every checked ABI argument ... actual []": a foreign import is
+    called only where it is named, with every argument. The message names the import and
+    the arguments it expected, but not the rule, and the language guide does not say a
+    foreign import is not first-class. *Workaround:* one wrapper per import
+    (`compare.cinch`). *Alternative:* the guide's foreign-import section states it, and the
+    message says "a foreign import cannot be passed as a value; wrap it in a function".
+
 ### To recheck on Stage 3
 
 What the seed's parser and checker accepted or reported, which Stage 3 decides with its
