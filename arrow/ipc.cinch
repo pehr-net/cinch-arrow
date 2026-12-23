@@ -982,56 +982,6 @@ finished b root = case finished-data (finish b root None) of
   Ok x -> x
   Err _ -> bytes-new 0
 
-bool-i64: Bool -> I64
-bool-i64 b = if b then 1 else 0
-
-type-tag: ArrowType -> I64
-type-tag t = case t of
-  TNull -> 1
-  TInt _ _ -> 2
-  TFloat _ -> 3
-  TBinary -> 4
-  TUtf8 -> 5
-  TBool -> 6
-  TDecimal _ _ _ -> 7
-  TDate _ -> 8
-  TTime _ _ -> 9
-  TTimestamp _ _ -> 10
-  TInterval _ -> 11
-  TList _ -> 12
-  TStruct _ -> 13
-  TUnion _ _ _ -> 14
-  TFixedBinary _ -> 15
-  TFixedList _ _ -> 16
-  TMap _ _ -> 17
-  TDuration _ -> 18
-  TLargeBinary -> 19
-  TLargeUtf8 -> 20
-  TLargeList _ -> 21
-  TRunEnd _ _ -> 22
-  TBinaryView -> 23
-  TUtf8View -> 24
-  TListView _ -> 25
-  TLargeListView _ -> 26
-
-unit-code: TimeUnit -> I64
-unit-code u = case u of
-  Second -> 0
-  Milli -> 1
-  Micro -> 2
-  Nano -> 3
-
-interval-code: IntervalUnit -> I64
-interval-code u = case u of
-  YearMonth -> 0
-  DayTime -> 1
-  MonthDayNano -> 2
-
-mode-code: UnionMode -> I64
-mode-code m = case m of
-  Sparse -> 0
-  Dense -> 1
-
 -- | Int: is_signed, then bitWidth.
 int-table: Builder -> I64 -> Bool -> (Builder, I64)
 int-table b width is-signed = table b [bool-at 1 is-signed False, i32-at 0 width 0]

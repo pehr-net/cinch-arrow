@@ -30,7 +30,7 @@ import data/string
 import flatbuffers/build (field-slot)
 import flatbuffers/error (error-text)
 import flatbuffers/read (read-i32, read-i64, root-pos, get-scalar, get-signed, get-bool, ref-pos, get-ref, get-string, vector-len, vector-elem, vector-at)
-import flatbuffers/verify (Elem (..), FieldType (..), TableDef (..), Schema (..), field, required-field, verify)
+import flatbuffers/verify
 
 export FbTable (..), footer-open, message-open
 export fb-i64, fb-i32, fb-u16, fb-u8, fb-bool, fb-table, fb-string, fb-vector

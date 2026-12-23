@@ -38,3 +38,15 @@ classifiers = [
 ]
 # The oldest Python the loader (project/python/cinch_library.py) runs on.
 requires-python = ">=3.9"
+
+# FlatBuffers, which Arrow's IPC metadata is: cinch-flatbuffers' builder, reader and verifier
+# (arrow/metadata, arrow/ipc). Pinned to a commit, as `cinch pkg install` clones it; `version`
+# checks the manifest found there. `.cinchlock` pins its content (package_id). the maintainers' tooling
+# ships the package at this rev from the workstation's checkout, since the VM reaches no
+# private network (the maintainers' README, "Depending on another port").
+[[dependencies]]
+name = "pehr-net/cinch-flatbuffers"
+source = "git"
+url = "https://github.com/pehr-net/cinch-flatbuffers.git"
+rev = "b898a48063a144a44fa738cf745ff6ead1215885"
+version = "0.1.0"
