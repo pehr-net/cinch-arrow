@@ -916,6 +916,14 @@ this one only once they reproduce on Stage 3.
     nested record's fields flat inside its owner, so `case b of B { cold = c, .. }` builds a
     new record for `c`, an allocation the source does not show. *Change:* say so in the
     reference, beside the in-place update it promises, or bind the nested record by reference.
+36. **A `RawPtr` parameter of a recursive function can reach LLVM as an `i64`.** In
+    `sum-from p k i acc = ... sum-from p (k - 1) (wrapping-add-i64 i 1) (wrapping-add-i64 acc
+    (u8-to-i64 (lent-u8 p i)))`, Stage 3 at `--opt 2` builds a closure for the call's
+    arguments and stores `p`, a `ptr`, with `store i64`, which clang refuses ("'%arg0' defined
+    with type 'ptr' but expected 'i64'"); binding the accumulated argument with `let` first
+    compiles (routes/exports/route-exports.cinch). The same shape with a `BytesBuilder` in
+    place of `acc` (cinch-arrow.cinch's `push-lent`) compiles. *Change:* store a pointer
+    argument as a pointer, or widen it with `ptrtoint`, wherever a closure captures it.
 
 ### To recheck on Stage 3
 
