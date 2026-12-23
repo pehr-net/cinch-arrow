@@ -1,0 +1,79 @@
+-- | cinch-arrow as a C library: the workloads a Rust or Python program calls
+-- to time cinch-arrow against its own Arrow library, in its own process.
+-- Built by `cinch-project --lib shared` into `libcinch_arrow.so` (README,
+-- "Speed"; project/README.md, "Library mode"). There is no `main`: the
+-- caller supplies it.
+--
+-- Each export keeps the contract `competitors/src/lib.rs` states for its
+-- arrow-rs and pyarrow twins:
+--
+--   cmp_cinch_arrow_sum(path, path_len) -> int64
+--
+-- maps the Arrow IPC file whose path is the `path_len` bytes at `path`, reads
+-- its table in place and returns the sum of every integer column, null slots
+-- counting as zero, in wrapping 64-bit arithmetic; on any failure the most
+-- negative int64. The path bytes are copied before the call reads the file,
+-- so the caller need hold them only for the call. The `cmp_` prefix is the
+-- competitors' own; Stage 3 reserves `cinch_` for its runtime, all but
+-- `cinch_export_`.
+
+import arrow/array
+import arrow/buf (nat-of)
+import arrow/ipc
+import arrow/mapped
+import data/bytes
+import data/bytes-builder
+import data/core
+import data/list
+import data/machine
+import data/nat
+import data/path (path-from-string)
+import data/result
+import data/string
+
+failed: I64
+failed = wrapping-sub-i64 (wrapping-sub-i64 0 9223372036854775807) 1
+
+-- | The byte at address `a + i`, memory the C caller lent for the call.
+prim lent-u8: I64 -> I64 -> U8
+  unsafe llvm {
+    %p = inttoptr i64 %0 to ptr
+    %q = getelementptr i8, ptr %p, i64 %1
+    %v = load i8, ptr %q, align 1
+    ret i8 %v
+  }
+
+-- | Bytes `i` onward (k of them) at the lent address `a`, pushed onto `bb`.
+push-lent: I64 -> Nat -> I64 -> BytesBuilder %1 -> BytesBuilder
+push-lent a k i bb =
+  if k == 0 then bb
+    else push-lent a (k - 1) (wrapping-add-i64 i 1) (bb-push-u8 bb (lent-u8 a i))
+
+-- | The `len` bytes at `a` as an owned `Bytes`.
+lent-bytes: I64 -> I64 -> Bytes
+lent-bytes a len = bb-finish (push-lent a (nat-of len) 0 (bb-with-capacity len))
+
+-- | The sum of columns 0 .. k-1 by `f`, null slots counting as zero.
+sum-columns: (Table -> Nat -> I64) -> Table -> Nat -> I64 -> I64
+sum-columns f t k acc =
+  if k == 0 then acc
+    else sum-columns f t (k - 1) (wrapping-add-i64 acc (f t (k - 1)))
+
+-- | compare.cinch's `cinch-sum`: map, read in place, `column-sum` each column.
+sum-file: String -> [IO] I64
+sum-file path = do
+  mapped <- map-file (path-from-string path)
+  case mapped of
+    Err _ -> failed
+    Ok file -> case ipc-read-buf file of
+      Err _ -> failed
+      Ok t -> sum-columns column-sum t (list-length t.schema) 0
+
+cinch-arrow-sum: I64 -> I64 -> [IO] I64
+cinch-arrow-sum path len =
+  if eq-i64 path 0 || len < 0 then failed
+    else case string-from-bytes (lent-bytes path len) of
+      None -> failed
+      Some p -> sum-file p
+
+foreign export ccall "cmp_cinch_arrow_sum" cinch-arrow-sum: I64 -> I64 -> [IO] I64
