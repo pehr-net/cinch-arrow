@@ -54,6 +54,8 @@ Anything refused comes back as `Err (Unsupported ...)`, never as wrong data.
 | `routes/calls.cinch`, `routes/default.cinch` | One call of each kind through the routes, checked, and their cost per call; the same with no manifest of the program's own |
 | `cinch-arrow.cinch` | cinch-arrow as a library other languages call: `sum`, exported as `cmp_cinch_arrow_sum` |
 | `Cargo.toml` | cinch-arrow as a Rust crate, the `rust` route: configuration only, naming the driver's build script and crate root |
+| `package.toml`, `docs/package-readme.md` | cinch-arrow as a Cinch package (its version and licence) and what PyPI and crates.io show for it; `cinch-project --make-pypi --make-cargo` reads both ([project/README.md](project/README.md), "Publishing to PyPI and crates.io") |
+| `bench/publish-consumer/` | A crates.io user of cinch-arrow, built by `infra/stage3.py package` against the packed `.crate` files without the Cinch compiler |
 | `bench/embed-rust/`, `bench/embed-python.py`, `bench/embed.py` | Rust (`cinch_arrow::sum`) and Python (`cinch_arrow.sum`) calling that library through their routes, each timing it against its own Arrow library ([Speed](#speed)) |
 | `project/` | `cinch-project`, the driver that builds a program, a library (`--lib`) or a route's package (`--route rust\|python`), on Stage 3, and lets a program call Rust crates and Python packages (`--route crates\|pypi`, `project/route/`), with each route's fixed files ([project/README.md](project/README.md)) |
 
