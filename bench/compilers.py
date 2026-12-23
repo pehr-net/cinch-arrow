@@ -127,6 +127,7 @@ def main():
     ap.add_argument("--main", required=True, help="the implementation the others are compared with")
     ap.add_argument("--rounds", type=int, default=ROUNDS)
     ap.add_argument("--bench", default="compilers", help="the record's bench name (compilers, speed-patches)")
+    ap.add_argument("--host", help="the physical machine the VM runs on, which the VM cannot see")
     args = ap.parse_args()
 
     # Each implementation is named by its label, which heads its column; NAME only says which is
@@ -161,6 +162,17 @@ def main():
                  f"{steal_before:.2%} (under {QUIET_STEAL:.0%}); not timed")
     print(f"quiet: other work {before:.2f} CPUs, steal {steal_before:.2%} over 10 s", flush=True)
     began, busy0, own0, ticks0 = time.monotonic(), busy_seconds(), own_seconds(), cpu_ticks()
+    # Made before the first timed round: record.write() reads the machine's CPU ticks and this
+    # process's own CPU time from here to its writing, and judges the run by them.
+    ctx = record.context(
+        "cinch-arrow", args.machine, " ".join(sorted(set(exes.values()))), impls[main_name]["compiler"],
+        {"opt": 2, "lto": "per implementation", "driver": "seed `cinch build --opt-level 2`; Stage 3 through cinch-project --opt 2 (ThinLTO)"},
+        impls, 1, "time.perf_counter_ns around each process (Cinch, less its start-up); pyarrow inside its process",
+        notes="Each compiler builds the same bench.cinch. Cinch times are process wall time less the "
+              "implementation's median start-up. ",
+        port_commit=args.port_commit, sources=dict(s.split("=", 1) for s in args.source), host=args.host,
+        upstreams=record.upstreams(HERE.parent / "upstream.json"))
+    ctx["bench"] = args.bench
 
     args.work.mkdir(parents=True, exist_ok=True)
     path = args.work / "bench.arrow"
@@ -212,14 +224,7 @@ def main():
     for (case, name), why in skipped.items():
         print(f"not timed: {case} {name}: {why}")
 
-    ctx = record.context(
-        "cinch-arrow", args.machine, " ".join(sorted(set(exes.values()))), impls[main_name]["compiler"],
-        {"opt": 2, "lto": "per implementation", "driver": "seed `cinch build --opt-level 2`; Stage 3 through cinch-project --opt 2 (ThinLTO)"},
-        impls, 1, "time.perf_counter_ns around each process (Cinch, less its start-up); pyarrow inside its process",
-        notes=("Each compiler builds the same bench.cinch. Cinch times are process wall time less the "
-               "implementation's median start-up; " + "; ".join(f"{c} {n} not timed: {w}" for (c, n), w in skipped.items())),
-        port_commit=args.port_commit, sources=dict(s.split("=", 1) for s in args.source))
-    ctx["bench"] = args.bench
+    ctx["notes"] += "; ".join(f"{c} {n} not timed: {w}" for (c, n), w in skipped.items())
     ctx["quiet"] = {"limit_cpus": QUIET_CPUS, "others_cpus_before": round(before, 3),
                     "others_cpus_during": round(during, 3),
                     "steal_limit": QUIET_STEAL, "steal_before": round(steal_before, 4),
