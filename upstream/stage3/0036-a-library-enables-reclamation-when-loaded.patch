@@ -1,0 +1,74 @@
+From 33f29476cbc1746c0c62ae495f4201f00c7a136e Mon Sep 17 00:00:00 2001
+From: Pehr Anderson <371595371+pehr-net@users.noreply.github.com>
+Date: Wed, 23 Dec 2026 12:44:29 -0600
+Subject: [PATCH] A program with exports and no main enables reclamation when
+ loaded
+
+Stage 3 compiles every program to count references, and a program's `main`
+tells the runtime so (`cinch_reclaim_enable`) before anything else. A program
+with foreign exports and no `main` is a library its caller loads, and nothing
+told the runtime: it then neither marks task bodies nor drops task results.
+Such a program now carries the module constructor the seed emits for every
+program (`reclaim_init`), which the runtime's documentation describes ("the
+code generator's global constructor calls it").
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+---
+ compiler/cinch/runtime-ir.cinch      |  4 ++--
+ compiler/cinch/runtime-ir/plan.cinch | 11 ++++++++++-
+ 2 files changed, 12 insertions(+), 3 deletions(-)
+
+diff --git a/compiler/cinch/runtime-ir.cinch b/compiler/cinch/runtime-ir.cinch
+index 6871a90dc..14f5d8c7e 100644
+--- a/compiler/cinch/runtime-ir.cinch
++++ b/compiler/cinch/runtime-ir.cinch
+@@ -41,7 +41,7 @@ import data/hash-map (HashMap, hash-map-empty, hash-map-insert, hash-map-lookup)
+ import data/list (any, filter-map, find)
+ import data/option (map-option)
+ import function/combinators (identity)
+-import cinch/runtime-ir/plan (NoInline, ProgramInfo, RuntimeContext, TargetCaps, WorkerQueue, Writer, argument-words, arguments, assemble-ir-module, base, call, cat, constructor, data-declaration, definition-context, definition-parameters, definition-value-dependencies, display-global-name, empty-queue, entry-with-alloc, function-open, given-types, head, index-data, insn2, insn4, is-val-class, is-wasm-arch, join, line, list-is-singleton, list-null, named, program-borrow-modes, proof-stage-arities, refuse, render-globals, runtime-givens, runtime-source-set-trace, specialized-name, symbol, target-caps-of-profile, target-caps-of-wasm, value-llvm, value-parameters, word-class, worker-definition, worker-open, writer-program)
++import cinch/runtime-ir/plan (NoInline, ProgramInfo, RuntimeContext, TargetCaps, WorkerQueue, Writer, argument-words, arguments, assemble-ir-module, base, call, cat, constructor, data-declaration, definition-context, definition-parameters, definition-value-dependencies, display-global-name, empty-queue, entry-with-alloc, function-open, library-entry, given-types, head, index-data, insn2, insn4, is-val-class, is-wasm-arch, join, line, list-is-singleton, list-null, named, program-borrow-modes, proof-stage-arities, refuse, render-globals, runtime-givens, runtime-source-set-trace, specialized-name, symbol, target-caps-of-profile, target-caps-of-wasm, value-llvm, value-parameters, word-class, worker-definition, worker-open, writer-program)
+ import category/foldable (foldr)
+ import cinch/soa/table (any-flag, or-flag-lists)
+ import cinch/runtime-ir/llvm (class-owner, class-vector, constructor-supported, data-descriptor, description-escaped, description-field, has-strict-values, is-immortal-enum-type, library-monomorphic-instance, repr-param-count, same-classes, storage-fields, val-code, wide-code)
+@@ -670,7 +670,7 @@ emit-runtime-program-for-caps-cached-with-stats-and-source source-request tuning
+     ([], Ok None) -> (case exports of
+       [] -> Err [Diagnostic "bootstrap.runtime-ir" (Span 0 0 1 1) "runtime entry has no main definition"]
+       other -> case settled-workers-with-plan-cached tuning plan definitions roots info cache dirty-names of
+-        (settled, next-cache, emitted-n, reused-n) -> append-stats (finish-runtime-program-with-source (module-ir-header header checked) debug concurrent info definitions exports settled next-cache emitted-n reused-n ""))
++        (settled, next-cache, emitted-n, reused-n) -> append-stats (finish-runtime-program-with-source (module-ir-header header checked) debug concurrent info definitions exports settled next-cache emitted-n reused-n (library-entry wasm reclaim)))
+     ([], Ok (Some d)) -> case entry-mode d of
+       None -> Err [Diagnostic "bootstrap.runtime-ir" (Span 0 0 1 1) "runtime entry must be main :: Int or Unit -> Int, optionally effectful, without external evidence"]
+       Some mode -> let name = d.name in
+diff --git a/compiler/cinch/runtime-ir/plan.cinch b/compiler/cinch/runtime-ir/plan.cinch
+index 89d61e2d5..118bc5fab 100644
+--- a/compiler/cinch/runtime-ir/plan.cinch
++++ b/compiler/cinch/runtime-ir/plan.cinch
+@@ -48,7 +48,7 @@ export TargetCaps (..), UnfoldShape (..), WordArm, WorkerQueue (..), Writer (..)
+ export call, case-dispatch, cat, char-word, checked-string-word, class-bindings, constructor, continue-if, count-boxed-ctor-arms, data-declaration, decimal-bytes, decision-word-type, definition-all-parameters, definition-context, definition-parameters, definition-rigids, definition-uses-ev, definition-value-dependencies
+ export demand-key, dictionary-name, display-global-name, drop-givens, emit-lines, empty-queue, entry, entry-with-alloc, erased-decision-fields, erased-kind, ev-in-ev-function, ev-label-key, ev-specialized-name, ev-string-hash, exposed-worker, field-owner, flat-pattern-fields, foreign-type-equal
+ export former-kind, fresh, fresh-serial, function-open, given-bindings, given-roots, given-types, global, global-parts, head, immediate-literal, index-data, insn-parts, insn2, insn3, insn4, insn5, insn6
+-export irrefutable-fields, is-operation-head, is-val-class, is-value-type, is-wasm-arch, inttoptr-word, join, knot-slot-type, line, line-label, list-at-least-two, list-is-singleton, list-non-empty, list-null, load-loop-arguments, local, lookup-imm-bound, imm-word-bound, record-imm-bound, loop-metadata, named, nat-to-i64-clamped
++export irrefutable-fields, is-operation-head, is-val-class, is-value-type, is-wasm-arch, inttoptr-word, join, knot-slot-type, library-entry, line, line-label, list-at-least-two, list-is-singleton, list-non-empty, list-null, load-loop-arguments, local, lookup-imm-bound, imm-word-bound, record-imm-bound, loop-metadata, named, nat-to-i64-clamped
+ export number, padding-words, pattern-type, program-arch, program-borrow-modes, program-has-view-proxies, program-ownership, program-returns-unique, program-wasm, program-wasm32, program-word-bits, proof-stage-arities, quant-word-class, raw-integer, recursive-call, refuse, render-globals, representation
+ export resolve-view-proxy, row-can-yield, row-guarded, runtime-givens, runtime-parameters, runtime-source-call, runtime-source-class, runtime-source-pop, runtime-source-push, runtime-source-set-trace, runtime-source-slots, runtime-source-word-call, scheme-supported, shared-global, source-scheme-classes, specialized-name, start-tail-worker, store-loop-arguments
+ export strict-value-field, symbol, move-scope-safe, tail-move-call, tail-move-call-args, tail-worker-name, take-parameter-root, target-caps-of-profile, target-caps-of-wasm, term-can-yield, term-local-use, term-uses-ev, type-arg-list, type-head, type-value-size-align, uniform-owner, val-class-align, val-class-size
+@@ -1767,6 +1767,15 @@ entry-with-alloc wasm32 name mode reclaim alloc-init is-pool =
+   if reclaim then "  call void @cinch_reclaim_enable()\n" else "",
+   if wasm32 then "" else "  %count = sext i32 %argc to i64\n  call i64 @cinch_argv_init(i64 %count, ptr %argv)\n",
+   if wasm32 && not is-pool then "  %exit = call i64 @cinch.typed.exit()\n" else "  %exit = call i64 @cinch_run_main(ptr @cinch.typed.exit)\n", "  %checked = call i64 @cinch_exit_check(i64 %exit)\n  %code = trunc i64 %checked to i32\n  ret i32 %code\n}\n"]
++-- The entry of a program with foreign exports and no `main`, a library its caller loads: a
++-- module constructor telling the runtime the program counts references
++-- (`cinch_reclaim_enable`), which a program's `main` does before anything else. As the seed's
++-- `reclaim_init`. Empty for a program that does not count.
++library-entry: Bool -> Bool -> String
++library-entry wasm32 reclaim = if reclaim then cat [
++  "define internal void @__cinch_reclaim_init()", function-open wasm32, "\nentry:\n  call void @cinch_reclaim_enable()\n  ret void\n}\n",
++  "@llvm.global_ctors = appending global [1 x { i32, ptr, ptr }] [{ i32, ptr, ptr } { i32 65535, ptr @__cinch_reclaim_init, ptr null }]\n"]
++  else ""
+ display-global-name: String -> String
+ display-global-name name = case export-global name of
+   Ok pub -> pub
+-- 
+2.53.0
+
