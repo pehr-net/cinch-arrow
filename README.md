@@ -21,6 +21,17 @@ to terminate; none is marked `#[diverges]`. Getting there
 took a list of fixes the documentation did not prepare us for; [Friction log](#friction-log)
 gives each, with the change to Cinch or its docs that would have saved it.
 
+## Three projects
+
+Our Cinch work is three projects (named by Pehr, 2026-12-23). Each has one place that says
+where it stands.
+
+| Project | What it is | Where it stands |
+| --- | --- | --- |
+| **Cinch Ports** | Libraries that exist on both crates.io and PyPI, ported to Cinch and benchmarked directly against both: Apache Arrow (this repository, against arrow-rs and pyarrow) and FlatBuffers ([cinch-flatbuffers](https://github.com/pehr-net/cinch-flatbuffers), against the `flatbuffers` crate and PyPI package) | [Conformance](#conformance) and [Speed](#speed) here; cinch-flatbuffers' README |
+| **Cinch Bindings** | The build and compiler glue that lets Rust and Python call a Cinch library, lets Cinch call any crate or PyPI package, and lays a Cinch library out as a wheel and a crate (`--make-pypi`, `--make-cargo`); its mechanisms are the routes | [docs/cross-language.md](docs/cross-language.md), [docs/route-types.md](docs/route-types.md) |
+| **Cinch Patch Series** | Patches to Cinch's Stage 3 compiler (and the seed where Stage 3 needs its half) for what the ports find slow and what the bindings find missing, as branches `pr/NNNN` of [pehr-net/cinch](https://github.com/pehr-net/cinch), each offered upstream only when Pehr decides | [upstream/README.md](upstream/README.md) |
+
 ## What it covers
 
 | Area | Covered | Refused or absent |

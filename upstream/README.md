@@ -1,9 +1,10 @@
-# Changes offered to Cinch
+# Changes offered to Cinch: the Cinch Patch Series
 
-Patches against Cinch at commit `19f6497a8f86`, the pin in `infra/conf.py`, from what
-building an Arrow implementation in Cinch taught us. Nothing here has been sent: each item
-goes upstream only when Pehr decides to send it, and the reason it would be valued upstream
-is written beside it, because a finished patch is not by itself a reason.
+The Cinch Patch Series, one of our three Cinch projects (README.md, "Three projects"):
+patches against Cinch at commit `e5cec2255531`, the pin in `infra/conf.py`, from what the
+ports and the bindings taught us. Each item goes upstream only when Pehr decides to send it,
+and the reason it would be valued upstream is written beside it, because a finished patch is
+not by itself a reason. One has been sent: 0014, as iand675/cinch#351.
 
 **The compiler patches are parked** (Pehr, 2026-12-20) in `parked-seed/`. Each changes the
 Rust seed (`seed/`, Stage 0), which bootstraps Cinch; the compiler users install is Stage
