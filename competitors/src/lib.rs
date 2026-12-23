@@ -17,6 +17,9 @@
 //! the clock every side is timed by. The crate is built with `panic = "abort"`, so
 //! nothing unwinds into the caller.
 
+// The clocks compare.cinch reads around each call: wall, thread CPU, process CPU.
+pub mod clocks;
+
 use std::ffi::CStr;
 use std::sync::{Arc, OnceLock};
 

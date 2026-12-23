@@ -11,12 +11,15 @@
 -- (`pyarrow.compute.sum`). arrow-rs and pyarrow are each reached two ways: by the
 -- routes, declared below and called as declared (`arrow-rs`, `pyarrow`), and by
 -- the C-ABI shims competitors/ writes by hand, one per call (`arrow-rs-shim`,
--- `pyarrow-shim`), so the routes' cost is measured against them. Each is timed by
--- the runtime's monotonic clock around that one sum, so every library pays its own
+-- `pyarrow-shim`), so the routes' cost is measured against them. Each is timed
+-- around that one sum by portbench's clocks (competitors/src/clocks.rs): the wall
+-- clock, the calling thread's CPU time and the whole process's CPU time, so a
+-- library that hands work to other threads shows it. Every library pays its own
 -- mapping and reading and none pays process start-up. CPython starts and imports
 -- pyarrow before the first round. Prints one line per library per round: name,
--- nanoseconds, sum. The rounds interleave the libraries, so a disturbance on the
--- machine reaches all of them.
+-- wall ns, thread CPU ns, process CPU ns, the CPU the call started and ended on,
+-- and the sum. The rounds interleave the libraries, so a disturbance on the machine
+-- reaches all of them. The rounds are 21, or PORTBENCH_ROUNDS from the environment.
 --
 -- Exit status: 0 done; 3 pyarrow could not be imported; 64 a bad command line.
 -- A library that fails prints its sum as the most negative I64.
@@ -36,7 +39,12 @@ import data/string
 import effect/process
 import route/held
 
-foreign import ccall "cinch_clock_monotonic_ns" now-ns: [IO] I64
+-- portbench's clocks, from portbench/clocks.rs (competitors/src/clocks.rs).
+foreign import ccall "portbench_wall_ns" now-ns: [IO] I64
+foreign import ccall "portbench_thread_cpu_ns" thread-cpu-ns: [IO] I64
+foreign import ccall "portbench_process_cpu_ns" process-cpu-ns: [IO] I64
+foreign import ccall "portbench_cpu" cpu-now: [IO] I64
+foreign import ccall "portbench_rounds" rounds-from: I64 -> [IO] I64
 
 -- arrow-rs, by the `crates` route: competitors' `arrow_rs_sum(&str)`, as a Rust
 -- program calls it.
@@ -56,9 +64,10 @@ foreign import ccall "cmp_python_start" python-start: [IO] I64
 foreign import ccall "cmp_arrow_rs_sum" raw-arrow-rs-sum: I64 -> I64 -> [IO] I64
 foreign import ccall "cmp_pyarrow_sum" raw-pyarrow-sum: I64 -> I64 -> [IO] I64
 
--- | The rounds run: the first warms the page cache and the libraries' code.
-rounds-wanted: Nat
-rounds-wanted = 21
+-- | The rounds run unless PORTBENCH_ROUNDS says otherwise: the first warms the page
+-- cache and the libraries' code.
+rounds-default: I64
+rounds-default = 21
 
 say: String -> [IO] Unit
 say s = ioWrite (string-to-bytes (string-concat s "\n"))
@@ -132,12 +141,24 @@ one name path =
     else if name == "arrow-rs-shim" then arrow-rs-shim-sum path
     else pyarrow-shim-sum path
 
+-- | `a b`: two words of an output line.
+sp: String -> String -> String
+sp a b = string-concat a (string-concat " " b)
+
+-- | One timed call. The CPU clocks are read outside the wall clock, so their own cost
+-- stays out of the wall time.
 timed: String -> String -> [IO] Unit
 timed name path = do
+  c0 <- cpu-now
+  p0 <- process-cpu-ns
+  h0 <- thread-cpu-ns
   t0 <- now-ns
   s <- one name path
   t1 <- now-ns
-  say (string-concat name (string-concat " " (string-concat (i64-text (wrapping-sub-i64 t1 t0)) (string-concat " " (i64-text s)))))
+  h1 <- thread-cpu-ns
+  p1 <- process-cpu-ns
+  c1 <- cpu-now
+  say (sp name (sp (i64-text (wrapping-sub-i64 t1 t0)) (sp (i64-text (wrapping-sub-i64 h1 h0)) (sp (i64-text (wrapping-sub-i64 p1 p0)) (sp (i64-text c0) (sp (i64-text c1) (i64-text s)))))))
 
 rounds: Nat -> String -> [IO] Int
 rounds k path =
@@ -156,5 +177,6 @@ main = do
   case words of
     Ok (Cons path Nil) -> do
       started <- python-start
-      if eq-i64 started 0 then rounds rounds-wanted path else 3
+      k <- rounds-from rounds-default
+      if eq-i64 started 0 then rounds (if 0 <= k then nat-from-i64 k else 0) path else 3
     _ -> 64
