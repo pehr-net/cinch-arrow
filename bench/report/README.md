@@ -6,34 +6,34 @@ Every bench record in [bench/results/](../results/), newest first, rendered by c
 
 ## 2026-12-23 on chatg
 
-- Machine: chatg, 12 cores (Intel(R) Core(TM) Ultra X7 358H), kernel 7.0.0-56-generic, load 2.5, 3.4, 2.8 at the start
+- Machine: chatg, 12 cores (Intel(R) Core(TM) Ultra X7 358H), kernel 7.0.0-56-generic, load 1.5, 2.4, 2.6 at the start
 - Compiler: Cinch Stage 3 at upstream `e5cec2255` (2026-12-22), with 13 patches of ours (0001 to 0004, 0006 to 0009, 0011 to 0013, 0015, 0036); `--opt 2`, LTO thin
 - Implementations:
-  - cinch-arrow (Cinch): cinch-arrow at `1b34e11ba`, column-sum, the bulk kernel
+  - cinch-arrow (Cinch): cinch-arrow at `b805650fc`, column-sum, the bulk kernel
   - arrow-rs (Rust crate): arrow-ipc 60.2.0, cinch-project's crates route to competitors' arrow_rs_sum
   - pyarrow (Python package): pyarrow 23.0.1, cinch-project's pypi route: memory_map, ipc.open_file, read_all, compute.sum
   - arrow-rs-shim (Rust crate, C-ABI shim): arrow-ipc 60.2.0, competitors' hand-written cmp_arrow_rs_sum
   - pyarrow-shim (Python package, C-ABI shim): pyarrow 23.0.1, competitors' cmp_pyarrow_sum, CPython embedded by pyo3
 - Rounds: 20 measured after 1 warm-up, the implementations interleaved within each; clock: the Cinch runtime's monotonic clock (cinch_clock_monotonic_ns) around one call
 - Notes: Each case maps an Arrow IPC file of 4 columns of 7,999,992 rows in batches of 999,999, a tenth null, reads its table in place and sums every column, nulls as zero. The answer is that sum.
-- Record: [2026-12-23T1321-chatg.json](../results/2026-12-23T1321-chatg.json)
+- Record: [2026-12-23T1325-chatg.json](../results/2026-12-23T1325-chatg.json)
 
-![cinch-arrow, 2026-12-23 on chatg](./2026-12-23T1321-chatg.svg)
+![cinch-arrow, 2026-12-23 on chatg](./2026-12-23T1325-chatg.svg)
 
 Milliseconds per call, median (95% interval):
 
 | case | cinch-arrow | arrow-rs | pyarrow | arrow-rs-shim | pyarrow-shim |
 |---|---|---|---|---|---|
-| sum/int64 | 11.0 (11.0 to 11.0) | 17.3 (17.0 to 17.6) | 18.3 (18.1 to 18.6) | 17.3 (16.7 to 17.6) | 18.3 (18.2 to 18.5) |
-| sum/int8 | 5.19 (4.98 to 5.36) | 16.2 (16.1 to 16.2) | 21.0 (20.7 to 21.5) | 16.2 (16.0 to 16.3) | 20.7 (20.5 to 21.2) |
-| sum/uint16 | 5.80 (5.77 to 5.81) | 17.5 (17.4 to 17.6) | 13.7 (13.5 to 14.2) | 17.4 (17.2 to 17.5) | 13.5 (13.4 to 13.6) |
-| sum/int32 | 8.10 (8.08 to 8.12) | 21.1 (20.8 to 21.4) | 16.7 (16.7 to 16.8) | 20.8 (20.5 to 21.4) | 16.7 (16.6 to 16.7) |
+| sum/int64 | 11.0 (11.0 to 11.1) | 17.3 (17.0 to 17.9) | 18.3 (18.2 to 18.3) | 16.9 (16.5 to 17.2) | 18.4 (18.2 to 18.6) |
+| sum/int8 | 5.08 (5.00 to 5.29) | 16.1 (16.0 to 17.0) | 20.4 (20.3 to 20.6) | 16.1 (15.9 to 16.4) | 20.4 (20.3 to 20.5) |
+| sum/uint16 | 5.77 (5.73 to 5.82) | 17.5 (17.4 to 17.6) | 13.8 (13.6 to 14.8) | 17.4 (17.2 to 17.6) | 13.5 (13.4 to 13.8) |
+| sum/int32 | 7.96 (7.93 to 7.99) | 21.3 (21.1 to 21.6) | 16.5 (16.4 to 16.6) | 20.9 (20.5 to 21.1) | 16.5 (16.4 to 16.5) |
 
 Cinch's time over each other implementation's, paired by round (95% interval), whether Cinch is faster, slower or the same, and Wilcoxon's signed-rank p; below 1, Cinch is faster:
 
 | case | Cinch / arrow-rs | Cinch / pyarrow | Cinch / arrow-rs-shim | Cinch / pyarrow-shim |
 |---|---|---|---|---|
-| sum/int64 | 0.638 (0.634 to 0.650), faster, p < 0.001 | 0.603 (0.593 to 0.612), faster, p < 0.001 | 0.641 (0.631 to 0.660), faster, p < 0.001 | 0.604 (0.600 to 0.607), faster, p < 0.001 |
-| sum/int8 | 0.323 (0.309 to 0.331), faster, p < 0.001 | 0.240 (0.234 to 0.265), faster, p < 0.001 | 0.318 (0.312 to 0.331), faster, p < 0.001 | 0.248 (0.239 to 0.260), faster, p < 0.001 |
-| sum/uint16 | 0.333 (0.330 to 0.334), faster, p < 0.001 | 0.422 (0.408 to 0.430), faster, p < 0.001 | 0.334 (0.331 to 0.337), faster, p < 0.001 | 0.429 (0.424 to 0.433), faster, p < 0.001 |
-| sum/int32 | 0.383 (0.378 to 0.388), faster, p < 0.001 | 0.485 (0.483 to 0.488), faster, p < 0.001 | 0.389 (0.379 to 0.393), faster, p < 0.001 | 0.487 (0.485 to 0.488), faster, p < 0.001 |
+| sum/int64 | 0.633 (0.614 to 0.648), faster, p < 0.001 | 0.604 (0.599 to 0.609), faster, p < 0.001 | 0.651 (0.638 to 0.672), faster, p < 0.001 | 0.600 (0.592 to 0.607), faster, p < 0.001 |
+| sum/int8 | 0.312 (0.298 to 0.320), faster, p < 0.001 | 0.251 (0.242 to 0.256), faster, p < 0.001 | 0.314 (0.304 to 0.321), faster, p < 0.001 | 0.249 (0.244 to 0.259), faster, p < 0.001 |
+| sum/uint16 | 0.329 (0.326 to 0.331), faster, p < 0.001 | 0.418 (0.386 to 0.424), faster, p < 0.001 | 0.330 (0.327 to 0.335), faster, p < 0.001 | 0.425 (0.419 to 0.430), faster, p < 0.001 |
+| sum/int32 | 0.374 (0.369 to 0.380), faster, p < 0.001 | 0.484 (0.479 to 0.485), faster, p < 0.001 | 0.381 (0.376 to 0.388), faster, p < 0.001 | 0.483 (0.480 to 0.486), faster, p < 0.001 |
