@@ -167,8 +167,15 @@ the checked accessors and requires them to agree slot by slot; a view broken on 
 ## Where Cinch runs
 
 Cinch is weeks old and builds from a crate graph and a JavaScript parser generator nobody
-here has reviewed. So Cinch, its packages and everything they pull in exist on
-one machine, the VM `cincha`, and that machine can reach nothing of ours.
+here has reviewed. So Cinch, its packages and everything they pull in exist on two VMs and
+nowhere else, and on neither can Cinch reach anything of ours:
+
+- **cincha** (stack `alpha`), a VM on the workstation that holds Cinch and nothing else; the
+  rules below hold the whole machine.
+- **chatg** (stack `girdwood`), a VM on the laptop girdwood, shared with LiftOff jobs and
+  reached through girdwood. There Cinch runs as its own user: the firewall holds that user,
+  every sandbox hides the other users' homes, and `cinch.slice` holds Cinch's jobs to 6 cores
+  and 12 GB (`conf.LIMITS`). Nothing runs on girdwood itself.
 
 | | the workstation | the VM |
 |---|---|---|
@@ -190,14 +197,23 @@ one machine, the VM `cincha`, and that machine can reach nothing of ours.
   or another VM, the resolver's port 53 excepted. Every deploy tries addresses that do answer
   other machines and stops if one answers it (`infra/etc/boundary/check.py`).
 
-The VM is the `alpha` stack of the deploy project in `infra/`, built on the deploy library like
-honeybucket's, with its state in a backend of its own (`~/.deploy-cinch-arrow`). A deploy
-allocates the VM, shuts it off from our networks, fetches the Rust toolchain, Cinch and
-arrow-testing at their pins, and builds Cinch's Rust seed compiler, the `cinch` command:
+Each VM is a stack of the deploy project in `infra/`, built on the deploy library like honeybucket's,
+with its state in a backend of its own (`~/.deploy-cinch-arrow`). A deploy allocates cincha
+(chatg is made by its owner), shuts Cinch off from our networks, fetches the Rust toolchain,
+Cinch and arrow-testing at their pins, and builds Cinch's Rust seed compiler, the `cinch`
+command:
 
 ```bash
 # the maintainers' deploy, stack alpha
 ```
+
+```bash
+# the maintainers' deploy, stack girdwood
+```
+
+Every tool below takes `--stack alpha|girdwood|any` (`infra/hosts.py`): `any` sends the job to
+the first VM that answers with its build lock free. alpha is the default. girdwood sleeps and
+travels with the laptop, so a job sent there may find it gone; `any` passes over it then.
 
 Then each change is tried there, without a deploy:
 
