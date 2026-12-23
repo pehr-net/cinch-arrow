@@ -718,16 +718,16 @@ slot-of kind a i =
     else slot-u8 a i
 
 -- | Words `word` onward, `k` of them: each validity word governs 64 slots, summed as
--- one straight-line block of masked loads that LLVM turns into vector adds. The loop
--- counts down a `Nat`, so it terminates by proof; the slots after the last whole word
--- go through `sum-tail`.
+-- one straight-line block without a branch (`sum-block-of`). Stage 3 compiles this
+-- loop once, choosing the width's block through a jump table per word. The loop
+-- counts down a `Nat`, so it terminates by proof; the slots after the last whole
+-- word go through `sum-tail`.
 #[decreases(k)]
 sum-words: I64 -> I64 -> I64 -> Nat -> I64 -> I64 -> I64 -> I64
 sum-words kind a v k word n acc =
   if k == 0 then sum-tail kind a v (nat-of (wrapping-sub-i64 n (wrapping-shl-i64 word 6))) (wrapping-shl-i64 word 6) acc
     else
-      let w = if eq-i64 v 0 then wrapping-sub-i64 0 1 else wrapping-u64-to-i64 (raw-le64 v (wrapping-shl-i64 word 3)) in
-      sum-words kind a v (k - 1) (wrapping-add-i64 word 1) n (wrapping-add-i64 acc (sum-block kind a w (wrapping-shl-i64 word 6)))
+      sum-words kind a v (k - 1) (wrapping-add-i64 word 1) n (wrapping-add-i64 acc (sum-block-of kind a v (wrapping-shl-i64 word 3) (wrapping-shl-i64 word 6)))
 
 -- | Slot `base + b`, masked by bit `b` of `w`.
 masked-slot: I64 -> I64 -> I64 -> I64 -> I64 -> I64
@@ -743,13 +743,87 @@ sum-eight-slots kind a w base b =
                    (wrapping-add-i64 (wrapping-add-i64 (masked-slot kind a w base (wrapping-add-i64 b 4)) (masked-slot kind a w base (wrapping-add-i64 b 5)))
                                      (wrapping-add-i64 (masked-slot kind a w base (wrapping-add-i64 b 6)) (masked-slot kind a w base (wrapping-add-i64 b 7))))
 
--- | The 64 slots from `base`, masked by `w`.
-sum-block: I64 -> I64 -> I64 -> I64 -> I64
-sum-block kind a w base =
-  wrapping-add-i64 (wrapping-add-i64 (wrapping-add-i64 (sum-eight-slots kind a w base 0) (sum-eight-slots kind a w base 8))
-                                     (wrapping-add-i64 (sum-eight-slots kind a w base 16) (sum-eight-slots kind a w base 24)))
-                   (wrapping-add-i64 (wrapping-add-i64 (sum-eight-slots kind a w base 32) (sum-eight-slots kind a w base 40))
-                                     (wrapping-add-i64 (sum-eight-slots kind a w base 48) (sum-eight-slots kind a w base 56)))
+-- | The 64 slots from `base`: the first 32 masked by `lo`, the rest by `hi`, the
+-- validity word's halves, each loaded on its own. LLVM spreads a bit of the low 32
+-- of a value into a mask with a shift pair; a bit above them becomes a test and a
+-- branch around the load, which cost int64 a fifth of its speed.
+sum-block: I64 -> I64 -> I64 -> I64 -> I64 -> I64
+sum-block kind a lo hi base =
+  let up = wrapping-add-i64 base 32 in
+  wrapping-add-i64 (wrapping-add-i64 (wrapping-add-i64 (sum-eight-slots kind a lo base 0) (sum-eight-slots kind a lo base 8))
+                                     (wrapping-add-i64 (sum-eight-slots kind a lo base 16) (sum-eight-slots kind a lo base 24)))
+                   (wrapping-add-i64 (wrapping-add-i64 (sum-eight-slots kind a hi up 0) (sum-eight-slots kind a hi up 8))
+                                     (wrapping-add-i64 (sum-eight-slots kind a hi up 16) (sum-eight-slots kind a hi up 24)))
+
+-- | The 64 slots from `base` under the validity word at byte `off` of `v` (every
+-- slot valid when `v` is 0), each width in the form it runs fastest in: 8- and
+-- 16-bit slots as lanes of one 64-bit word (`sum-lanes8`, `sum-lanes16`), wider
+-- ones slot by slot (`sum-block`), where a lane of a 64-bit word saves nothing.
+sum-block-of: I64 -> I64 -> I64 -> I64 -> I64 -> I64
+sum-block-of kind a v off base =
+  if eq-i64 kind 5 || eq-i64 kind 6 then sum-lanes8 (eq-i64 kind 5) a (validity-word v off) base
+    else if eq-i64 kind 3 || eq-i64 kind 4 then sum-lanes16 (eq-i64 kind 3) a (validity-word v off) base
+    else sum-block kind a (validity-half v off) (validity-half v (wrapping-add-i64 off 4)) base
+
+validity-word: I64 -> I64 -> U64
+validity-word v off = if eq-i64 v 0 then 0xffffffffffffffff else raw-le64 v off
+
+validity-half: I64 -> I64 -> I64
+validity-half v off = if eq-i64 v 0 then 4294967295 else u32-to-i64 (raw-le32 v off)
+
+-- | The eight 8-bit slots at byte `off` of `a`, each XOR `flip`, those whose bit in
+-- the low eight of `m` is clear zeroed, summed in pairs: four 16-bit lanes. The bits
+-- are spread to their bytes by a multiply, and a byte holding its bit becomes 0xff
+-- by a carry-free add and a multiply.
+lanes8: I64 -> I64 -> U64 -> U64 -> U64
+lanes8 a off flip m =
+  let spread = bit-and-u64 (wrapping-mul-u64 (bit-and-u64 m 0xff) 0x0101010101010101) 0x8040201008040201 in
+  let top = bit-and-u64 (bit-or-u64 (wrapping-add-u64 spread 0x7f7f7f7f7f7f7f7f) spread) 0x8080808080808080 in
+  let y = bit-and-u64 (bit-xor-u64 (raw-le64 a off) flip) (wrapping-mul-u64 (wrapping-shr-u64 top 7) 0xff) in
+  wrapping-add-u64 (bit-and-u64 y 0x00ff00ff00ff00ff) (bit-and-u64 (wrapping-shr-u64 y 8) 0x00ff00ff00ff00ff)
+
+-- | Bytes `8j` to `8j + 31` from `base`, under validity bits `8j` onward of `w`.
+lanes8-quad: I64 -> I64 -> U64 -> U64 -> I64 -> U64
+lanes8-quad a base flip w j =
+  let at = \i -> lanes8 a (wrapping-add-i64 base (wrapping-shl-i64 i 3)) flip (wrapping-shr-u64 w (wrapping-i64-to-u32 (wrapping-shl-i64 i 3))) in
+  wrapping-add-u64 (wrapping-add-u64 (at j) (at (wrapping-add-i64 j 1)))
+                   (wrapping-add-u64 (at (wrapping-add-i64 j 2)) (at (wrapping-add-i64 j 3)))
+
+-- | The 64 8-bit slots from `base`, masked by `w`: each lane of the word holds at most
+-- 8 x 510, so the four lanes sum without carrying into each other. A signed slot is
+-- summed as its value plus 128 and the 128 taken off once per valid slot.
+sum-lanes8: Bool -> I64 -> U64 -> I64 -> I64
+sum-lanes8 is-signed a w base =
+  let flip = if is-signed then 0x8080808080808080 else 0 in
+  let lanes = wrapping-add-u64 (lanes8-quad a base flip w 0) (lanes8-quad a base flip w 4) in
+  let total = wrapping-u64-to-i64 (wrapping-shr-u64 (wrapping-mul-u64 lanes 0x0001000100010001) 48) in
+  if is-signed then wrapping-sub-i64 total (wrapping-mul-i64 128 (u32-to-i64 (count-ones-u64 w))) else total
+
+-- | The four 16-bit slots at byte `off` of `a`, each XOR `flip`, those whose bit in
+-- the low four of `m` is clear zeroed, summed in pairs: two 32-bit lanes.
+lanes16: I64 -> I64 -> U64 -> U64 -> U64
+lanes16 a off flip m =
+  let spread = bit-and-u64 (wrapping-mul-u64 (bit-and-u64 m 0xf) 0x0001000100010001) 0x0008000400020001 in
+  let top = bit-and-u64 (bit-or-u64 (wrapping-add-u64 spread 0x7fff7fff7fff7fff) spread) 0x8000800080008000 in
+  let y = bit-and-u64 (bit-xor-u64 (raw-le64 a off) flip) (wrapping-mul-u64 (wrapping-shr-u64 top 15) 0xffff) in
+  wrapping-add-u64 (bit-and-u64 y 0x0000ffff0000ffff) (bit-and-u64 (wrapping-shr-u64 y 16) 0x0000ffff0000ffff)
+
+-- | Slots `4j` to `4j + 15` from `base`, under validity bits `4j` onward of `w`.
+lanes16-quad: I64 -> I64 -> U64 -> U64 -> I64 -> U64
+lanes16-quad a base flip w j =
+  let at = \i -> lanes16 a (wrapping-add-i64 (wrapping-shl-i64 base 1) (wrapping-shl-i64 i 3)) flip (wrapping-shr-u64 w (wrapping-i64-to-u32 (wrapping-shl-i64 i 2))) in
+  wrapping-add-u64 (wrapping-add-u64 (at j) (at (wrapping-add-i64 j 1)))
+                   (wrapping-add-u64 (at (wrapping-add-i64 j 2)) (at (wrapping-add-i64 j 3)))
+
+-- | The 64 16-bit slots from `base`, masked by `w`: each lane holds at most
+-- 16 x 131070, below 2^32. A signed slot is summed as its value plus 32768.
+sum-lanes16: Bool -> I64 -> U64 -> I64 -> I64
+sum-lanes16 is-signed a w base =
+  let flip = if is-signed then 0x8000800080008000 else 0 in
+  let lanes = wrapping-add-u64 (wrapping-add-u64 (lanes16-quad a base flip w 0) (lanes16-quad a base flip w 4))
+                               (wrapping-add-u64 (lanes16-quad a base flip w 8) (lanes16-quad a base flip w 12)) in
+  let total = wrapping-u64-to-i64 (wrapping-add-u64 (bit-and-u64 lanes 0xffffffff) (wrapping-shr-u64 lanes 32)) in
+  if is-signed then wrapping-sub-i64 total (wrapping-mul-i64 32768 (u32-to-i64 (count-ones-u64 w))) else total
 
 -- | The last `k` slots from `i`, each masked by its validity bit (all valid when `v` is 0).
 #[decreases(k)]
