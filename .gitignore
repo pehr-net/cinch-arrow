@@ -18,3 +18,8 @@ build/
 
 # Python caches of infra/'s scripts.
 __pycache__/
+
+# This checkout's run leavings; only the README and the cache tag are tracked (pul scratch).
+scratch/*
+!scratch/README.md
+!scratch/CACHEDIR.TAG
