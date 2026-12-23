@@ -2,9 +2,47 @@
 
 # cinch-arrow: bench report
 
-**Preliminary.** 2 of these 2 records have not been reviewed for integrity: their figures are the wall-clock time of one call on a shared VM, each record's clock and load given with it.
+**Preliminary.** 2 of these 3 records have not been reviewed for integrity: their figures are the wall-clock time of one call on a shared VM, each record's clock and load given with it.
 
 Every bench record in [bench/results/](../results/), newest first, rendered by portbench/render.py (its README says what a record holds and how these figures are computed). A figure is quoted with its machine and compiler, and between implementations only within one run.
+
+## 2026-12-23 on chatg
+
+- Machine: chatg, 12 cores (Intel(R) Core(TM) Ultra X7 358H, microcode 0x11a), a KVM guest on girdwood, kernel 7.0.0-56-generic, load 0.1, 0.2, 1.0 at the start
+- Compiler: Cinch Stage 3 at upstream `e5cec2255` (2026-12-22), with 13 patches of ours (0001 to 0004, 0006 to 0009, 0011 to 0013, 0015, 0036); `--opt 2`, LTO thin
+- Implementations:
+  - cinch-arrow (Cinch): cinch-arrow at `f2fa5076c-dirty`, column-sum, the bulk kernel
+  - arrow-rs (Rust crate): arrow-ipc 60.2.0, cinch-project's crates route to competitors' arrow_rs_sum
+  - pyarrow (Python package): pyarrow 23.0.1, cinch-project's pypi route: memory_map, ipc.open_file, read_all, compute.sum
+  - arrow-rs-shim (Rust crate, C-ABI shim): arrow-ipc 60.2.0, competitors' hand-written cmp_arrow_rs_sum
+  - pyarrow-shim (Python package, C-ABI shim): pyarrow 23.0.1, competitors' cmp_pyarrow_sum, CPython embedded by pyo3
+- Upstream: arrow-format apache-arrow-27.0.0 `90e35ebf8`, arrow-rs 60.2.0 `5d46410e4`, arrow-testing `5a26d3578`
+- Launches: 10, each 20 rounds measured after 1 warm-up, the implementations interleaved within each round; every interval is over the launches; clock: portbench's clocks (clocks.rs) around one call: CLOCK_MONOTONIC as real_time, the calling thread's CPU time as cpu_time, the process's as process_cpu_time
+- Run: steal 0.03% of the machine's CPU time; other work kept 0.24 CPUs busy on average; process CPU time over wall time cinch-arrow 1.00, arrow-rs 1.00, pyarrow 1.00, arrow-rs-shim 1.00, pyarrow-shim 1.00
+- Notes: Each case maps an Arrow IPC file of 4 columns of 7,999,992 rows in batches of 999,999, a tenth null, reads its table in place and sums every column, nulls as zero. The answer is that sum.
+- Record: [2026-12-23T1640-chatg.json](../results/2026-12-23T1640-chatg.json)
+
+![cinch-arrow, 2026-12-23 on chatg](./2026-12-23T1640-chatg.svg)
+
+Milliseconds per call, median of 10 launches' medians, each over 20 rounds:
+
+| case | cinch-arrow | arrow-rs | pyarrow | arrow-rs-shim | pyarrow-shim |
+|---|---|---|---|---|---|
+| sum/int64 | 10.9 | 17.3 | 18.1 | 17.0 | 18.0 |
+| sum/int8 | 5.17 | 16.1 | 19.0 | 16.0 | 18.8 |
+| sum/uint16 | 5.28 | 17.2 | 12.3 | 16.8 | 12.3 |
+| sum/int32 | 7.74 | 20.4 | 15.7 | 19.8 | 15.6 |
+
+Cinch's time over each other implementation's, each launch's median of its rounds paired, then the median over launches; below 1, Cinch is faster:
+
+| case | Cinch / arrow-rs | Cinch / pyarrow | Cinch / arrow-rs-shim | Cinch / pyarrow-shim |
+|---|---|---|---|---|
+| sum/int64 | 0.638 | 0.605 | 0.644 | 0.608 |
+| sum/int8 | 0.321 | 0.268 | 0.321 | 0.272 |
+| sum/uint16 | 0.306 | 0.429 | 0.312 | 0.430 |
+| sum/int32 | 0.378 | 0.493 | 0.387 | 0.493 |
+
+Every difference is significant at p < 0.05 (Wilcoxon's signed-rank test on the paired ratios, and the 95% interval lies beyond 1 by more than 5%, the spread between separate runs).
 
 ## 2026-12-23 on chatg
 
@@ -42,7 +80,7 @@ Cinch's time over each other implementation's, the median of the rounds paired; 
 | sum/uint16 | 0.290 | 0.422 | 0.290 | 0.423 |
 | sum/int32 | 0.351 | 0.470 | 0.353 | 0.474 |
 
-Every difference is significant at p < 0.001 (Wilcoxon's signed-rank test on the rounds paired, and the 95% interval excludes 1).
+Every difference is significant at p < 0.001 (Wilcoxon's signed-rank test on the paired ratios, and the 95% interval lies beyond 1 by more than 5%, the spread between separate runs).
 
 ## 2026-12-23 on chatg
 
@@ -80,4 +118,4 @@ Cinch's time over each other implementation's, the median of the rounds paired; 
 | sum/uint16 | 0.329 | 0.418 | 0.330 | 0.425 |
 | sum/int32 | 0.374 | 0.484 | 0.381 | 0.483 |
 
-Every difference is significant at p < 0.001 (Wilcoxon's signed-rank test on the rounds paired, and the 95% interval excludes 1).
+Every difference is significant at p < 0.001 (Wilcoxon's signed-rank test on the paired ratios, and the 95% interval lies beyond 1 by more than 5%, the spread between separate runs).
