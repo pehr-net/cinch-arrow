@@ -1,4 +1,0 @@
-tests: a branch on a call result is evidence for the same call in a precondition
-
-Two guards that establish the bound, and four that must not: no guard, a
-smaller index, another value, and the else branch.

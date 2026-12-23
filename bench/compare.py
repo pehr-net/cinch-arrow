@@ -14,7 +14,8 @@ measured round of every library, one case per file, `sum/<type>`. portbench/rend
 the report and the README's speed section from it.
 
 Usage: compare.py COMPARE_EXE WORK_DIR [--record PATH --machine NAME --compiler-tree DIR
-                                         [--patches DIR] [--port-commit C] --opt N --lto KIND]
+                                         [--patches DIR] [--port-commit C] [--source REPO=C]...
+                                         --opt N --lto KIND]
 The files are written under WORK_DIR and removed when the run ends.
 """
 
@@ -26,8 +27,8 @@ import sys
 from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
-sys.path.insert(0, str(HERE.parent / "portbench"))
-import record  # noqa: E402 - portbench/record.py, shipped beside bench/
+sys.path.insert(0, str(HERE))  # python3 -I leaves the script's directory off sys.path
+import record  # noqa: E402 - bench/record.py, a copy of portbench/record.py
 
 LIBRARIES = ["cinch-arrow", "arrow-rs", "pyarrow", "arrow-rs-shim", "pyarrow-shim"]
 WARMUP = 1
@@ -86,6 +87,8 @@ def main():
     ap.add_argument("--compiler-tree", help="the Stage 3 tree compare.cinch was built with")
     ap.add_argument("--patches", help="the directory of patches that tree was built with")
     ap.add_argument("--port-commit", help="the port's commit, as the workstation read it")
+    ap.add_argument("--source", action="append", default=[], metavar="REPO=COMMIT",
+                    help="another repository the build read and its commit (repeatable)")
     ap.add_argument("--opt", type=int, default=2)
     ap.add_argument("--lto", default="thin")
     args = ap.parse_args()
@@ -96,7 +99,7 @@ def main():
             "cinch-arrow", args.machine, args.exe, record.compiler(args.compiler_tree, args.patches),
             {"opt": args.opt, "lto": args.lto, "driver": "cinch-project"}, implementations(), WARMUP,
             "the Cinch runtime's monotonic clock (cinch_clock_monotonic_ns) around one call",
-            port_commit=args.port_commit,
+            port_commit=args.port_commit, sources=dict(s.split("=", 1) for s in args.source),
             notes=(f"Each case maps an Arrow IPC file of {bench.COLUMNS} columns of {bench.ROWS:,} rows "
                    f"in batches of {bench.BATCH:,}, a tenth null, reads its table in place and sums "
                    f"every column, nulls as zero. The answer is that sum."))

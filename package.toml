@@ -14,7 +14,7 @@ license-file = "LICENSE"
 modules = []
 
 # What `cinch-project --make-pypi DIR --make-cargo DIR` writes into a PyPI project and a crate
-# (project/README.md, "Publishing to PyPI and crates.io"). Cinch's tools ignore this table.
+# (cinch-bindings' project/README.md, "Publishing to PyPI and crates.io"). Cinch's tools ignore this table.
 # The names on PyPI and crates.io are the entry file's stem (`cinch-arrow.cinch`), as the
 # rust and python routes name them; name, version, description and licence come from above.
 [publish]

@@ -1,9 +1,9 @@
 # cinch-arrow as a Rust crate: the `rust` route (docs/cross-language.md). A Rust program
 # depends on it by path, `cinch-arrow = { path = "..." }`, and calls `cinch_arrow::sum(path)`.
 # This file is all a Cinch library writes for the route, and it is configuration: the build
-# script and crate root are cinch-project's, the same for every library (project/rust/), and
+# script and crate root are cinch-project's, the same for every library (cinch-bindings' project/rust/, laid over this tree on the VM), and
 # build `cinch-arrow.cinch` (the package name) with the driver CINCH_PROJECT names, against
-# the Stage 3 directory CINCH_STAGE names. project/README.md, "Routes", has the rest.
+# the Stage 3 directory CINCH_STAGE names. cinch-bindings' project/README.md, "Routes", has the rest.
 [package]
 name = "cinch-arrow"
 version = "0.0.0"

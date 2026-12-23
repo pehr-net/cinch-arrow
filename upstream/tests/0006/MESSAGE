@@ -1,4 +1,0 @@
-tests: a function named target
-
-`target` is not a reserved word, so it names a function, on the seed
-and on Stage 3.

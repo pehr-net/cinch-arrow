@@ -2,8 +2,6 @@
 build/
 *.ll
 /main
-# LLVM IR that is source: the constructor every library carries.
-!/project/src/library-init.ll
 
 # The demo's output file, and any Arrow files brought in to test against.
 *.arrow
@@ -16,5 +14,5 @@ build/
 /scratch/*
 !/scratch/README.md
 
-# Python caches of infra/'s scripts.
+# Python caches of bench/'s and conformance/'s scripts.
 __pycache__/

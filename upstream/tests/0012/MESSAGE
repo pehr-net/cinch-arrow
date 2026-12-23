@@ -1,4 +1,0 @@
-tests: nat-from-i64 is exact on both sides of the immediate range
-
-Zero, 2^62 - 1 (the largest immediate), 2^62 and the I64 maximum
-convert to the same Nat on the seed and on Stage 3.

@@ -1,5 +1,0 @@
-tests: a wrapping step by a literal reads as exact only where it stays in range
-
-Three guards a word load can now take in I64, and four it must still refuse: an
-unbounded addend that may wrap, a step too small for the load, a step that wraps,
-and a missing lower bound. Each case holds on the seed and on Stage 3.

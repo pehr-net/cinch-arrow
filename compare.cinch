@@ -1,7 +1,7 @@
 -- | cinch-arrow against the libraries it competes with, in one process: Arrow's
 -- Rust library (arrow-rs) and Arrow C++ through pyarrow. Built on Stage 3 by
--- `infra/stage3.py compare`, with cinch-project's `crates` and `pypi` routes and
--- the crates manifest routes/crates (project/README.md, "Routes").
+-- the maintainers' tooling's `infra/stage3.py compare`, with cinch-project's `crates` and `pypi` routes and
+-- the crates manifest routes/crates (cinch-bindings' project/README.md, "Routes").
 --
 --   compare PATH
 --

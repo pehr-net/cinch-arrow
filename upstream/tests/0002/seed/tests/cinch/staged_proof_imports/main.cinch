@@ -1,4 +1,0 @@
-import fixture/seven
-
-main: Int
-main = seven

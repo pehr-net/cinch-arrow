@@ -1,4 +1,0 @@
-tests: a refusal names its file, line and column
-
-The seed and Stage 3 end the same type mismatch with the same
-(in file:line:col) suffix.

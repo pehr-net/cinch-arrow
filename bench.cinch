@@ -1,4 +1,4 @@
--- | A timing probe for `infra/check.py bench`: maps the Arrow IPC file named
+-- | A timing probe for the maintainers' tooling's `infra/check.py bench`: maps the Arrow IPC file named
 -- on the command line and does one thing with it, so a run's wall time, less
 -- a `start` run's, is the cost of that thing.
 --

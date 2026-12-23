@@ -3,7 +3,7 @@
 -- its own process. There is no `main`: the caller supplies it.
 --
 -- `cinch-project --route rust|python` builds it for each language from the
--- declarations below (project/README.md, "Routes"): a Rust program calls
+-- declarations below (cinch-bindings' project/README.md, "Routes"): a Rust program calls
 -- `cinch_arrow::sum(path)`, a Python one `cinch_arrow.sum(path)`, each named
 -- by the Cinch function. A `RawPtr U8` parameter followed by an integer is
 -- one argument there, a byte string and its length.

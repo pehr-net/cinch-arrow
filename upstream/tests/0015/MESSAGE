@@ -1,7 +1,0 @@
-tests: a %1 argument its caller still holds is not freed by the callee
-
-`one` passes `clear` a `%1` record bound from a tuple that still holds it,
-so its count is two. If `clear`'s arm frees the cell, the records built
-next take it while `r` still points there, and `r` reads another record's
-fields: exit 1 in place of 0, with no debug mode. The case holds on the
-seed and on Stage 3.

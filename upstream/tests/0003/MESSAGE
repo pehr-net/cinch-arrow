@@ -1,4 +1,0 @@
-tests: a precondition calls a region-polymorphic length
-
-The declaration from the change above, which Stage 3 refused as
-ill-sorted and the seed accepts.
