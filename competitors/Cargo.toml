@@ -4,9 +4,8 @@
 # Built as a shared library, on the VM only: a Cinch program's runtime is itself a Rust
 # static library, and two in one link both define Rust's allocator. The program finds it
 # at run time through its rpath.
-# The other direction is the `embed` bench (src/bin/embed.rs, feature `embed`): Rust
-# calling cinch-arrow, built as a library by `cinch-project --lib` and linked through
-# build.rs, timed against arrow-rs in one process.
+# The other direction is bench/embed-rust: Rust calling cinch-arrow through its crate,
+# timed against arrow-rs through this one, in one process.
 [package]
 name = "cinch-arrow-competitors"
 version = "0.1.0"
@@ -19,14 +18,6 @@ publish = false
 [lib]
 name = "cinch_arrow_competitors"
 crate-type = ["cdylib", "rlib"]
-
-[[bin]]
-name = "embed"
-required-features = ["embed"]
-
-[features]
-# The `embed` bench, which needs CINCH_ARROW_LIB at build time (build.rs).
-embed = []
 
 [dependencies]
 # Apache-2.0. arrow-rs, the Rust Arrow library: its IPC file reader, decoding in place

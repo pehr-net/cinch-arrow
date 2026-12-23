@@ -9,7 +9,10 @@
 //! failure, [`FAILED`].
 //!
 //! [`cmp_arrow_rs_sum`] is arrow-rs, [`cmp_pyarrow_sum`] pyarrow through CPython
-//! embedded in the caller's process. [`cmp_python_start`] starts the interpreter and
+//! embedded in the caller's process. These C-ABI functions are written by hand, one per
+//! call; a Cinch program reaches the same libraries without them through cinch-project's
+//! `crates` and `pypi` routes (compare.cinch times both ways), which call
+//! [`arrow_rs_sum`] and pyarrow's own functions as declared. [`cmp_python_start`] starts the interpreter and
 //! imports pyarrow, so a caller can leave that out of what it times; [`cmp_now_ns`] is
 //! the clock every side is timed by. The crate is built with `panic = "abort"`, so
 //! nothing unwinds into the caller.
@@ -68,7 +71,10 @@ pub extern "C" fn cmp_arrow_rs_sum(path: *const u8, path_len: i64) -> i64 {
     path_arg(path, path_len).and_then(|p| arrow_rs_sum(&p).ok()).unwrap_or(FAILED)
 }
 
-fn arrow_rs_sum(path: &str) -> Result<i64, Box<dyn std::error::Error>> {
+/// arrow-rs's sum as a Rust program calls it, the contract above with the error kept.
+/// compare.cinch calls it through cinch-project's `crates` route, beside the C-ABI
+/// [`cmp_arrow_rs_sum`] written by hand.
+pub fn arrow_rs_sum(path: &str) -> Result<i64, Box<dyn std::error::Error>> {
     let file = std::fs::File::open(path)?;
     // SAFETY: the file is not written while it is mapped, as for every reader here.
     let mmap = unsafe { memmap2::Mmap::map(&file)? };

@@ -6,14 +6,15 @@ Each of those is a **route**. Polishing them is real work, done as dedicated tas
 
 | route | what it gives a user | today |
 |---|---|---|
-| `rust` | a Cinch library a Rust program depends on like a crate | `cinch-project --lib shared\|static`, linked through a build script (`competitors/build.rs`) |
-| `python` | a Cinch library a Python program imports like a wheel | `cinch-project --lib shared`, loaded through `ctypes` with its signature typed by hand |
-| `crates` | a Cinch program calling a crate | by hand: an `extern "C"` shim crate, one wrapper per call (`competitors/`) |
-| `pypi` | a Cinch program calling a PyPI package | by hand: CPython embedded in that shim through pyo3 |
+| `rust` | a Cinch library a Rust program depends on like a crate | a crate by path, `cinch_arrow::sum(path)`: one Cargo.toml naming the driver's build script and crate root; the exports bound from the manifest by a macro as the crate compiles (project/README.md, "Routes") |
+| `python` | a Cinch library a Python program imports like a wheel | `cinch-project --route python` writes a wheel; `import cinch_arrow; cinch_arrow.sum(path)`, the signatures read from the manifest by a fixed loader |
+| `crates` | a Cinch program calling a crate | `cinch-project --route crates`: the foreign import's symbol is the Rust path; no shim |
+| `pypi` | a Cinch program calling a PyPI package | `cinch-project --route pypi`: the symbol is `py:` and the dotted name; CPython embedded, no shim |
 
-The two comparisons that exist (`compare.cinch` here and in cinch-flatbuffers) are the first
-users of `crates` and `pypi`, and the benches library mode adds are the first users of `rust`
-and `python`. Every route keeps a bench that times Cinch against the library it competes with in
+`compare.cinch` calls arrow-rs and pyarrow through `crates` and `pypi`, and still through the
+hand-written shims of `competitors/` beside them, so the routes are timed against the shims;
+cinch-flatbuffers' comparison still uses shims. The benches library mode adds are the first
+users of `rust` and `python`. Every route keeps a bench that times Cinch against the library it competes with in
 one process, so a route is measured as it is built.
 
 ## How a route produces what it needs
@@ -43,10 +44,12 @@ repository of its own worth having.
 
 ## Library mode on Stage 3
 
-`cinch-project --lib` (project/README.md, "Library mode") builds a library from Stage 3's
-output without a compiler change: nothing in it is generated source, only data (the list of
-exports) and a constructor kept as a source file of the driver. It works around four things
-Stage 3 does, each of which a `--route` build could do instead:
+`cinch-project --lib` and `--route` (project/README.md, "Library mode" and "Routes") build a
+library from Stage 3's output without a compiler change: nothing in it is generated source,
+only data (the exports manifest) and fixed files of the driver (a constructor, the Python
+loader, the Rust build script, crate root and macro). It works around four things Stage 3
+and its library object do, each of which a `--route` build of the compiler could do instead;
+the driver does all four today, so no Stage 3 patch exists for the routes yet:
 
 1. **No library output.** Stage 3 compiles an export-only entry (no `main`) and emits each
    export as a plain C wrapper, but its CLI and the bootstrap crate's pass only link
@@ -64,21 +67,119 @@ Stage 3 does, each of which a `--route` build could do instead:
    caller needs anyway. Proposed: under `--route`, give every definition that is not an
    export hidden visibility (or a name without `@`), so the plain link works and the
    merge step is only for keeping a static library's runtime private.
-4. **Absolute pointers in `.text`.** Each closure entry carries
-   `prefix <{ i64, i64 }> <{ tag, ptrtoint @tapp }>`, an absolute address inside code, so the
-   library has text relocations whatever the PIC flags. Proposed: under `--route`, store
-   the pointer as a 32-bit offset from the entry (`trunc (sub (ptrtoint @tapp), (ptrtoint
-   @app))`, an `R_X86_64_PC32`), with the runtime's reader of the prefix adding it back; or
-   keep the table in `.data.rel.ro`. Who reads that word has still to be traced.
+4. **Absolute pointers in `.text`.** Each apply stub in the standard library object carries
+   prefix data `<{ i64 MAGIC, i64 ptrtoint @"<name>.tapp" }>`, a magic word and the
+   absolute address of the stub's tail-call twin, inside code, so a library built with it
+   has text relocations whatever the PIC flags (10,415 stubs; two survive `--gc-sections`
+   in cinch-arrow's shared library). The reader is traced: an unknown tail call in that
+   object's own code loads the word 16 bytes before the code pointer, compares it with the
+   magic, and enters the twin only on a match, taking the ordinary call otherwise (the
+   seed's codegen, `stub_def` and the call site that reads it). The object is the pinned
+   library-provider seed's (`compiler/pins/library-provider.lock.json`), not Stage 3's,
+   and that seed turns the prefix off itself for `--shared` (`tail_apply`), but offers no
+   switch for an object. The driver links a copy compiled from the object's own IR with
+   both words zero, once per provider object, so the library has no text relocations and
+   its shared link needs no `-z notext`; the cost is the ordinary call where the twin was
+   entered, which the embed bench measures. Proposed instead: the provider builds a second,
+   position-independent object with `tail_apply` off (or with the twin's address stored as a
+   32-bit offset from the stub, `R_X86_64_PC32`), which a `--route` build links. That is a
+   change to the seed and to the provider's pin, upstream's to make; recorded, unsent.
 
-None of these patches exists yet; each is a candidate for `upstream/stage3/`, behind the
-route option, unsent. The Python route's next step is the typed signature a caller now
-writes by hand (`argtypes`, `restype`): the library could carry its exports' signatures as
-data the loader reads, which stays within "produce the artifact when it runs".
+The routes' bindings are data: the manifest is written by the driver from the declarations
+it reads, and each language's loader is one fixed file. Python needs no source per export:
+ctypes binds a function from data at import. Rust does: a function a caller names
+(`cinch_arrow::sum`) must be an item the compiler sees. The crate's fixed root therefore calls
+a procedural macro, part of the driver, that reads the manifest and builds the items inside
+the compiler each time the crate compiles. Nothing is written to a file, kept or committed,
+and nothing can drift, since every compile reads the manifest again; serde's derive works
+the same way. It is still code built from data, the thing "configure; never generate code"
+guards against, so it is **Pehr's to rule on** before it is relied on:
+
+- *The step*: binding named Rust functions to a library's exports.
+- *The evidence*: Rust cannot name a function from data at run time. The alternatives are an
+  `extern` block and wrapper written by hand per export (what the route replaces), or a build
+  script writing a `.rs` into `OUT_DIR` for `include!`, a source file on disk nobody owns.
+- *What it buys*: `cinch_arrow::sum(path)` with a safe signature and the Cinch type as its
+  documentation, from the declaration alone.
+- *The narrowest exception*: one fixed macro (`project/rust/exports`), expanding only the
+  program's own export declarations, at compile time, never written out. If it is refused,
+  the fallback within the rule is a generic call (`cinch_arrow::call("sum", ...)`), which
+  is not what a Rust user calls convenient.
+
+## The routes' status
+
+| route | built | verified on cincha (2026-12-22) |
+|---|---|---|
+| `python` | `cinch-project --route python`: wheel with the shared library, manifest and loader | `import cinch_arrow; cinch_arrow.sum(path)` from a venv: `str`, `bytes` and `Path` arguments, `help()` shows the Cinch type, four threads at once agree; the wheel is unpacked with zipfile because the VM has no pip (apt's `python3-venv` is missing from infra/conf.py's packages), so `pip install` itself is not yet exercised |
+| `rust` | a crate by path: root Cargo.toml, the driver's build script, crate root and macro | bench/embed-rust depends on it by path and calls `cinch_arrow::sum(path)`; static, linked into Rust's default PIE without `-z notext` |
+
+Both libraries are free of text relocations. No Stage 3 patch was needed: the four gaps above
+are worked around in the driver, so a `--route` option on the compiler stays a proposal.
+
+## The crates and pypi routes
+
+What a program writes, and what a build does, is in project/README.md, "Calling Rust and
+Python". In brief:
+
+```cinch
+foreign import ccall "memchr::memmem::find" find: Held -> Held -> [IO] I64
+foreign import ccall "py:pyarrow.compute.sum" pc-sum: Held -> [IO] Held
+```
+
+and `cinch-project --route all --crates routes/crates`. Nothing per call is written by a
+person on the Rust side; on the Cinch side the declaration is the whole of it, with
+`with-text` lending a string. Shown on cincha (patched Stage 3, `--opt 2`):
+`routes/calls.cinch` calls memchr, regex, Rust's standard library, zlib, `os.path` and numpy,
+and reads an Arrow file cinch-arrow wrote with arrow-rs's IPC reader (a builder and a reader
+over a cursor, generic paths with their type arguments, values moved by `Given`) and with
+pyarrow's;
+`routes/default.cinch` the standard libraries with no manifest of its own; `compare.cinch`
+arrow-rs (competitors' `arrow_rs_sum`) and pyarrow call by call. The README's "Speed" has the
+cost against the shims: 2 ns a call, nothing measurable on a sum.
+
+**Where "configure, never generate" was tested.** Calling a Rust function needs Rust tokens
+that name it, compiled: Rust has no stable ABI and no reflection, and a generic function
+exists only where it is instantiated. The route keeps every line of Rust a person writes or
+owns fixed (`project/route/`: the traits, the two macros, `bridge.rs`), and produces the
+per-import part when the build runs, from the program's declarations handed over as data:
+a procedural macro reads them and expands to one instantiation of a fixed macro each,
+inside rustc, as `#[derive]` does. No file of source is written, kept or owned, so nothing
+can drift from its generator, and a fix to the route reaches every program at its next
+build. The program's crates manifest is configuration (the crates, their pins). This is the
+line drawn: if expansion inside the compiler counts as generating code, the narrowest
+exception is exactly this one, a procedural macro over the declarations, with nothing
+written to disk; a generator that wrote a `.rs` shim per program would buy nothing more.
+The Python half needs no instantiation at all in principle (a call by name is data); it
+shares the Rust half's per-import symbol, since Stage 3 calls a foreign import by symbol.
+
+**No Stage 3 change was needed.** Everything is in the driver, so nothing is behind a
+`--route` compiler option yet, and nothing was added to `upstream/stage3/`. What a `--route`
+build of the compiler could do better, for when it is wanted:
+
+1. **Emit the checked foreign import table as data** (symbol, ABI types, effects) beside a
+   module's object, so the driver reads what the compiler checked instead of scanning
+   source lines: a declaration over two lines, or a type alias, would then work.
+2. **Admit `Bytes` and `String` at the boundary as a pointer and a length, kept alive for
+   the call.** reference/15 already says `Bytes` is admitted; Stage 3 refuses it (friction
+   27). The route lends text through a view (`with-text`: an allocation and a release around
+   each call), which this would remove. It needs a seed half, so that our code stays
+   accepted by both compilers.
+3. **Let an opaque handle be null** (a `MaybeNull` opaque type), so a failed call could
+   return null rather than an empty `Held` (friction 28).
+
+Friction 24 (a foreign import is not a value) does not block the routes: `with-text` takes
+a lambda that calls the import by name.
+
+**What is left.** Python's default arguments and keyword arguments have no declared form
+(a call passes positional arguments only); a Rust `Option<&T>` parameter, a callback, a
+struct by value and an iterator are not converted; a `Held` cannot yet be released by
+Cinch's reference counting (`Managed`), so a program releases each; the declarations are
+read one line each.
 
 ## Order
 
 1. Library mode lands (`cinch-project`), settling how the runtime starts when C owns `main`.
 2. `rust` and `python` first: a Cinch library on crates.io or PyPI is what makes the language
-   worth adopting.
-3. `crates` and `pypi` next, replacing the hand-written shims.
+   worth adopting. Both work from a path or a local wheel (above); publishing is not done.
+3. `crates` and `pypi` next, replacing the hand-written shims: working (above); the shims stay
+   only as what the routes are timed against.

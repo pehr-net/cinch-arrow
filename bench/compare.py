@@ -2,10 +2,12 @@
 """Run compare.cinch's executable on bench files and report each library's median.
 
 The program times cinch-arrow, arrow-rs and pyarrow in its own process, each around one
-call that maps a file, reads its table and sums every column (compare.cinch). This writes
-the files, run-bench.py's int64 file and one per narrower type, runs the program on each,
-drops its first round as warm-up, and prints every library's median time beside cinch-arrow's,
-and its ratio to it. The three sums must agree, or the run fails.
+sum that maps a file, reads its table and sums every column (compare.cinch); arrow-rs and
+pyarrow twice, through cinch-project's routes and through competitors' hand-written shims
+(`-shim`). This writes the files, run-bench.py's int64 file and one per narrower type, runs
+the program on each, drops its first round as warm-up, and prints every library's median
+time beside cinch-arrow's, and its ratio to it; for each shim, what the route costs beyond
+it. Every sum must agree, or the run fails.
 
 Reconnaissance, as run-bench.py's figures are: one machine, one shape of data.
 
@@ -19,7 +21,7 @@ import subprocess
 import sys
 from pathlib import Path
 
-LIBRARIES = ["cinch-arrow", "arrow-rs", "pyarrow"]
+LIBRARIES = ["cinch-arrow", "arrow-rs", "pyarrow", "arrow-rs-shim", "pyarrow-shim"]
 
 
 def bench_module():
@@ -51,7 +53,7 @@ def main():
     exe, work = sys.argv[1], Path(sys.argv[2])
     work.mkdir(parents=True, exist_ok=True)
     bench = bench_module()
-    print(f"{'file':8} {'library':12} {'median ms':>10} {'x cinch-arrow':>14}  sum")
+    print(f"{'file':8} {'library':13} {'median ms':>10} {'x cinch-arrow':>14}  sum")
     for kind in ["int64", *bench.NARROW]:
         path = work / f"compare-{kind}.arrow"
         try:
@@ -61,7 +63,11 @@ def main():
             path.unlink(missing_ok=True)
         for name in LIBRARIES:
             ratio = medians[name] / medians["cinch-arrow"]
-            print(f"{kind:8} {name:12} {medians[name]:10.2f} {ratio:14.2f}  {total}", flush=True)
+            print(f"{kind:8} {name:13} {medians[name]:10.3f} {ratio:14.2f}  {total}", flush=True)
+        for name in LIBRARIES:
+            if name.endswith("-shim"):
+                route = name.removesuffix("-shim")
+                print(f"{kind:8} {route} route - shim: {medians[route] - medians[name]:+.3f} ms", flush=True)
 
 
 if __name__ == "__main__":
