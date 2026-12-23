@@ -890,6 +890,33 @@ this one only once they reproduce on Stage 3.
     the bytes are used again after the call (`release-alive` in `route/held` takes their
     length), as compare.cinch already did.
 
+32. **A linear (`%1`) value is freed while its caller still holds it.** Stage 3 takes a
+    `%1` type as proof that a value's count is one, updates it in place and frees it with no
+    count test; but a caller retains what it passes and releases it when its let chain ends,
+    so the count is two. reference/10 presents `%1` as the strongest ownership guarantee and
+    the in-place update as safe. Found building cinch-flatbuffers' builder as a `%1` record,
+    which segfaulted in `alloc.ctor`; `CINCH_RC_DEBUG=1` names it ("reference count
+    operation on a freed or corrupt block"). *Change:* upstream/stage3/0014, which keeps the
+    run-time count test unless uniqueness was proved; its message carries a 30-line
+    reproducer. *Here:* the builder is a record of mutable buffers rather than a `%1` value.
+33. **A dead binding is released at the end of its let chain, not where reference/10 says.**
+    reference/10 (Automatic reference-counted reclamation) says "a dead binding releases at
+    the start of its path"; on Stage 3 a caller retains an argument before each call and
+    releases its own reference after the last `let`, so a value threaded through a chain of
+    calls (`let b1 = f b0 in let b2 = g b1 in ...`) is retained and released once per call and
+    is never unique inside the callee. In cinch-flatbuffers' builder those calls, which are
+    out of line, are 41% of the instructions. *Change:* move a binding's last use into the
+    call that consumes it, as the reference describes, or say in the reference what is done.
+34. **`copyOut` cannot read a `Bytes` field through a borrow.** reference/10 gives `copyOut`
+    as the way to read out of a `Ref`, for a `Copy` value; a `Bytes` field of a borrowed record
+    is refused ("requires structural Copy evidence for Bytes"), and the reference names no
+    other way to pass that field on borrowed. *Change:* a borrowed read of a field that is
+    itself a heap value, or a line in the reference saying to match the record instead.
+35. **A record nested in a `%1` record is re-allocated when it is bound.** Stage 3 stores a
+    nested record's fields flat inside its owner, so `case b of B { cold = c, .. }` builds a
+    new record for `c`, an allocation the source does not show. *Change:* say so in the
+    reference, beside the in-place update it promises, or bind the nested record by reference.
+
 ### To recheck on Stage 3
 
 What the seed's parser and checker accepted or reported, which Stage 3 decides with its

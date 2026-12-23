@@ -1,0 +1,105 @@
+Subject: [PATCH] A `%1` value is reused in place only when its count is known
+
+Two places took a value's type as proof that its count is one: an owned
+case scrutinee of a `data %1` type (`case-value-mode-u`), and any term of
+such a type (`term-is-unique-alloc`, which also marks a call's result).
+Both then skip `cinch.typed.rc.unique`: the arm stores into the cell or
+frees it with `cinch_free` whatever its count. The count is not always
+one. A caller retains a local it passes and drops it at the end of the
+let chain, and a field bound from a tuple is borrowed and retained, so
+the callee's argument has a count of two. Where the arm frees the cell,
+the caller's later drop touches a freed block.
+
+This program has no library code and no unchecked form; the seed and
+Stage 3 both print 112, and under `CINCH_RC_DEBUG=1` Stage 3 stops with
+"compiler bug: reference count operation on a freed or corrupt block"
+(exit 71) before this change and prints 112 after it:
+
+    data %1 B = { buf: Bytes, head: I64, tag: Option I64 }
+
+    #[noinline]
+    step: B %1 -> (B, I64)
+    step b = case b of
+      B { buf = buf, head = h, tag = t } -> (B { buf = buf, head = wrapping-add-i64 h 1, tag = t }, h)
+
+    #[noinline]
+    bump: B %1 -> B
+    bump b = case b of
+      B { buf = buf, head = h, tag = t } -> B { buf = buf, head = wrapping-add-i64 h 1, tag = t }
+
+    #[noinline]
+    clear: B %1 -> B
+    clear b = case b of
+      B { buf = buf, head = h, tag = t } ->
+        let b1 = B { buf = buf, head = h, tag = None } in
+        bump b1
+
+    #[noinline]
+    total: B %1 -> I64
+    total b = case b of
+      B { buf = buf, head = h, tag = t } -> wrapping-add-i64 h (bytes-len-i64 buf)
+
+    #[noinline]
+    one: Unit -> I64
+    one _ =
+      let (b1, _) = step (B { buf = bytes-new 4, head = 0, tag = Some 3 }) in
+      total (clear b1)
+
+    #[decreases(n)]
+    loop: Nat -> I64 -> I64
+    loop n acc = if n == 0 then acc else loop (n - 1) (wrapping-add-i64 acc (one ()))
+
+    main: Int
+    main = int-from-i64 (bit-and-i64 (loop 1000 0) 255)
+
+`clear` frees its argument's cell after moving the fields out, while
+`one` still holds the tuple whose field it is. Without the debug mode the
+freed cell goes back on the allocator's list and the next allocation of
+that size reads a corrupt link: a FlatBuffers builder declared `%1`
+crashed in `alloc.ctor` this way.
+
+Both places now judge uniqueness from the term (a fresh constructor, a
+let of one used once, a call whose clauses return one) and from the
+caller's `is-uniq`, as they do for every other type; a `%1` scrutinee
+takes the reuse path with the runtime test, which reuses the cell when
+the count is one and copies it otherwise. Static uniqueness from the
+type can come back once a call moves a local's last use instead of
+retaining it.
+--- a/compiler/cinch/ownership.cinch
++++ b/compiler/cinch/ownership.cinch
+@@ -1573,10 +1573,11 @@
+ 
+ -- | True when `term` always evaluates to a freshly-allocated, uniquely-owned
+ -- heap block (`rc == 1`, never a static nullary block or shared alias).
++-- Judged from the term alone: a value of a `%1` type is not unique at run
++-- time when the caller retained it across the call that passed it.
+ term-is-unique-alloc: HashMap String Bool -> List Nat -> CoreTerm -> Bool
+ term-is-unique-alloc ret-uniq uniq-locals term =
+-  if type-is-non-nullary-unique-in ret-uniq (core-type term) then True
+-  else case term of
++  case term of
+   CLocal sp ty id name actuals -> elem id uniq-locals
+   CForget sp ty inner -> term-is-unique-alloc ret-uniq uniq-locals inner
+   CCast sp ty inner -> term-is-unique-alloc ret-uniq uniq-locals inner
+--- a/compiler/cinch/runtime-ir/match.cinch
++++ b/compiler/cinch/runtime-ir/match.cinch
+@@ -23,7 +23,7 @@
+ import cinch/document
+ import cinch/runtime-ir/plan (ChainDispatch, HeaderDispatch, ImmediateDispatch, NoArm, RuntimeContext, TagArm, WordArm, Writer, arguments, arity, arm-plan, base, call, case-dispatch, cat, constructor, continue-if, count-boxed-ctor-arms, data-declaration, definition-context, definition-parameters, definition-value-dependencies, entry, ev-in-ev-function, flat-pattern-fields, fresh, head, insn-parts, insn2, insn3, insn5, insn6, is-value-type, join, line, line-label, list-at-least-two, list-null, local, named, program-has-view-proxies, refuse, resolve-view-proxy, row-guarded, scheme-supported, source-scheme-classes, specialized-name, symbol, term-can-yield, term-uses-ev, type-arg-list, value-llvm, value-llvms, wide-type, with-representations, word-class, word-type, WorkerBinding, worker-binding, worker-definition, writer-program, ww-plan)
+ import cinch/runtime-ir/llvm (alts-have-heap-reuse-alloc, arm-has-heap-reuse-alloc, description-escaped, pattern-is-dead, same-classes, all-i64-llvms, any-arm-guarded, best-discriminating-pos, branch-direct-cmp, branch-select-i1, branch-unwrap-not, can-sink-reset-reuse, class-vector, constructor-context, constructor-tag-for, count-op, data-descriptor, drop-unused-reset-fields, dup-used-reset-fields, emit-phi-join, fields-are-dead, flat-field-ids, fvals-as-borrowed, gep-i64-slot, group-strings-by-byte, group-strings-by-len, has-top-guard, load-reset-fields, load-word, local-function-value, nat-switch-entries, prepare-match, request-data, runtime-source-bindings, single-ctor-fields, static-word, store-fields, string-bytes, trivial-pure-arm, unsupported, val-code, value-live-in-body, wide-code)
+-import cinch/runtime-ir/ownership (request-tuple-shape, SwitchJoin, alternatives-llvm, borrowed-local-word, call-spine, clause-pattern-irrefutable, collect-string-arms, collect-tag-groups, deferred-constructor, drop-locals, erased-constructor-call, field-words, flat-field-types, free-reuse-token, fval-field-ids, inline-body-shape, is-bare-value-local, is-string-type, knot-local, knot-pointer, local-isa-scope, matching-reuse-ctor, request-layout, reset-partition-fields, stamp-reuse-header, store-reuse-words, switch-join, tag-group-switch-entries, term-fields, term-types, typed-call, typed-values, val-refusal, wide-refusal, writer-type-is-non-nullary-unique)
++import cinch/runtime-ir/ownership (request-tuple-shape, SwitchJoin, alternatives-llvm, borrowed-local-word, call-spine, clause-pattern-irrefutable, collect-string-arms, collect-tag-groups, deferred-constructor, drop-locals, erased-constructor-call, field-words, flat-field-types, free-reuse-token, fval-field-ids, inline-body-shape, is-bare-value-local, is-string-type, knot-local, knot-pointer, local-isa-scope, matching-reuse-ctor, request-layout, reset-partition-fields, stamp-reuse-header, store-reuse-words, switch-join, tag-group-switch-entries, term-fields, term-types, typed-call, typed-values, val-refusal, wide-refusal)
+ import cinch/runtime-ir/array (all-clause-patterns-irrefutable, allocate-knots, args-have-frame-borrowed, clear-knots, cpr-agg-type, cpr-plan, function-is-multiversion, inline-admitted, inline-depth, parameter-locals, parameter-value, pop-inline, push-inline, release-terms, runtime-source-position, runtime-source-restore, wide-knot, ww-flatten-args, ww-param-llvms)
+ import cinch/runtime-ir/foreign (move-result-inputs, reset-discards, CsrPlan, CsrArm, FoldCase, cpr-emit-extract, cpr-release-fields, csr-agg-type, csr-test-first, csr-emit-extract-words, csr-plan, ev-fresh-id, fold-alternatives, fold-field-locals, inline-scrutinee, known-constructor-fields, poly-class-positions, select-positions, vector-index, with-writer-rigids, writer-rigids, zip-classes, fold-field-roots)
+ import cinch/runtime-ir/alloc (ExprHooks, eval-borrow-args, allocate, allocate-typed, allocate-typed-fields, bundled-let, concrete-ctor-descriptor, demand-worker, emit-memcmp-eq, match-fields-for, match-parameters-for, match-pattern-with-tag, request-demand, runtime-source-inline, specialize-local)
+@@ -441,7 +441,9 @@
+   (case-value-mode-u hooks) definitions locals w ty value owned False alternatives
+ case-value-mode-u: ExprHooks -> List CoreDefinition -> List Local -> Writer -> UType -> String -> Bool -> Bool -> CoreTerm -> (Writer, String)
+ case-value-mode-u hooks definitions locals w ty value owned is-uniq alternatives =
+-  let eff-uniq = is-uniq || (owned && writer-type-is-non-nullary-unique w ty) in
++  -- An owned scrutinee of a `%1` type may still be retained by its caller,
++  -- so only the caller's `is-uniq` skips the runtime count test.
++  let eff-uniq = is-uniq in
+   if program-has-view-proxies (writer-program w) && not (wide-type (w.context) ty || is-value-type (w.context) ty) && count-boxed-ctor-arms w alternatives > 0 then
+     case resolve-view-proxy w value of
+       (wf, eff) ->
