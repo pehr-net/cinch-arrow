@@ -35,6 +35,7 @@ implementation --main names is the one the others are compared with; it carries 
 
 import argparse
 import importlib.util
+import os
 import statistics
 import subprocess
 import sys
@@ -50,6 +51,10 @@ rb = importlib.util.module_from_spec(_spec)
 _spec.loader.exec_module(rb)
 
 ROUNDS = 21
+# Most CPUs, on average, that work other than this run may keep busy, before it and during it
+# (portbench's reviewed method: a run is timed only on a quiet chatg).
+QUIET_CPUS = 1.0
+BUSY = ("user", "nice", "system", "irq", "softirq")
 # Each file's cases: (case, bench mode, whether pyarrow does the same work).
 FILES = {
     "int64": [("start-up", "start", False), ("sum", "sum", True), ("slots", "slots", False),
@@ -68,6 +73,26 @@ def run(argv):
         tail = (done.stderr or done.stdout).strip().splitlines()[-1:] or [""]
         return None, f"exit {done.returncode}: {tail[0][:200]}"
     return wall, done.stdout.split()
+
+
+def busy_seconds():
+    """The machine's busy CPU seconds so far, from /proc/stat's first line."""
+    ticks = os.sysconf("SC_CLK_TCK")
+    kinds = ("user", "nice", "system", "idle", "iowait", "irq", "softirq", "steal")
+    line = Path("/proc/stat").read_text().splitlines()[0].split()[1:]
+    t = dict(zip(kinds, map(int, line), strict=False))
+    return sum(t[k] for k in BUSY) / ticks
+
+
+def own_seconds():
+    """CPU seconds this process and the children it waited for have used."""
+    t = os.times()
+    return t.user + t.system + t.children_user + t.children_system
+
+
+def others_busy(began, busy0, own0):
+    """CPUs kept busy on average since `began` by anything but this run."""
+    return max(0.0, (busy_seconds() - busy0 - (own_seconds() - own0)) / (time.monotonic() - began))
 
 
 def failure_reason(log):
@@ -115,6 +140,14 @@ def main():
     impls[PYARROW] = {"role": "python", "package": "pyarrow", "version": record.dist_version("pyarrow"),
                       "via": "pyarrow.compute.sum in its own process, timed after its imports"}
 
+    began, busy0, own0 = time.monotonic(), busy_seconds(), own_seconds()
+    time.sleep(10)
+    before = others_busy(began, busy0, own0)
+    if before > QUIET_CPUS:
+        sys.exit(f"not quiet: other work keeps {before:.2f} CPUs busy, over {QUIET_CPUS}; not timed")
+    print(f"quiet: other work {before:.2f} CPUs over 10 s", flush=True)
+    began, busy0, own0 = time.monotonic(), busy_seconds(), own_seconds()
+
     args.work.mkdir(parents=True, exist_ok=True)
     path = args.work / "bench.arrow"
     raw = []   # (case, impl, round, ns, answer)
@@ -149,6 +182,8 @@ def main():
     finally:
         path.unlink(missing_ok=True)
 
+    during = others_busy(began, busy0, own0)
+    print(f"quiet: other work {during:.2f} CPUs on average during the run", flush=True)
     # Each Cinch implementation's start-up, a median over the measured rounds, comes off its other cases.
     start = {n: statistics.median(ns for c, i, r, ns, _ in raw if c == "start-up/int64" and i == n and r > 0)
              for n in exes}
@@ -171,6 +206,8 @@ def main():
                "implementation's median start-up; " + "; ".join(f"{c} {n} not timed: {w}" for (c, n), w in skipped.items())),
         port_commit=args.port_commit, sources=dict(s.split("=", 1) for s in args.source))
     ctx["bench"] = args.bench
+    ctx["quiet"] = {"limit_cpus": QUIET_CPUS, "others_cpus_before": round(before, 3),
+                    "others_cpus_during": round(during, 3), "held": during <= QUIET_CPUS}
     record.write(args.record, ctx, samples, args.rounds - 1)
     print(f"record: {args.record}; start-up medians: " + ", ".join(f"{n} {v / 1e6:.2f} ms" for n, v in start.items()))
 
