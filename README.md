@@ -204,7 +204,6 @@ python3 infra/lock.py                         # after changing codecs/Cargo.toml
 
 ## What compiling and running settled
 
-
 - **Foreign code can write a fresh `Bytes`.** The codecs decode into memory Cinch
   allocated, and the decoded LZ4 and Zstandard buffers match the JSON, so the source and
   destination both stay held across the call.
@@ -226,9 +225,9 @@ python3 infra/lock.py                         # after changing codecs/Cargo.toml
   `--opt-level` 1 or more, the second read of a top-level `String` or `Bytes` constant
   sees a different value (seed friction item 18, friction-rust-seed.md). The library makes such values per use, by
   a function of `Unit`, and passes the gold suite at levels 0 and 2.
-- **Node runs only on the VM.** Cinch's build generates its parser with tree-sitter's
-  command-line tool, which needs Node, so the VM has Debian's `nodejs` package and nothing
-  from npm. Nothing from the JavaScript ecosystem exists on the workstation.
+
+What holds for Cinch on the VMs in general, Node included, is in the maintainers' README,
+"Where Cinch runs".
 
 ## Conformance
 
