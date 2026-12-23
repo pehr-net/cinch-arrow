@@ -49,10 +49,12 @@ Anything refused comes back as `Err (Unsupported ...)`, never as wrong data.
 | `json-integration-test.cinch` | The driver Arrow's integration runner calls: `--mode=JSON_TO_ARROW` and `--mode=VALIDATE` |
 | `conformance/run-gold.py` | Runs the driver over every gold file and stream in an arrow-testing checkout and reports pass, not covered or fail |
 | `bench.cinch`, `bench/run-bench.py` | A timing probe over a mapped file, and the run that times it against pyarrow ([Speed](#speed)) |
-| `compare.cinch`, `competitors/`, `bench/compare.py` | A Cinch program timing cinch-arrow against arrow-rs and pyarrow, which `competitors/` exposes through a C ABI ([Speed](#speed)) |
+| `compare.cinch`, `competitors/`, `bench/compare.py` | A Cinch program timing cinch-arrow against arrow-rs and pyarrow, reached through the `crates` and `pypi` routes and through `competitors/`' hand-written C ABI ([Speed](#speed)) |
+| `routes/crates/` | The crates manifest a program here builds its route bridge from: competitors, memchr, regex, and Python |
+| `routes/calls.cinch`, `routes/default.cinch` | One call of each kind through the routes, checked, and their cost per call; the same with no manifest of the program's own |
 | `cinch-arrow.cinch` | cinch-arrow as a C library, built by `cinch-project --lib`: `cmp_cinch_arrow_sum` |
 | `competitors/src/bin/embed.rs`, `bench/embed-python.py`, `bench/embed.py` | Rust and Python calling that library, each timing it against its own Arrow library ([Speed](#speed)) |
-| `project/` | `cinch-project`, the driver that builds a program, or a library (`--lib`), on Stage 3 ([project/README.md](project/README.md)) |
+| `project/` | `cinch-project`, the driver that builds a program, or a library (`--lib`), on Stage 3, and its routes to Rust crates and Python packages (`--route`, `project/route/`) ([project/README.md](project/README.md)) |
 
 ## Design choices
 
