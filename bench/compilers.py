@@ -26,10 +26,11 @@ ROUNDS rounds, the first a warm-up left out. Writes a portbench record (the main
 portbench/README.md) whose implementations each name their own compiler.
 
 Usage:
-  compilers.py WORK --record PATH --machine M --port-commit C [--source NAME=COMMIT]...
-      --cinch NAME VARIANT TREE PATCHES EXE_OR_FAILED [--cinch ...] [--main NAME]
+  compilers.py WORK --record PATH --machine M --port-commit C [--source NAME=COMMIT]... [--bench NAME]
+      --cinch KEY LABEL TREE PATCHES EXE_OR_FAILED [--cinch ...] --main KEY
+LABEL names the implementation (its column); a KEY beginning `seed` marks the Rust seed's build.
 EXE_OR_FAILED is the executable, or `failed:LOG` naming the failed build's log. The
-implementation named by --main is the one the others are compared with; it carries no variant.
+implementation --main names is the one the others are compared with; it carries no variant.
 """
 
 import argparse
@@ -84,24 +85,32 @@ def main():
     ap.add_argument("--port-commit")
     ap.add_argument("--source", action="append", default=[], metavar="NAME=COMMIT")
     ap.add_argument("--cinch", action="append", nargs=5, required=True,
-                    metavar=("NAME", "VARIANT", "TREE", "PATCHES", "EXE_OR_FAILED"))
+                    metavar=("KEY", "LABEL", "TREE", "PATCHES", "EXE_OR_FAILED"))
     ap.add_argument("--main", required=True, help="the implementation the others are compared with")
     ap.add_argument("--rounds", type=int, default=ROUNDS)
+    ap.add_argument("--bench", default="compilers", help="the record's bench name (compilers, speed-patches)")
     args = ap.parse_args()
 
-    impls, exes = {}, {}
-    for name, variant, tree, patches, exe in args.cinch:
+    # Each implementation is named by its label, which heads its column; NAME only says which is
+    # the seed's (seed-*) and which is --main.
+    impls, exes, main_name = {}, {}, None
+    for key, name, tree, patches, exe in args.cinch:
+        seed = key.startswith("seed")
         impl = {"role": "cinch", "package": "cinch-arrow", "via": "bench.cinch, its own process",
-                "compiler": record.compiler(tree, patches if patches != "-" else None, name=variant)}
-        if name != args.main:
-            impl["variant"] = variant
+                "compiler": record.compiler(tree, patches if patches != "-" else None,
+                                            name=f"Cinch {'Rust seed' if seed else 'Stage 3'}"),
+                "build": {"opt_level": 2} if seed else {"opt_level": 2, "lto": "thin"}}
+        if key == args.main:
+            main_name = name
+        else:
+            impl["variant"] = name
         if exe.startswith("failed:"):
             impl["built"] = False
             impl["reason"] = failure_reason(exe.removeprefix("failed:"))
         else:
             exes[name] = exe
         impls[name] = impl
-    if args.main not in exes:
+    if main_name not in exes:
         sys.exit(f"{args.main}, the implementation compared with, did not build")
     impls[PYARROW] = {"role": "python", "package": "pyarrow", "version": record.dist_version("pyarrow"),
                       "via": "pyarrow.compute.sum in its own process, timed after its imports"}
@@ -134,7 +143,8 @@ def main():
                             skipped[(f"{case}/{kind}", name)] = out
                             print(f"  {case}/{kind} {name}: {out}; left out of this case", flush=True)
                             continue
-                        raw.append((f"{case}/{kind}", name, r, ns, " ".join(out)))
+                        # The answer is the sum (rows are the same in every case); start-up prints none.
+                        raw.append((f"{case}/{kind}", name, r, ns, int(out[1]) if len(out) > 1 else 0))
             path.unlink()
     finally:
         path.unlink(missing_ok=True)
@@ -144,19 +154,23 @@ def main():
              for n in exes}
     # A case an implementation failed in any round is left out for it whole, so every case's
     # implementations have the same rounds.
-    samples = [(c, i, r - 1, ns if i == PYARROW or c.startswith("start-up") else max(ns - start[i], 0), a)
+    samples = [(c, i, r - 1, ns if i == PYARROW or c.startswith("start-up") else ns - start[i], a)
                for c, i, r, ns, a in raw if r > 0 and (c, i) not in skipped]
+    # A round no longer than start-up says the case is too short to time this way: refuse rather
+    # than write a time that is noise.
+    if short := sorted({(c, i) for c, i, _, ns, _ in samples if ns <= 0}):
+        sys.exit(f"cases no longer than start-up, not timed: {short}")
     for (case, name), why in skipped.items():
         print(f"not timed: {case} {name}: {why}")
 
     ctx = record.context(
-        "cinch-arrow", args.machine, " ".join(sorted(set(exes.values()))), impls[args.main]["compiler"],
-        {"opt": 2, "driver": "seed `cinch build --opt-level 2`; Stage 3 through cinch-project --opt 2 (ThinLTO)"},
+        "cinch-arrow", args.machine, " ".join(sorted(set(exes.values()))), impls[main_name]["compiler"],
+        {"opt": 2, "lto": "per implementation", "driver": "seed `cinch build --opt-level 2`; Stage 3 through cinch-project --opt 2 (ThinLTO)"},
         impls, 1, "time.perf_counter_ns around each process (Cinch, less its start-up); pyarrow inside its process",
         notes=("Each compiler builds the same bench.cinch. Cinch times are process wall time less the "
                "implementation's median start-up; " + "; ".join(f"{c} {n} not timed: {w}" for (c, n), w in skipped.items())),
         port_commit=args.port_commit, sources=dict(s.split("=", 1) for s in args.source))
-    ctx["bench"] = "compilers"
+    ctx["bench"] = args.bench
     record.write(args.record, ctx, samples, args.rounds - 1)
     print(f"record: {args.record}; start-up medians: " + ", ".join(f"{n} {v / 1e6:.2f} ms" for n, v in start.items()))
 
