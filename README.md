@@ -49,11 +49,13 @@ Anything refused comes back as `Err (Unsupported ...)`, never as wrong data.
 | `json-integration-test.cinch` | The driver Arrow's integration runner calls: `--mode=JSON_TO_ARROW` and `--mode=VALIDATE` |
 | `conformance/run-gold.py` | Runs the driver over every gold file and stream in an arrow-testing checkout and reports pass, not covered or fail |
 | `bench.cinch`, `bench/run-bench.py` | A timing probe over a mapped file, and the run that times it against pyarrow ([Speed](#speed)) |
-| `compare.cinch`, `competitors/`, `bench/compare.py` | A Cinch program timing cinch-arrow against arrow-rs and pyarrow, which `competitors/` exposes through a C ABI ([Speed](#speed)) |
+| `compare.cinch`, `competitors/`, `bench/compare.py` | A Cinch program timing cinch-arrow against arrow-rs and pyarrow, reached through the `crates` and `pypi` routes and through `competitors/`' hand-written C ABI ([Speed](#speed)) |
+| `routes/crates/` | The crates manifest a program here builds its route bridge from: competitors, memchr, regex, and Python |
+| `routes/calls.cinch`, `routes/default.cinch` | One call of each kind through the routes, checked, and their cost per call; the same with no manifest of the program's own |
 | `cinch-arrow.cinch` | cinch-arrow as a library other languages call: `sum`, exported as `cmp_cinch_arrow_sum` |
 | `Cargo.toml` | cinch-arrow as a Rust crate, the `rust` route: configuration only, naming the driver's build script and crate root |
 | `bench/embed-rust/`, `bench/embed-python.py`, `bench/embed.py` | Rust (`cinch_arrow::sum`) and Python (`cinch_arrow.sum`) calling that library through their routes, each timing it against its own Arrow library ([Speed](#speed)) |
-| `project/` | `cinch-project`, the driver that builds a program, a library (`--lib`) or a route's package (`--route rust\|python`), on Stage 3, with each route's fixed files ([project/README.md](project/README.md)) |
+| `project/` | `cinch-project`, the driver that builds a program, a library (`--lib`) or a route's package (`--route rust\|python`), on Stage 3, and lets a program call Rust crates and Python packages (`--route crates\|pypi`, `project/route/`), with each route's fixed files ([project/README.md](project/README.md)) |
 
 ## Design choices
 
@@ -345,12 +347,13 @@ differently from a direct parse. The gold values have three decimals and stay be
 
 **A port is measured against the libraries it competes with, Python's and Rust's, on Stage 3,
 and each side calls the others directly** (Pehr, 2026-12-22). Stage 3 is the compiler
-users install; the Python and Rust libraries are what a user would otherwise choose. One
-C-ABI function per workload is implemented three times: in Cinch (`foreign export ccall`),
-in the Rust library (an `extern "C"` function in a competitor crate) and in the Python
-library (the same crate, embedding CPython through pyo3). A Cinch bench calls the Rust
-and Python ones through `foreign import ccall`; a Rust bench and a Python bench call the
-Cinch one through the `rust` and `python` routes, as a crate and as a wheel, with the caller
+users install; the Python and Rust libraries are what a user would otherwise choose. The
+Cinch bench calls the Rust and Python libraries by declaring them, through cinch-project's
+`crates` and `pypi` routes ([project/README.md](project/README.md), "Calling Rust and
+Python"), and also through one C-ABI function per workload written by hand (an `extern "C"`
+function in a competitor crate, embedding CPython through pyo3 for Python), so the routes
+are timed against the shims; a Rust bench and a Python bench call the Cinch one through the
+`rust` and `python` routes, as a crate and as a wheel, with the caller
 supplying `main`. Each times all
 three in one process on one clock and requires the same answer, so the comparison is
 also a differential test. Stage 3 emits a `foreign export` as a plain C symbol, and
@@ -359,24 +362,41 @@ library, and `--route rust|python` into a crate's static library or a wheel
 ([project/README.md](project/README.md), "Library mode" and "Routes", give what it does and
 the rule a caller keeps).
 
-The Cinch side runs: `python3 infra/stage3.py compare --patched` builds `competitors/` and
-`compare.cinch` on patched Stage 3 at `--opt 2`, and the program times each library around
-one call that maps the file, reads its table and sums every column, nulls as zero (main
-`e5cec2255`, 2026-12-22, cincha at 8 cores; median of 7 rounds after one warm-up, the
-libraries interleaved; 4 columns of 8 million rows, a tenth null):
+The Cinch side runs: `python3 infra/stage3.py compare --patched` builds `compare.cinch` on
+patched Stage 3 at `--opt 2` with both routes and the crates manifest `routes/crates`, and
+the program times each library around one sum that maps the file, reads its table and sums
+every column, nulls as zero: arrow-rs through the `crates` route (competitors'
+`arrow_rs_sum`, declared by its path) and through its shim, pyarrow through the `pypi`
+route (`memory_map`, `ipc.open_file`, `read_all`, then `column`, `compute.sum` and `as_py`
+per column, each a declaration) and through its shim, which runs the same Python inside one
+call (main `e5cec2255`, branch `route-import/work` at `e4ef1c2`, 2026-12-22, cincha at 8
+cores, load 1.2; median of 7 rounds after one warm-up, the libraries interleaved; 4 columns
+of 8 million rows, a tenth null; ms):
 
-| file | cinch-arrow | arrow-rs | pyarrow |
-|---|---|---|---|
-| int64 | 10.6 ms | 9.6 ms | 11.8 ms |
-| int8 | 9.3 ms | 14.7 ms | 20.0 ms |
-| uint16 | 8.1 ms | 13.0 ms | 11.9 ms |
-| int32 | 9.6 ms | 14.3 ms | 13.1 ms |
+| file | cinch-arrow | arrow-rs | arrow-rs shim | pyarrow | pyarrow shim |
+|---|---|---|---|---|---|
+| int64 | 11.7 | 10.2 | 10.4 | 13.0 | 13.1 |
+| int8 | 9.4 | 15.0 | 15.0 | 20.9 | 20.6 |
+| uint16 | 8.4 | 13.1 | 13.4 | 12.3 | 12.2 |
+| int32 | 10.0 | 14.8 | 14.7 | 13.5 | 13.5 |
 
-On int64, arrow-rs is 10% faster than cinch-arrow and pyarrow 11% slower. On the narrow
-types cinch-arrow is fastest, by 1.4 to 2.2 times: its kernel widens as it adds, while
+**The routes cost nothing measurable on a sum.** Route minus shim is -0.32 to +0.11 ms for
+arrow-rs and -0.11 to +0.30 ms for pyarrow, both ways, on calls of 10 to 21 ms: noise, though
+the pyarrow route makes 3 + 3 per column Python calls where its shim makes one. Per call,
+`routes/calls.cinch` times a million calls of one Rust function (competitors' `cmp_now_ns`,
+a clock read) through its shim and through the `crates` route: 25.8 ms and 27.9 to 28.6 ms,
+so the route adds about 2 ns a call (its conversions and the record of what each call
+lends). A `memchr::memchr` call lending a 5-byte string through `with-text` takes 50 to 52
+ns in all, and a Python call (`time.monotonic_ns`, through the `pypi` route) 110 to 124 ns.
+The figures before the routes (cinch-arrow 10.6, 9.3, 8.1, 9.6 ms; arrow-rs and pyarrow
+through the shims alone) were 5 to 10% lower on every library alike, cinch-arrow's code
+unchanged, so the difference is the machine's (other work held a load of 1.2 here).
+
+On int64, arrow-rs is 13% faster than cinch-arrow and pyarrow 11% slower. On the narrow
+types cinch-arrow is fastest, by 1.3 to 2.2 times: its kernel widens as it adds, while
 arrow-rs, which has no widening sum, first casts to a new int64 array (`unary`, its own
 way), and pyarrow's sum widens in its kernel too but pays Python's calls per column. All
-three agree on every sum. Reconnaissance: one machine, one shape of data, nothing chosen on
+five agree on every sum. Reconnaissance: one machine, one shape of data, nothing chosen on
 it; what it changes is where kernel work goes first (int64, the one type behind arrow-rs).
 
 The other direction runs too, through the `rust` and `python` routes
@@ -805,6 +825,31 @@ this one only once they reproduce on Stage 3.
     every reader treats as "no twin" (project/README.md, "Library mode"). *Alternative:*
     the provider also emits a position-independent object without the prefix (or with a
     stub-relative offset), for a library build to link.
+29. **reference/15 admits `Bytes` and `#[repr(transparent)]` records at the foreign boundary,
+    and Stage 3 refuses both.** Its table of admitted types lists `Bytes` and the three
+    layout attributes; `foreign import ccall "f" f: Bytes -> [IO] I64` stops with "Bytes has
+    no C representation at the foreign boundary", a `String` the same, and a
+    `#[repr(transparent)]` record of one `I64` "has no C representation" too.
+    `compiler/cinch/foreign.cinch` (`parameter-for`) admits machine scalars, `Unit`,
+    recorded aggregates, `opaque type`s and the pointer types, and refuses `Bytes`, `String`
+    and `Int` by name. *Here:* the routes pass text as an `opaque type` view made from
+    `bytes-data` and `bytes-len-i64` (project/README.md, "Calling Rust and Python"). *Alternative:* the table
+    says what Stage 3 admits, or Stage 3 admits `Bytes` as a pointer and a length, kept alive
+    for the call (docs/cross-language.md).
+30. **An `opaque type` handle must not be null, and that is found only at run time.** A
+    foreign import returning an `opaque type` that returns NULL stops the process with
+    "cinchruntime: a foreign boundary contract was violated: null pointer where the binding
+    requires non-null", naming neither the import nor the type. reference/04 and 15 describe
+    opaque types as values from across the boundary and do not say they are non-null.
+    *Here:* a failed route call returns an empty handle, never null. *Alternative:* the
+    reference states it, the message names the import, and a nullable opaque handle has a
+    form (`MaybeNull`, as `RawPtr` has).
+31. **`with-alive` and `keep-alive` cannot be imported on Stage 3.** `foreign/managed` exports
+    both, and its comment gives `with-alive buf (c-call (bytes-data buf))` as the way to keep
+    bytes alive across a foreign call; a Stage 3 program importing them gets "`foreign/managed`
+    has no member `keep-alive`" and "unknown name with-alive". Not reduced further. *Here:*
+    the bytes are used again after the call (`release-alive` in `route/held` takes their
+    length), as compare.cinch already did.
 
 ### To recheck on Stage 3
 
