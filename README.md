@@ -240,6 +240,17 @@ python3 infra/check.py -- check arrow/ipc.cinch   # any cinch command, in the sh
 python3 infra/lock.py                         # after changing codecs/Cargo.toml
 ```
 
+Cinch as a Debian package, built on a VM from the fork's packaging branch with our fixes as
+quilt patches (upstream/README.md, "The Debian package"), and tried there against the
+compiler it installs:
+
+```bash
+python3 infra/deb.py all --stack girdwood     # branch, tools, orig tarballs, build, take
+python3 infra/deb.py install --stack girdwood # apt install ./cinch_*.deb on the VM
+python3 infra/stage3.py gold --installed --stack girdwood   # any program step, on /usr/lib/cinch
+python3 infra/deb.py remove --stack girdwood  # the package and what its install added
+```
+
 What compiling and running settled:
 
 - **Foreign code can write a fresh `Bytes`.** The codecs decode into memory Cinch
