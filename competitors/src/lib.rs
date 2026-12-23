@@ -21,7 +21,7 @@ use arrow_array::cast::AsArray;
 use arrow_array::types::{Int8Type, Int16Type, Int32Type, Int64Type, UInt8Type, UInt16Type, UInt32Type, UInt64Type};
 use arrow_array::{Array, ArrowPrimitiveType, PrimitiveArray};
 use arrow_buffer::Buffer;
-use arrow_ipc::convert::fb_to_schema;
+use arrow_ipc::convert::try_fb_to_schema;
 use arrow_ipc::reader::{FileDecoder, read_footer_length};
 use arrow_ipc::root_as_footer;
 use arrow_schema::DataType;
@@ -76,7 +76,7 @@ fn arrow_rs_sum(path: &str) -> Result<i64, Box<dyn std::error::Error>> {
     let trailer = buffer.len().checked_sub(10).ok_or("file too short")?;
     let footer_len = read_footer_length(buffer[trailer..].try_into()?)?;
     let footer = root_as_footer(&buffer[trailer - footer_len..trailer]).map_err(|e| e.to_string())?;
-    let schema = fb_to_schema(footer.schema().ok_or("no schema")?);
+    let schema = try_fb_to_schema(footer.schema().ok_or("no schema")?)?;
     let mut decoder = FileDecoder::new(Arc::new(schema), footer.version());
     for block in footer.dictionaries().iter().flatten() {
         let len = block.bodyLength() as usize + block.metaDataLength() as usize;
@@ -96,19 +96,15 @@ fn arrow_rs_sum(path: &str) -> Result<i64, Box<dyn std::error::Error>> {
 }
 
 /// One integer column's sum, nulls as zero. An int64 column goes through arrow-rs's
-/// sum kernel, the call a user makes; a narrower one is widened as it is added, since
-/// the kernel sums in the column's own type and would overflow it.
+/// sum kernel, the call a user makes. A narrower one is widened first by arrow-rs's own
+/// `unary`, into a new int64 array with the same nulls, since the kernel sums in the
+/// column's own type and would overflow it.
 fn column_sum(a: &dyn Array) -> i64 {
     fn widened<T: ArrowPrimitiveType>(a: &PrimitiveArray<T>) -> i64
     where
-        T::Native: Into<i128>,
+        T::Native: Into<i64>,
     {
-        let values = a.values();
-        let total: i128 = match a.nulls() {
-            None => values.iter().map(|&v| v.into()).sum(),
-            Some(n) => values.iter().zip(n.iter()).map(|(&v, ok)| if ok { v.into() } else { 0 }).sum(),
-        };
-        total as i64
+        arrow_arith::aggregate::sum(&a.unary::<_, Int64Type>(|v| v.into())).unwrap_or(0)
     }
     match a.data_type() {
         DataType::Int64 => arrow_arith::aggregate::sum(a.as_primitive::<Int64Type>()).unwrap_or(0),

@@ -1,7 +1,9 @@
 # The libraries cinch-arrow competes with, behind the C ABI a Cinch program calls:
 # arrow-rs, and pyarrow through an embedded CPython. One function per workload and
 # library, the same contract cinch-arrow's own implementation keeps (src/lib.rs).
-# Built as a static library for Stage 3's `--link`, on the VM only.
+# Built as a shared library, on the VM only: a Cinch program's runtime is itself a Rust
+# static library, and two in one link both define Rust's allocator. The program finds it
+# at run time through its rpath.
 [package]
 name = "cinch-arrow-competitors"
 version = "0.1.0"
@@ -13,7 +15,7 @@ publish = false
 
 [lib]
 name = "cinch_arrow_competitors"
-crate-type = ["staticlib", "rlib"]
+crate-type = ["cdylib", "rlib"]
 
 [dependencies]
 # Apache-2.0. arrow-rs, the Rust Arrow library: its IPC file reader, decoding in place

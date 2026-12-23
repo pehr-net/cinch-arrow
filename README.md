@@ -330,6 +330,26 @@ also a differential test. Stage 3 emits a `foreign export` as a plain C symbol, 
 module linked into C, or into a shared library Python loads, runs (2026-12-22, a
 one-function probe); building a whole program as a library is the driver's next mode.
 
+The Cinch side runs: `python3 infra/stage3.py compare --patched` builds `competitors/` and
+`compare.cinch` on patched Stage 3 at `--opt 2`, and the program times each library around
+one call that maps the file, reads its table and sums every column, nulls as zero (main
+`e5cec2255`, 2026-12-22, cincha at 8 cores; median of 7 rounds after one warm-up, the
+libraries interleaved; 4 columns of 8 million rows, a tenth null):
+
+| file | cinch-arrow | arrow-rs | pyarrow |
+|---|---|---|---|
+| int64 | 10.6 ms | 9.6 ms | 11.8 ms |
+| int8 | 9.3 ms | 14.7 ms | 20.0 ms |
+| uint16 | 8.1 ms | 13.0 ms | 11.9 ms |
+| int32 | 9.6 ms | 14.3 ms | 13.1 ms |
+
+On int64, arrow-rs is 10% faster than cinch-arrow and pyarrow 11% slower. On the narrow
+types cinch-arrow is fastest, by 1.4 to 2.2 times: its kernel widens as it adds, while
+arrow-rs, which has no widening sum, first casts to a new int64 array (`unary`, its own
+way), and pyarrow's sum widens in its kernel too but pays Python's calls per column. All
+three agree on every sum. Reconnaissance: one machine, one shape of data, nothing chosen on
+it; what it changes is where kernel work goes first (int64, the one type behind arrow-rs).
+
 Users install Stage 3, the compiler written in Cinch; the figures below are Stage 3's,
 patched (`upstream/stage3/`, main `afc1a8f94`, built through `cinch-project` at `--opt 2`,
 which imports the library's scalars and links the program's modules with ThinLTO), beside

@@ -1,0 +1,109 @@
+-- | cinch-arrow against the libraries it competes with, in one process: Arrow's
+-- Rust library (arrow-rs) and Arrow C++ through pyarrow, both reached through
+-- `competitors/`, a C-ABI library this program links. Built on Stage 3 by
+-- `infra/stage3.py compare`.
+--
+--   compare PATH
+--
+-- Each round maps the Arrow IPC file at PATH, reads its table in place and adds
+-- up every integer column, nulls counting as zero, once per library: cinch-arrow
+-- (`column-sum`, the bulk kernel), arrow-rs (its sum kernel) and pyarrow
+-- (`pyarrow.compute.sum`). Each is timed by the runtime's monotonic clock around
+-- that one call, so every library pays its own mapping and reading and none pays
+-- process start-up. CPython starts and imports pyarrow before the first round.
+-- Prints one line per library per round: name, nanoseconds, sum. The rounds
+-- interleave the libraries, so a disturbance on the machine reaches all three.
+--
+-- Exit status: 0 done; 3 pyarrow could not be imported; 64 a bad command line.
+-- A library that fails prints its sum as the most negative I64.
+
+import arrow/array
+import arrow/buf (i64-text)
+import arrow/ipc
+import arrow/mapped
+import data/bytes
+import data/core
+import data/list
+import data/machine
+import data/nat
+import data/path (path-from-string)
+import data/result
+import data/string
+import effect/process
+
+foreign import ccall "cinch_clock_monotonic_ns" now-ns: [IO] I64
+foreign import ccall "cmp_python_start" python-start: [IO] I64
+foreign import ccall "cmp_arrow_rs_sum" raw-arrow-rs-sum: I64 -> I64 -> [IO] I64
+foreign import ccall "cmp_pyarrow_sum" raw-pyarrow-sum: I64 -> I64 -> [IO] I64
+
+-- | The rounds run: the first warms the page cache and the libraries' code.
+rounds-wanted: Nat
+rounds-wanted = 8
+
+failed: I64
+failed = wrapping-sub-i64 (wrapping-sub-i64 0 9223372036854775807) 1
+
+say: String -> [IO] Unit
+say s = ioWrite (string-to-bytes (string-concat s "\n"))
+
+-- | The sum of columns 0 .. k-1 by `f`, null slots counting as zero.
+sum-columns: (Table -> Nat -> I64) -> Table -> Nat -> I64 -> I64
+sum-columns f t k acc =
+  if k == 0 then acc
+    else sum-columns f t (k - 1) (wrapping-add-i64 acc (f t (k - 1)))
+
+cinch-sum: String -> [IO] I64
+cinch-sum path = do
+  mapped <- map-file (path-from-string path)
+  case mapped of
+    Err _ -> failed
+    Ok file -> case ipc-read-buf file of
+      Err _ -> failed
+      Ok t -> sum-columns column-sum t (list-length t.schema) 0
+
+-- | A competitor's sum of the file at `path`, its bytes passed by address and
+-- length; the length is read after the call, so the bytes outlive it. One
+-- function per competitor: Stage 3 calls a foreign import only where it is
+-- named, with every argument, never as a value passed along.
+arrow-rs-sum: String -> [IO] I64
+arrow-rs-sum path = do
+  let p = string-to-bytes path
+  r <- raw-arrow-rs-sum (bytes-data p) (bytes-len-i64 p)
+  if 0 <= bytes-len-i64 p then r else failed
+
+pyarrow-sum: String -> [IO] I64
+pyarrow-sum path = do
+  let p = string-to-bytes path
+  r <- raw-pyarrow-sum (bytes-data p) (bytes-len-i64 p)
+  if 0 <= bytes-len-i64 p then r else failed
+
+one: String -> String -> [IO] I64
+one name path =
+  if name == "cinch-arrow" then cinch-sum path
+    else if name == "arrow-rs" then arrow-rs-sum path
+    else pyarrow-sum path
+
+timed: String -> String -> [IO] Unit
+timed name path = do
+  t0 <- now-ns
+  s <- one name path
+  t1 <- now-ns
+  say (string-concat name (string-concat " " (string-concat (i64-text (wrapping-sub-i64 t1 t0)) (string-concat " " (i64-text s)))))
+
+rounds: Nat -> String -> [IO] Int
+rounds k path =
+  if k == 0 then 0
+    else do
+      _ <- timed "cinch-arrow" path
+      _ <- timed "arrow-rs" path
+      _ <- timed "pyarrow" path
+      rounds (k - 1) path
+
+main: [IO] Int
+main = do
+  words <- process-args
+  case words of
+    Ok (Cons path Nil) -> do
+      started <- python-start
+      if eq-i64 started 0 then rounds rounds-wanted path else 3
+    _ -> 64
