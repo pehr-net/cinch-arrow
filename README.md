@@ -896,7 +896,7 @@ this one only once they reproduce on Stage 3.
     so the count is two. reference/10 presents `%1` as the strongest ownership guarantee and
     the in-place update as safe. Found building cinch-flatbuffers' builder as a `%1` record,
     which segfaulted in `alloc.ctor`; `CINCH_RC_DEBUG=1` names it ("reference count
-    operation on a freed or corrupt block"). *Change:* upstream/stage3/0014, which keeps the
+    operation on a freed or corrupt block"). *Change:* upstream/stage3/0015, which keeps the
     run-time count test unless uniqueness was proved; its message carries a 30-line
     reproducer. *Here:* the builder is a record of mutable buffers rather than a `%1` value.
 33. **A dead binding is released at the end of its let chain, not where reference/10 says.**
