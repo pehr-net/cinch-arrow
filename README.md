@@ -25,8 +25,8 @@ gives each, with the change to Cinch or its docs that would have saved it.
 
 cinch-arrow is one of the Cinch Ports, one of our three Cinch projects. Each project has a page
 on the fork's [`pehr/projects` branch](https://github.com/pehr-net/cinch/tree/pehr/projects), its public face; the maintainers' README holds the
-table of all three. This repository holds the port alone: its build and test steps run from
-the maintainers' tooling, the driver and routes that let Rust and Python call it are
+table of all three. This repository holds the port alone: its build and test steps are its own (`port.json`,
+`steps/`), run by a porting driver, `run.py`, through the maintainers' tooling; the driver and routes that let Rust and Python call it are
 cinch-bindings, and the compiler patches its findings led to are the
 Cinch Patch Series.
 
@@ -180,25 +180,36 @@ the checked accessors and requires them to agree slot by slot; a view broken on 
 ## Where Cinch runs
 
 Cinch runs only on the two VMs that the maintainers' tooling builds, cincha and chatg, never on the
-workstation; the maintainers' README, "Where Cinch runs", gives the rules and the deploy. Its
-scripts ship this repository's files that `ship.json` names, with cinch-bindings' laid over
-them, and run the steps there over ssh. With the maintainers' tooling:
+workstation; the maintainers' README, "Where Cinch runs", gives the rules and the deploy.
+`port.json` names the files that go there, with cinch-bindings' `project/`, `routes/` and its
+embed and publish benches laid over them, and the steps, each a script in `steps/` that the
+porting driver, `run.py`, runs in a sandbox there:
 
 ```bash
-python3 infra/check.py                        # codecs, check, run, driver, gold, in order, on the seed
-python3 infra/check.py --opt-level 2          # the same, the programs built optimised
-python3 infra/check.py bench                  # the timing run against pyarrow, about two minutes
-python3 infra/check.py -- check arrow/ipc.cinch   # any cinch command, in the shipped tree
-python3 infra/stage3.py gold --patched --stack girdwood      # the gold files on patched Stage 3
-python3 infra/stage3.py compare --patched --stack girdwood   # Speed: the record into bench/results/
-python3 infra/lock.py                         # after changing codecs/Cargo.toml
+run.py --list            # the steps
+run.py fetch             # arrow-testing at its pin and every lockfile's crates, once, for offline builds
+run.py codecs            # codecs/' tests and release build
+run.py check             # cinch check on every module, on the seed
+run.py test -- 2         # the round trip, built optimised
+run.py gold              # the gold files through the driver the seed builds
+run.py gold-stage3       # the same through patched Stage 3
+run.py bench             # the timing run against pyarrow (a timing step)
+run.py compare           # Speed: the record into bench/results/ (a timing step)
+run.py embed             # Rust and Python calling cinch-arrow (a timing step)
+run.py package           # the PyPI project and the crate, installed and called
+run.py --sh '"$CINCH" check arrow/ipc.cinch'   # any command, in the shipped tree
 ```
+
+A timing step's record is directional (Preliminary) unless it runs inside a timing window,
+when it may be reviewed. The compiler table in "Speed" is made by the maintainers' tooling,
+which builds `bench.cinch` with each compiler and reads `bench/compilers.py`, as is the
+lockfile of `codecs/Cargo.toml` after it changes.
 
 - **cargo refuses here.** `.cargo/config.toml` points it at a package source that does not
   exist, so `cargo build` in this repository stops before downloading anything; the VM is sent
   the source without it. It works from inside the repository only: never run
   `cargo --manifest-path` from another directory.
-- **A file reaches the VM only when `ship.json` names it**, so a new file stays on the
+- **A file reaches the VM only when `port.json` names it**, so a new file stays on the
   workstation until it is listed there.
 
 
@@ -249,10 +260,10 @@ writer and reader, and, where pyarrow is installed, has Arrow C++ compare our fi
 the gold one, the one step in which another implementation judges what we wrote.
 
 ```bash
-python3 infra/check.py codecs driver gold
+run.py gold
 ```
 
-Those steps build the codecs and the driver on the VM, then run `run-gold.py` there
+That step builds the codecs and the driver on the VM, then run `run-gold.py` there
 against arrow-testing at its pin. The VM has Ubuntu's `python3-pyarrow` (23.0.1, Arrow C++),
 so every case also has Arrow C++ read the file our writer made and the gold file, and
 requires the two tables to be equal. All 91 pass that too. pyarrow's `Table.equals`
@@ -329,7 +340,7 @@ the rule a caller keeps).
 ### The newest run
 
 Rendered from the newest record in `bench/results/` by `uv run ../cinch-ports/portbench/render.py .` after
-`python3 infra/stage3.py compare --patched --stack girdwood` in the maintainers' tooling; portbench/README.md
+`run.py compare`; portbench/README.md
 says what a record holds and how the intervals and tests are computed. The sections after
 this one are earlier, dated runs.
 
@@ -359,7 +370,7 @@ Cinch's time over each other implementation's, each launch's median of its round
 Every difference is significant at p < 0.05 (Wilcoxon's signed-rank test on the paired ratios, and the 95% interval lies beyond 1 by more than 5%, the spread between separate runs).
 <!-- portbench:end -->
 
-The Cinch side runs: `python3 infra/stage3.py compare --patched` builds `compare.cinch` on
+The Cinch side runs: the `compare` step builds `compare.cinch` on
 patched Stage 3 at `--opt 2` with both routes and the crates manifest `routes/crates`, and
 the program times each library around one sum that maps the file, reads its table and sums
 every column, nulls as zero: arrow-rs through the `crates` route (competitors'
@@ -414,7 +425,7 @@ int64 lead the kernel has alone does not show; run as separate processes on the 
 in 9.9 ms against arrow-rs's 10.5. What decides that difference is not known.
 
 The other direction runs too, through the `rust` and `python` routes
-(cinch-bindings' docs/cross-language.md): `python3 infra/stage3.py embed --patched` builds `cinch-arrow.cinch`
+(cinch-bindings' docs/cross-language.md): the `embed` step builds `cinch-arrow.cinch`
 at `--opt 2` as a wheel and installs it into a venv, and builds the Rust bench
 (`bench/embed-rust`) with cargo against the cinch-arrow crate, whose build script builds the
 static library; then it runs the Rust bench and the Python bench (`bench/embed-python.py`).
