@@ -713,10 +713,9 @@ int-slot rd i =
   let n = rd.count in
   if 0 <= i && i < n then (if slot-valid-at n rd.valid i then int-slot-at n rd.kind rd.vals i else 0) else 0
 
--- The proved reads above (`int-slot-at` and the rest) stay in this module: a
--- precondition that calls a view's length does not cross a module boundary on the
--- self-hosted compiler, which exports preconditions over built-in measures only. Other
--- modules read a view through the checked readers below, each `None` for a slot out of
+-- The proved reads above (`int-slot-at` and the rest) stay in this module: each proves its
+-- slot below the count it is given, and only its callers here are known to give the count,
+-- kind and width of the same view as the address. Other modules read a view through the checked readers below, each `None` for a slot out of
 -- range or null, and through kernels such as `sum-int-view`, whose loops prove each
 -- read here.
 

@@ -179,20 +179,21 @@ continuation a view of one array's slots (`IntSlots s`, `FloatSlots s`, `BoolSlo
   (`forall s. Option (IntSlots s) -> r`), so returning a view, or anything holding one,
   is refused ("the polymorphic type variable `s` would escape its `forall`"). Outside the
   continuation its addresses may be unmapped.
-- **Every read is in range.** `int-slot-at`, `float-bits-at`, `bool-slot-at`,
-  `str-start-at` and the rest take `(0 <= i, i < int-slots-len rd)` and so on as
-  preconditions, discharged by an `if` at the call; a read without one is refused at
-  compile time. Positions are `I64`, so the proof costs no `Nat` arithmetic. These reads
-  stay in arrow/buf, with the loops that use them (`sum-int-view`): on Stage 3 a
-  precondition over a view's length cannot cross a module boundary (friction 15). Other
+- **Every read is below the count it is given.** `int-slot-at`, `float-bits-at`,
+  `bool-slot-at`, `str-start-at` and the rest take the view's count as `n` and
+  `(0 <= i, i < n)` as preconditions, discharged by an `if` at the call; a read without one
+  is refused at compile time. Positions are `I64`, so the proof costs no `Nat` arithmetic.
+  That `n`, the kind and the width are the same view's as the address is by reading, not
+  proved: upstream Cinch does not take a precondition over the view itself. So these reads
+  stay in arrow/buf, with the loops that use them (`sum-int-view`). Other
   modules read a view through checked readers, `int-slot-of`, `float-slot-of`,
   `bool-slot-of`, `str-slot-of` and `str-byte-of`, each `None` out of range or null.
 - **A read at a chosen width is proved to be at the view's width.** `int-slot-kind-at`
-  takes `kd == int-slots-kind rd`, since a wider kind would read past the buffer the view
+  takes `kd == kind`, `kind` being the view's, since a wider kind would read past the buffer the view
   checked; a loop that carries the kind takes the same precondition, and the branch that
   picks the literal discharges it. The int8 branch passing the int64 kind is refused.
 - **A string's bytes are proved inside the data, not inside the string.** Offsets are
-  the file's data, so `str-byte-at` takes `j < str-data-len rd`: a malformed offset
+  the file's data, so `str-byte-at` takes `j < n`, `n` being the data's length: a malformed offset
   reads the wrong bytes of the buffer, never outside it.
 
 What is trusted, and checked by review and by gold: each `with-*-slots` constructor in
@@ -230,16 +231,12 @@ run.py package           # the PyPI project and the crate, installed and called
 run.py --sh '"$CINCH" check arrow/ipc.cinch'   # any command, in the shipped tree
 ```
 
-The runner's `CINCH` must be the seed with the Cinch Patch Series' compiler patches, and its
-Stage 3 patched as well. At Cinch `078988572`, Stage 3 builds cinch-arrow and passes its gold
-files with four of the series' patches:
-- 0003, so a precondition may call a function over quantified parameters: the buffer views'
-  contracts in `arrow/buf.cinch`;
-- 0009, so a guard reads a call as the precondition does;
-- 0013, so a wrapping step reads as exact in range: the bound of cinch-flatbuffers' `u32`
-  load;
-- 0002, for cinch-flatbuffers' reader, whose proof names the builder's `abs-of`, a unit
-  the library object already provides.
+The runner's `CINCH` must be the seed with the Cinch Patch Series' compiler patches.
+cinch-arrow's own modules build on Stage 3 at Cinch `dd48b4847` with no patches.
+cinch-flatbuffers 0.1.1, the release pinned here, needs two of the series' patches:
+- 0013, so a wrapping step reads as exact in range: the bound of its `u32` load;
+- 0002, for its reader, whose proof names the builder's `abs-of`, a unit the library object
+  already provides.
 
 A timing step's record is directional (Preliminary) unless it runs inside a timing window,
 when it may be reviewed. The compiler table in "Speed" is made by the maintainers' tooling,
