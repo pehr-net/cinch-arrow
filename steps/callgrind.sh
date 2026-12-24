@@ -5,7 +5,7 @@
 # `scan` mode (the same file mapped and its table read, no values touched). A width's count is
 # sum less scan over the slots, so mapping and reading the table are not counted. Prints one
 # `hotpath PATH UNIT CALLS IR` line per width, or `refused` with the build's first error when
-# this Stage 3 does not build bench.cinch. private-runner's infra/hotpaths.py reads the lines.
+# this Stage 3 does not build bench.cinch. A profiling script reads these lines.
 set -eo pipefail
 refused() {  # LOG: the build's first refusal, its place and the first clause of its reason
   local line
