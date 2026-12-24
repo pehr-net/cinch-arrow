@@ -15,8 +15,13 @@ arrow-testing checkout (data/arrow-ipc-stream/integration/<dir>/), it:
      VALIDATE reads it back, and SUMS checks the kernel on it: our writer
      keeps the JSON's values under null slots, which tests the masking.
   3. Cross-check, when pyarrow imports: pyarrow (Arrow C++) reads our file
-     and must find it equal to the gold file. This is the one step in which
-     another implementation judges what we wrote.
+     and must find it equal to the gold file. With --arrow-rs CHECK, arrow-rs
+     reads it too (conformance/arrow-rs, built on the VM), verifying its
+     FlatBuffers, and must find it equal; CHECK then has arrow-rs write the
+     same data and reports which pieces of metadata are byte-identical.
+  4. With --writer OLD, another build of the driver (an earlier release's)
+     writes the case's file from the JSON too, and this driver must read it
+     back equal to the JSON: a file an earlier writer made stays readable.
 
 The gold files' batches hold at most 20 rows, fewer than the 64 slots of one
 validity word, so they never reach the kernel's word loop. When pyarrow imports,
@@ -28,10 +33,11 @@ The driver exits 3 for a case using something the package does not support;
 such a case is reported as not covered, not as a failure. The runner exits 1
 when any case fails.
 
-Usage: run-gold.py ARROW_TESTING_DIR DRIVER [DIR ...]
+Usage: run-gold.py [--writer OLD] [--arrow-rs CHECK [--show]] ARROW_TESTING_DIR DRIVER [DIR ...]
   DIR defaults to every gold directory under the checkout.
 """
 
+import argparse
 import gzip
 import shutil
 import subprocess
@@ -63,7 +69,7 @@ def pyarrow_equal(ours, gold):
         return a.read_all().equals(b.read_all())
 
 
-def run_case(driver, gold_dir, case, work):
+def run_case(driver, gold_dir, case, work, writer=None, arrow_rs=None, show=False):
     """One case: ('pass' | 'not covered' | 'FAIL', detail)."""
     json_path = work / f"{gold_dir.name}_{case}.json"
     with gzip.open(gold_dir / f"generated_{case}.json.gz") as src, json_path.open("wb") as dst:
@@ -96,7 +102,22 @@ def run_case(driver, gold_dir, case, work):
     same = pyarrow_equal(ours, gold_arrow)
     if same is False:
         return "FAIL", "pyarrow reads our file as different from the gold file"
-    return "pass", "" if same else "(no pyarrow: cross-check skipped)"
+    notes = [] if same else ["(no pyarrow: cross-check skipped)"]
+    if arrow_rs:
+        done = subprocess.run([str(arrow_rs), str(ours), str(gold_arrow), *(["--show"] if show else [])],
+                              capture_output=True, text=True, check=False)
+        if done.returncode != 0:
+            return "FAIL", f"arrow-rs: {(done.stdout + done.stderr).strip()}"
+        notes.append(done.stdout.strip())
+    if writer:
+        older = work / f"{gold_dir.name}_{case}.older.arrow"
+        status, out = run(writer, "JSON_TO_ARROW", json_path, older)
+        if status != 0:
+            return "FAIL", f"--writer JSON_TO_ARROW: {out}"
+        status, out = run(driver, "VALIDATE", json_path, older)
+        if status != 0:
+            return "FAIL", f"--writer's file VALIDATE: {out}"
+    return "pass", "  ".join(notes)
 
 
 def kernel_words(driver, work):
@@ -129,11 +150,19 @@ def kernel_words(driver, work):
 
 
 def main():
-    if len(sys.argv) < 3:
-        sys.exit(__doc__)
-    root = Path(sys.argv[1]) / "data/arrow-ipc-stream/integration"
-    driver = Path(sys.argv[2]).resolve()
-    dirs = [root / d for d in sys.argv[3:]] or sorted(p for p in root.iterdir() if p.is_dir())
+    ap = argparse.ArgumentParser(usage=__doc__.split("Usage: ")[1].split("\n")[0])
+    ap.add_argument("--writer", type=Path, help="another driver build, whose files this one must read")
+    ap.add_argument("--arrow-rs", type=Path, help="conformance/arrow-rs's program")
+    ap.add_argument("--show", action="store_true", help="--arrow-rs prints each differing piece of metadata in hex")
+    ap.add_argument("testing", type=Path)
+    ap.add_argument("driver", type=Path)
+    ap.add_argument("dirs", nargs="*")
+    args = ap.parse_args()
+    root = args.testing / "data/arrow-ipc-stream/integration"
+    driver = args.driver.resolve()
+    writer = args.writer and args.writer.resolve()
+    arrow_rs = args.arrow_rs and args.arrow_rs.resolve()
+    dirs = [root / d for d in args.dirs] or sorted(p for p in root.iterdir() if p.is_dir())
     counts = {"pass": 0, "not covered": 0, "FAIL": 0}
     with tempfile.TemporaryDirectory(prefix="cinch-arrow-gold-") as tmp:
         for gold_dir in dirs:
@@ -141,7 +170,7 @@ def main():
             for case in cases:
                 if not (gold_dir / f"generated_{case}.arrow_file").exists():
                     continue
-                verdict, detail = run_case(driver, gold_dir, case, Path(tmp))
+                verdict, detail = run_case(driver, gold_dir, case, Path(tmp), writer, arrow_rs, args.show)
                 counts[verdict] += 1
                 print(f"{verdict:12} {gold_dir.name}/{case}  {detail}".rstrip())
         words = kernel_words(driver, Path(tmp))

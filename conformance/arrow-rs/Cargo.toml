@@ -1,0 +1,23 @@
+# arrow-rs's judgement of a file cinch-arrow wrote (conformance/run-gold.py, --arrow-rs): arrow-rs
+# reads it, verifying its FlatBuffers as it does every file, and must find it equal to the gold
+# file; then arrow-rs writes the same data, and each piece of metadata (the schema message, each
+# dictionary and record batch message, the footer) is compared byte for byte with ours.
+# Built on the VM only, as every crate here is.
+[package]
+name = "cinch-arrow-arrow-rs-check"
+version = "0.1.0"
+edition = "2024"
+publish = false
+
+# Standalone: this crate is not part of any enclosing workspace.
+[workspace]
+
+[dependencies]
+# Apache-2.0. arrow-rs at the release competitors/ pins. Default features off: no IPC
+# compression, whose codecs would bring C; the gold files this reads are uncompressed.
+arrow-array = { version = "60.2.0", default-features = false }
+arrow-ipc = { version = "60.2.0", default-features = false }
+arrow-schema = { version = "60.2.0", default-features = false }
+
+[profile.release]
+panic = "abort"

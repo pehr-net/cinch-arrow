@@ -37,11 +37,16 @@
     "bench/embed-rust",
     "bench/publish-consumer"
    ]
+  },
+  "cinch-flatbuffers": {
+   "ship": [
+    "flatbuffers"
+   ]
   }
  },
  "steps": {
   "fetch": {
-   "help": "arrow-testing at its pin, and the crates codecs/, competitors/, routes/crates and bench/embed-rust lock, running none of them",
+   "help": "arrow-testing at its pin, and the crates codecs/, competitors/, routes/crates, bench/embed-rust and conformance/arrow-rs lock, running none of them",
    "sandbox": "fetch",
    "script": "steps/fetch.sh"
   },
@@ -61,7 +66,7 @@
    "script": "steps/test.sh"
   },
   "gold": {
-   "help": "arrow-testing's gold files through the integration driver built on the seed; argument: the optimisation level",
+   "help": "arrow-testing's gold files through the integration driver built on the seed; arguments: the optimisation level, then run-gold.py's (--arrow-rs, --writer PATH, --show)",
    "sandbox": "build",
    "script": "steps/gold.sh",
    "args": [

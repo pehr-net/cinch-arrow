@@ -46,7 +46,7 @@ Anything refused comes back as `Err (Unsupported ...)`, never as wrong data.
 | File | What it holds |
 | --- | --- |
 | `arrow/buf.cinch` | Error type and `Buf`: bounds-checked, read-only byte ranges over `Bytes` or mapped memory |
-| `arrow/flatbuf.cinch` | A FlatBuffers reader over `Buf` and a back-to-front builder |
+| `arrow/metadata.cinch` | Arrow's FlatBuffers tables (Schema.fbs, Message.fbs, File.fbs) as cinch-flatbuffers schema values; `footer-open` and `message-open` verify a private copy of a footer or message before anything reads it |
 | `arrow/mapped.cinch` | `map-file`: a file mapped read-only and private, through Linux syscalls, as a `Buf` that owns the mapping |
 | `arrow/array.cinch` | Types, each type's buffer layout, arrays, value accessors, dictionaries, builders, a column sum through `buf-sum-ints`, a kernel in `arrow/buf` that checks each buffer once and reads validity a byte at a time |
 | `arrow/endian.cinch` | `to-little`: an array read from a big-endian file rewritten little-endian, buffer by buffer according to its role |
@@ -61,7 +61,7 @@ Anything refused comes back as `Err (Unsupported ...)`, never as wrong data.
 | `compare.cinch`, `competitors/`, `bench/compare.py` | A Cinch program timing cinch-arrow against arrow-rs and pyarrow, reached through the `crates` and `pypi` routes and through `competitors/`' hand-written C ABI ([Speed](#speed)) |
 | `cinch-arrow.cinch` | cinch-arrow as a library other languages call: `sum`, exported as `cmp_cinch_arrow_sum` |
 | `Cargo.toml` | cinch-arrow as a Rust crate, the `rust` route: configuration only, naming the driver's build script and crate root |
-| `package.toml`, `docs/package-readme.md` | cinch-arrow as a Cinch package (its version and licence) and what PyPI and crates.io show for it; `cinch-project --make-pypi --make-cargo` reads both (cinch-bindings' project/README.md, "Publishing to PyPI and crates.io") |
+| `package.toml`, `docs/package-readme.md` | cinch-arrow as a Cinch package (its version, licence and its one dependency, cinch-flatbuffers, pinned to a release's commit) and what PyPI and crates.io show for it; `cinch-project --make-pypi --make-cargo` reads both (cinch-bindings' project/README.md, "Publishing to PyPI and crates.io") |
 
 ## Design choices
 
@@ -103,10 +103,28 @@ Anything refused comes back as `Err (Unsupported ...)`, never as wrong data.
   child, run ends that do not rise or do not cover the array, and a dictionary index
   outside its dictionary, so a malformed file fails at read time rather than showing up
   later as nulls.
-- **FlatBuffers by hand, for Arrow's tables only.** Cinch has no FlatBuffers package.
-  The builder works back to front as the reference builders do, and gives each table
-  field its own 8-byte slot. That costs a few padding bytes per table and keeps every
-  scalar naturally aligned, which strict readers check.
+- **FlatBuffers through cinch-flatbuffers, verified before use.** IPC metadata is read
+  and written with [cinch-flatbuffers](https://github.com/pehr-net/cinch-flatbuffers),
+  a general FlatBuffers runtime and the one dependency, declared in `package.toml` under
+  `[dependencies]` at a release's commit, which the maintainers' tooling ships (its README, "Depending on
+  another port"). Arrow's tables are
+  schema values in `arrow/metadata`, so no code is generated from Arrow's `.fbs` files.
+  Every footer, schema and message header is verified against its schema before a field
+  is read, at the Rust verifier's limits, as arrow-rs does with its `VerifierOptions`; a
+  refusal is `Err (Malformed ...)` naming the piece and the verifier's reason. The builder
+  writes the layout the reference builders write (each field its own width, defaults left
+  out, identical vtables shared), adding fields in arrow-rs's order.
+- **Metadata is verified on a private copy.** Each footer and message header is copied
+  into a `Bytes` of its own, verified there and read from there. A mapped file can be
+  changed by whatever else holds it open, so bytes verified in place could differ by the
+  time they are read; a copy cannot. Metadata is a few hundred bytes a message, and the
+  bodies, which hold the data, stay views into the file.
+- **Written bytes changed once, when the metadata moved to cinch-flatbuffers.** Until
+  then the builder gave every field an 8-byte slot, wrote each vtable at full width and
+  shared none, a layout cinch-flatbuffers does not reproduce. Files now carry the layout
+  every reference builder writes; the data in them is the same. Files written before
+  still read: `run-gold.py --writer` has the earlier driver write each case and this one
+  read it back.
 - **Views, not copies.** A `Buf` is a slice of `Bytes` or of mapped memory, and slicing
   shares storage, so each array's buffers point into the file. Only a `String` copies
   (`arr-utf8`); `arr-utf8-raw` returns the bytes as a view.
@@ -192,6 +210,8 @@ run.py codecs            # codecs/' tests and release build
 run.py check             # cinch check on every module, on the seed
 run.py test -- 2         # the round trip, built optimised
 run.py gold              # the gold files through the driver the seed builds
+run.py gold -- 2 --arrow-rs --writer PATH   # the same, optimised, judged by arrow-rs too,
+                         # and the files an earlier driver at PATH writes read back
 run.py gold-stage3       # the same through patched Stage 3
 run.py bench             # the timing run against pyarrow (a timing step)
 run.py compare           # Speed: the record into bench/results/ (a timing step)
@@ -199,6 +219,10 @@ run.py embed             # Rust and Python calling cinch-arrow (a timing step)
 run.py package           # the PyPI project and the crate, installed and called
 run.py --sh '"$CINCH" check arrow/ipc.cinch'   # any command, in the shipped tree
 ```
+
+The runner's `CINCH` must be the seed with the Cinch Patch Series' compiler patches, and its
+Stage 3 patched as well: the cinch-flatbuffers modules need the series' 0013, which lets a
+`u32` load's bound be proved, and the unpatched seed refuses them.
 
 A timing step's record is directional (Preliminary) unless it runs inside a timing window,
 when it may be reviewed. The compiler table in "Speed" is made by the maintainers' tooling,
@@ -257,7 +281,10 @@ command line.
 `conformance/run-gold.py` replays the gold half without archery, which has no Cinch
 tester. For each case it validates the gold file, round-trips the JSON through our own
 writer and reader, and, where pyarrow is installed, has Arrow C++ compare our file with
-the gold one, the one step in which another implementation judges what we wrote.
+the gold one. With `--arrow-rs` arrow-rs reads our file too, verifying its FlatBuffers,
+and must find it equal to the gold file; it then writes the same data itself, and each
+piece of metadata is compared byte for byte with ours (`conformance/arrow-rs`). With
+`--writer` another build of the driver writes each case as well and this one reads it.
 
 ```bash
 run.py gold
@@ -268,6 +295,18 @@ against arrow-testing at its pin. The VM has Ubuntu's `python3-pyarrow` (23.0.1,
 so every case also has Arrow C++ read the file our writer made and the gold file, and
 requires the two tables to be equal. All 91 pass that too. pyarrow's `Table.equals`
 leaves out schema and field metadata by default.
+
+arrow-rs (60.2.0, `conformance/arrow-rs`, built on the VM) reads all 91 of our files,
+verifying their FlatBuffers, and finds each equal to its gold file wherever it can read
+that gold file (this build reads neither big-endian nor compressed ones, so there pyarrow's
+judgement stands alone). Written by arrow-rs at our alignment, 8, the same data's metadata
+is byte-identical to ours in 77 of 91 cases, 475 of 513 pieces (2026-12-23, cincha). The
+rest differ for four reasons, each a writer's free choice: arrow-rs writes an empty timezone
+string for a timestamp without a zone (datetime), orders metadata keys by a hash map
+(custom_metadata, extension), and numbers and emits dictionaries its own way
+(nested_dictionary, shared_dict). arrow-rs's default alignment, 64, pads every message and
+buffer further. Each case written by the driver before the move to cinch-flatbuffers (main
+at 3857c9a) is read back equal by today's.
 
 All 91 cases pass: every case in 0.14.1 (9), 0.17.1 (1),
 1.0.0-littleendian (22), 1.0.0-bigendian (22), cpp-21.0.0 (32), 4.0.0-shareddict (1) and
