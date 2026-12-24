@@ -47,7 +47,7 @@
 -- stream format over a pipe, shared memory, the C data interface) is out of
 -- scope here.
 
-import arrow/array (add-dict, append, arr-binary, arr-children, arr-int, arr-offset, arr-range, arr-union, arr-valid, array-buffers, Arrays, arrays-list, ArraysCons, ArraysEnd, ArrowArray, ArrowType, attach, attach-all, Batch, child-fields, DayTime, Dense, dict-fields, DictChunks, DictEncoding, Dicts, each-slot, Field, Fields, fields-list, fields-of, FieldsCons, FieldsEnd, fixed-bytes, has-validity, id-lookup, IntervalUnit, is-view, layout, layout-type, max-depth, Meta, Micro, Milli, MonthDayNano, Nano, NoDict, offset-width, Part, plain-field, POffsets, PSizes, PValidity, PValues, Second, Sparse, Table, TBinary, TBinaryView, TBool, TDate, TDecimal, TDuration, TFixedBinary, TFixedList, TFloat, TimeUnit, TInt, TInterval, TLargeBinary, TLargeList, TLargeListView, TLargeUtf8, TList, TListView, TMap, TNull, too-deep, TRunEnd, TStruct, TTime, TTimestamp, TUnion, TUtf8, TUtf8View, UnionMode, with-children, YearMonth)
+import arrow/array (add-dict, append, arr-binary, arr-children, arr-int, arr-offset, arr-union, arr-valid, array-buffers, Arrays, arrays-list, ArraysCons, ArraysEnd, ArrowArray, ArrowType, attach, attach-all, Batch, child-fields, DayTime, Dense, dict-fields, DictChunks, DictEncoding, Dicts, each-slot, Field, Fields, fields-list, fields-of, FieldsCons, FieldsEnd, fixed-bytes, has-validity, id-lookup, IntervalUnit, is-view, layout, layout-type, max-depth, Meta, Micro, Milli, MonthDayNano, Nano, NoDict, offset-width, Part, plain-field, POffsets, PSizes, PValidity, PValues, Second, slot-range, Sparse, Table, TBinary, TBinaryView, TBool, TDate, TDecimal, TDuration, TFixedBinary, TFixedList, TFloat, TimeUnit, TInt, TInterval, TLargeBinary, TLargeList, TLargeListView, TLargeUtf8, TList, TListView, TMap, TNull, too-deep, TRunEnd, TStruct, TTime, TTimestamp, TUnion, TUtf8, TUtf8View, UnionMode, with-children, YearMonth)
 import arrow/buf (ArrowError, BadMagic, bitmap-bytes, Buf, buf-bytes, buf-equals, buf-len, buf-of, buf-slice, count-i64, fits, i64-text, le32, le64, Malformed, nat-of, pair-one, pair-two, rd-i32, rd-u32, Unsupported, zeros)
 import arrow/endian (to-little)
 import flatbuffers/build (Builder, builder-new, field-slot, start-table, end-table, slot-bool, slot-u8, slot-i16, slot-i32, slot-i64, slot-offset, create-string, create-vector-offsets, create-vector-structs, create-vector-scalars, finish, finished-data)
@@ -540,9 +540,9 @@ check-list-view a = do
   child <-? first-child a
   each-slot a.len (\i ->
     if not (arr-valid a i) then Ok ()
-      else case arr-range a i of
-        Some (start, stop) -> if 0 <= start && start <= stop && stop <= child.len then Ok () else bad "list view slot outside its child"
-        None -> bad "list view slot unreadable")
+      else case slot-range a i of
+        Ok (start, stop) -> if 0 <= start && start <= stop && stop <= child.len then Ok () else bad "list view slot outside its child"
+        Err _ -> bad "list view slot unreadable")
 
 -- | Each view of an out-of-line value names a variadic buffer and lies in it.
 check-views: ArrowArray -> Result ArrowError Unit

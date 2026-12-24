@@ -4,6 +4,7 @@
   "port.json",
   "steps",
   "main.cinch",
+  "malformed.cinch",
   "json-integration-test.cinch",
   "bench.cinch",
   "compare.cinch",
@@ -75,6 +76,16 @@
     "arrow/buf.cinch"
    ],
    "false": "proofs/false/read-no-fault"
+  },
+  "kernel/bounds": {
+   "claim": "every index and range arrow/array hands out from a file's data lies in the array it points into, tested where it is used: a list, list view, fixed-size list or map slot's range in its child (arr-range), a dictionary index in its chunk (arr-dict-slot), and a run in the values child (arr-run). Not proved, and in this key: the loads of the column kernels and slot views in arrow/buf (buf-sum-*, with-*-slots, lab-sum), which go by address after one test of the whole range; and a union slot in its child (arr-union), tested when the file is read",
+   "status": "partial",
+   "tested": "the kernels' and views' loads: each buffer's length once per call against an exact product, and gold's SUMS mode, which requires every column's kernel, view and slot reads to agree; a union slot: check-union, on every slot when the file is read",
+   "check": "proofs/read-check.cinch",
+   "proved": [
+    "arrow/array.cinch"
+   ],
+   "false": "proofs/false/index-bounds"
   }
  },
  "steps": {
@@ -97,6 +108,11 @@
    "help": "cinch run main.cinch on the seed, the round trip; argument: the optimisation level",
    "sandbox": "build",
    "script": "steps/test.sh"
+  },
+  "malformed": {
+   "help": "cinch run malformed.cinch on the seed: malformed files, each refused for its reason, one through a mapping (writes nothing back)",
+   "sandbox": "build",
+   "script": "steps/malformed.sh"
   },
   "gold": {
    "help": "arrow-testing's gold files through the integration driver built on the seed; arguments: the optimisation level, then run-gold.py's (--arrow-rs, --writer PATH, --show)",

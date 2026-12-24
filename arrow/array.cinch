@@ -53,7 +53,7 @@ export Batch (..), Table (..)
 export field, fields-list, fields-of, arrays-list, arrays-of, arr-children, child-fields, append
 export layout, layout-type, has-validity, offset-width, fixed-bytes, is-view, int-width, part-buf, array-buffers
 export arr-valid, arr-int, arr-float, arr-bool, arr-fixed, arr-utf8, arr-utf8-raw, arr-binary
-export arr-offset, arr-range, arr-union, arr-run, arr-dict-slot, union-position
+export arr-offset, arr-range, slot-range, arr-union, arr-run, arr-dict-slot, union-position
 export f64-to-half
 export arr-from-ints, arr-from-bools, arr-from-strings, arr-build, bitmap
 export table-column, table-rows, column-sum, column-sum-slots, column-sum-reader, with-int-array
@@ -435,16 +435,40 @@ view-range a i = do
   size <-? view-size a i
   Ok (start, wrapping-add-i64 start size)
 
+-- | Slot `j` of an array of `n`, and slots `s` to `e` of one: every index and range an
+-- accessor hands out from a file's data goes through one of these, so the test beside it
+-- is proved to cover it. The data is tested where it is used, since a mapped file can
+-- change after `check-array` read it.
+slot-within: (0 <= j, j < n) => (n: I64) -> (j: I64) -> I64
+slot-within n j = j
+
+range-within: (0 <= s, s <= e, e <= n) => (n: I64) -> (s: I64) -> (e: I64) -> (I64, I64)
+range-within n s e = (s, e)
+
+-- | A range as `slot-range` read it, when it lies in `a`'s first child.
+in-first-child: ArrowArray -> (I64, I64) -> Option (I64, I64)
+in-first-child a r =
+  let n = (case a.children of
+    ArraysCons c _ -> c.len
+    ArraysEnd -> 0) in
+  let (s, e) = r in
+  if 0 <= s && s <= e && e <= n then Some (range-within n s e) else None
+
+child-range: ArrowArray -> I64 -> Option (I64, I64)
+child-range a i = case present a i (slot-range a i) of
+  Some r -> in-first-child a r
+  None -> None
+
 -- | The child range of slot `i` of a list, large list, list view, fixed-size
--- list or map; `None` for a null slot or another type.
+-- list or map; `None` for a null slot, a range outside the child or another type.
 arr-range: ArrowArray -> I64 -> Option (I64, I64)
 arr-range a i = case a.kind of
-  TList _ -> present a i (slot-range a i)
-  TLargeList _ -> present a i (slot-range a i)
-  TListView _ -> present a i (slot-range a i)
-  TLargeListView _ -> present a i (slot-range a i)
-  TFixedList _ _ -> present a i (slot-range a i)
-  TMap _ _ -> present a i (slot-range a i)
+  TList _ -> child-range a i
+  TLargeList _ -> child-range a i
+  TListView _ -> child-range a i
+  TLargeListView _ -> child-range a i
+  TFixedList _ _ -> child-range a i
+  TMap _ _ -> child-range a i
   _ -> None
 
 -- | Variadic buffer `k`.
@@ -549,18 +573,26 @@ run-search ends i lo hi fuel =
         Some e -> if i < e then run-search ends i lo mid (fuel - 1) else run-search ends i (wrapping-add-i64 mid 1) hi (fuel - 1)
 
 -- | Slot `i` of a run-end-encoded array as the index of its run, which is
--- the slot of the values child holding it.
+-- the slot of the values child holding it; `None` when that child has no such slot.
 arr-run: ArrowArray -> I64 -> Option I64
 arr-run a i = case (a.kind, arr-children a) of
-  (TRunEnd _ _, Cons ends _) ->
-    if i < 0 || a.len <= i then None else run-search ends i 0 ends.len 64
+  (TRunEnd _ _, Cons ends (Cons vals _)) ->
+    if i < 0 || a.len <= i then None else run-value vals.len (run-search ends i 0 ends.len 64)
   _ -> None
+
+-- | Run `r` as a slot of a values child of `n`.
+run-value: I64 -> Option I64 -> Option I64
+run-value n r = case r of
+  Some k -> if 0 <= k && k < n then Some (slot-within n k) else None
+  None -> None
 
 -- | Entry `k` of a dictionary held as chunks.
 chunk-slot: Arrays -> I64 -> Option (ArrowArray, I64)
 chunk-slot cs k = case cs of
   ArraysEnd -> None
-  ArraysCons c rest -> if k < c.len then Some (c, k) else chunk-slot rest (wrapping-sub-i64 k c.len)
+  ArraysCons c rest ->
+    let n = c.len in
+    if 0 <= k && k < n then Some (c, slot-within n k) else chunk-slot rest (wrapping-sub-i64 k n)
 
 -- | Slot `i` of a dictionary-encoded array as the dictionary chunk and slot
 -- holding its value; `None` for a null slot or a bad index.

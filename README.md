@@ -56,6 +56,7 @@ Anything refused comes back as `Err (Unsupported ...)`, never as wrong data.
 | `arrow/compress.cinch` | `ipc-read-buf-compressed`: a scan's LZ4 and Zstandard buffers decoded through the codecs library, the one module with foreign code |
 | `codecs/` | The codecs library, Rust: one C-ABI function, `cinch_arrow_decompress`, over lz4_flex and ruzstd |
 | `arrow/integration.cinch` | Arrow's JSON integration format read into a `Table`, and `table-diff`, the comparison Arrow's validators make |
+| `malformed.cinch` | Malformed files, each refused when read for its own reason, one of them mapped |
 | `main.cinch` | Round trip: write, read, write again, compare bytes and values; then save `roundtrip.arrow`, map it and check it in place |
 | `json-integration-test.cinch` | The driver Arrow's integration runner calls: `--mode=JSON_TO_ARROW` and `--mode=VALIDATE` |
 | `conformance/run-gold.py` | Runs the driver over every gold file and stream in an arrow-testing checkout and reports pass, not covered or fail |
@@ -99,12 +100,16 @@ Anything refused comes back as `Err (Unsupported ...)`, never as wrong data.
 - **The in-memory form is the IPC form.** An `Array` holds its validity bitmap, offsets
   and values exactly as Arrow lays them out, so writing is serialising buffers, not
   converting. An empty validity buffer means no nulls, as the format allows.
-- **Every read is checked.** Each byte access proves its bounds or returns `Err`. A
+- **Every read is checked.** Each byte the reader loads carries a proved bound, and a read
+  outside its buffer returns `Err` (`proofs` in `port.json` states what is proved and what
+  is trusted; the column kernels below load by address after one check). A length from the
+  file is multiplied exactly, so one whose size passes 2^63 is too long rather than small. A
   reader also refuses any buffer too short for its array's length, offsets that fall
   or overrun, a view outside its data buffer, a list view or union slot outside its
   child, run ends that do not rise or do not cover the array, and a dictionary index
   outside its dictionary, so a malformed file fails at read time rather than showing up
-  later as nulls.
+  later as nulls. `malformed.cinch` holds a file for each. Accessors test an index or range
+  again where they use it, since a mapped file can change after it was read.
 - **FlatBuffers through cinch-flatbuffers, verified before use.** IPC metadata is read
   and written with [cinch-flatbuffers](https://github.com/pehr-net/cinch-flatbuffers),
   a general FlatBuffers runtime and the one dependency, declared in `package.toml` under
@@ -133,7 +138,8 @@ Anything refused comes back as `Err (Unsupported ...)`, never as wrong data.
 - **Mapped memory through three trusted loads.** Cinch's mmap call returns an address
   that no `Bytes` can wrap, so `arrow/buf` reads mapped memory with three `unsafe` inline
   LLVM prims (a byte, a 32-bit and a 64-bit little-endian load). They check nothing;
-  every caller has already checked the slice's bounds. The compiler records each as a
+  the reader reaches them through a `Window`, whose loads take their bound as a
+  precondition, and the column kernels check the whole range first. The compiler records each as a
   trust assumption in the build manifest, and `cinch verify-prims --audit-unsafe` audits
   them. The standard library's own `raw-load-*` prims do the same loads but carry the
   `[MVar]` effect, because they serve shared memory that changes; a private read-only
@@ -210,6 +216,8 @@ run.py --list            # the steps
 run.py fetch             # arrow-testing at its pin and every lockfile's crates, once, for offline builds
 run.py codecs            # codecs/' tests and release build
 run.py check             # cinch check on every module, on the seed
+run.py malformed         # malformed files, each refused for its reason
+run.py prove             # the claims in port.json: checks built, false programs refused
 run.py test -- 2         # the round trip, built optimised
 run.py gold              # the gold files through the driver the seed builds
 run.py gold -- 2 --arrow-rs --writer PATH   # the same, optimised, judged by arrow-rs too,
