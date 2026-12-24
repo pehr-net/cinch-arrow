@@ -87,7 +87,7 @@ An executable built at `--opt-level 2` links the standard library as a prebuilt 
 artifact, an object LLVM cannot see into. Everything the program uses from it is a call: a
 `prim` such as `wrapping-add-i64`, a function wrapping one prim such as
 `wrapping-u8-to-u16`, an instance method such as `Ord_I64.<=`, and a function that returns a
-value, such as `checked-nat-from-i64`'s `Option`, boxes it on the heap. The compiler can
+value, such as `nat/checked-from-i64`'s `Option`, boxes it on the heap. The compiler can
 instead lower the standard-library units a program reaches along with it (the closed build
 prunes to those), which `CINCH_BASE_ARTIFACT=0` already does; `upstream/compiler/0006-*`
 does it by default at `--opt-level 2` and above. That build is also quicker: the column

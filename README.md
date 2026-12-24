@@ -156,7 +156,7 @@ Anything refused comes back as `Err (Unsupported ...)`, never as wrong data.
   the length the buffer's prefix states, and fails on any other length. It is built
   with `panic = "abort"`, since an unwind cannot cross into Cinch.
 - **The reclaimer issues its own syscall.** A `Managed` reclaimer has the empty effect
-  row, so it cannot call the standard library's `[IO]` `sys-munmap`. `arrow/mapped`
+  row, so it cannot call the standard library's `[IO]` `linux/munmap`. `arrow/mapped`
   declares the munmap syscall as its own `unsafe` prim, as the standard library's
   `linux-munmap` and the `terminal-ui` package do. Freeing a mapping nothing can reach
   is invisible to the program, as freeing a heap block is.
