@@ -1,0 +1,110 @@
+{
+ "port": "cinch-arrow",
+ "ship": [
+  "port.json",
+  "steps",
+  "main.cinch",
+  "json-integration-test.cinch",
+  "bench.cinch",
+  "compare.cinch",
+  "cinch-arrow.cinch",
+  "arrow",
+  "codecs/Cargo.toml",
+  "codecs/Cargo.lock",
+  "codecs/src",
+  "competitors/Cargo.toml",
+  "competitors/Cargo.lock",
+  "competitors/src",
+  "conformance",
+  "bench/compare.py",
+  "bench/compilers.py",
+  "bench/run-bench.py",
+  "bench/record.py",
+  "Cargo.toml",
+  "package.toml",
+  "upstream.json",
+  "LICENSE",
+  "NOTICE",
+  "docs/package-readme.md"
+ ],
+ "sources": {
+  "cinch-bindings": {
+   "ship": [
+    "project",
+    "routes",
+    "bench/embed.py",
+    "bench/embed-python.py",
+    "bench/embed-rust",
+    "bench/publish-consumer"
+   ]
+  }
+ },
+ "steps": {
+  "fetch": {
+   "help": "arrow-testing at its pin, and the crates codecs/, competitors/, routes/crates and bench/embed-rust lock, running none of them",
+   "sandbox": "fetch",
+   "script": "steps/fetch.sh"
+  },
+  "codecs": {
+   "help": "codecs/' tests and release build, offline",
+   "sandbox": "build",
+   "script": "steps/codecs.sh"
+  },
+  "check": {
+   "help": "cinch check on the programs that import every module, on the seed",
+   "sandbox": "build",
+   "script": "steps/check.sh"
+  },
+  "test": {
+   "help": "cinch run main.cinch on the seed, the round trip; argument: the optimisation level",
+   "sandbox": "build",
+   "script": "steps/test.sh"
+  },
+  "gold": {
+   "help": "arrow-testing's gold files through the integration driver built on the seed; argument: the optimisation level",
+   "sandbox": "build",
+   "script": "steps/gold.sh",
+   "args": [
+    "seed"
+   ]
+  },
+  "gold-stage3": {
+   "help": "the gold files through the driver built by Stage 3 at --opt 2",
+   "sandbox": "build",
+   "script": "steps/gold.sh",
+   "args": [
+    "stage3"
+   ]
+  },
+  "bench": {
+   "help": "the timing run against pyarrow on the seed, about two minutes; argument: the optimisation level (2)",
+   "sandbox": "build",
+   "script": "steps/bench.sh",
+   "timing": true
+  },
+  "compare": {
+   "help": "cinch-arrow against arrow-rs and pyarrow in one Stage 3 process; the record into bench/results/; arguments go to bench/compare.py (--launches N, --rounds N)",
+   "sandbox": "build",
+   "script": "steps/compare.sh",
+   "timing": true,
+   "bring_back": [
+    {
+     "from": "record.json",
+     "to": "bench/results/",
+     "as": "record"
+    }
+   ]
+  },
+  "embed": {
+   "help": "Rust and Python calling cinch-arrow as a library, each timed against its own library",
+   "sandbox": "build",
+   "script": "steps/embed.sh",
+   "timing": true
+  },
+  "package": {
+   "help": "cinch-arrow as a PyPI project and a crate, each installed and called offline",
+   "sandbox": "build",
+   "script": "steps/package.sh"
+  }
+ }
+}
