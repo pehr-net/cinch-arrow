@@ -23,10 +23,10 @@
 
 import arrow/array
 import arrow/buf
-import data/bytes
+import data/bytes as bytes
 import data/bytes-builder
 import data/core
-import data/list
+import data/list as list
 import data/machine
 
 export to-little

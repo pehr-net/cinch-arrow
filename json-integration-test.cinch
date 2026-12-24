@@ -34,18 +34,18 @@ import arrow/integration
 import arrow/ipc
 import arrow/mapped
 import data/bool
-import data/bytes
+import data/bytes as bytes
 import data/core
 import data/float (f64-bits)
 import data/json
-import data/list
+import data/list as list
 import data/nat
 import data/option
 import data/path
-import data/result
-import data/string
+import data/result as result
+import data/string as string
 import effect/fs
-import effect/process
+import effect/process as process
 import text/json (parse-json)
 import text/parse (Outcome, Parsed, Failed)
 
@@ -93,7 +93,7 @@ fail-with e = do
 
 read-json: String -> [IO] Result ArrowError Table
 read-json path = do
-  raw <- fs/read (from-string path)
+  raw <- fs/read (path/from-string path)
   case raw of
     Err _ -> Err (Malformed (string/concat "cannot read " path))
     Ok src -> case parse-json path src of
@@ -106,7 +106,7 @@ json-to-arrow a = do
   case read of
     Err e -> fail-with e
     Ok t -> do
-      written <- fs/write (from-string a.arrow) (ipc-write t)
+      written <- fs/write (path/from-string a.arrow) (ipc-write t)
       case written of
         Err _ -> fail-with (Malformed (string/concat "cannot write " a.arrow))
         Ok _ -> 0
@@ -126,7 +126,7 @@ validate a = do
   case expected of
     Err e -> fail-with e
     Ok want -> do
-      mapped <- map-file (from-string a.arrow)
+      mapped <- map-file (path/from-string a.arrow)
       case mapped of
         Err e -> fail-with e
         Ok file -> do
@@ -218,7 +218,7 @@ sums-differ t k at =
 
 sums: Args -> [IO] Int
 sums a = do
-  mapped <- map-file (from-string a.arrow)
+  mapped <- map-file (path/from-string a.arrow)
   case mapped of
     Err e -> fail-with e
     Ok file -> do

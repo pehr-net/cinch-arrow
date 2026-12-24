@@ -25,15 +25,15 @@ import arrow/array
 import arrow/buf (nat-of)
 import arrow/ipc
 import arrow/mapped
-import data/bytes
+import data/bytes as bytes
 import data/bytes-builder
 import data/core
-import data/list
+import data/list as list
 import data/machine
 import data/nat
 import data/path
 import data/result
-import data/string
+import data/string as string
 
 failed: I64
 failed = wrapping-sub-i64 (wrapping-sub-i64 0 9223372036854775807) 1
@@ -73,7 +73,7 @@ sum-columns f t k acc =
 -- | compare.cinch's `cinch-sum`: map, read in place, `column-sum` each column.
 sum-file: String -> [IO] I64
 sum-file path = do
-  mapped <- map-file (from-string path)
+  mapped <- map-file (path/from-string path)
   case mapped of
     Err _ -> failed
     Ok file -> case ipc-read-buf file of

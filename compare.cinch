@@ -34,8 +34,8 @@ import data/list
 import data/machine
 import data/nat
 import data/path
-import data/result
-import data/string
+import data/result as result
+import data/string as string
 import effect/process
 import route/held
 
@@ -80,7 +80,7 @@ sum-columns f t k acc =
 
 cinch-sum: String -> [IO] I64
 cinch-sum path = do
-  mapped <- map-file (from-string path)
+  mapped <- map-file (path/from-string path)
   case mapped of
     Err _ -> failed-i64
     Ok file -> case ipc-read-buf file of

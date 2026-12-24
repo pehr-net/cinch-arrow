@@ -35,8 +35,8 @@ import data/core
 import data/list
 import data/machine
 import data/nat
-import data/result
-import data/string
+import data/result as result
+import data/string as string
 
 export decode-scan, ipc-read-compressed, ipc-read-buf-compressed
 

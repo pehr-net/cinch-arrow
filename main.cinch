@@ -23,13 +23,13 @@ import data/bool
 import data/core
 import data/list
 import data/machine
-import data/option
+import data/option as option
 import data/path
-import data/result
-import data/string
+import data/result as result
+import data/string as string
 import effect/file
 import flatbuffers/build (store-scalar, load-scalar, copy-bytes)
-import data/bytes
+import data/bytes as bytes
 
 sample: Unit -> Table
 sample _ =
@@ -64,7 +64,7 @@ round-trip-code =
 
 save: Bytes -> [IO] Int
 save bytes = do
-  opened <- file/create (from-string "roundtrip.arrow")
+  opened <- file/create (path/from-string "roundtrip.arrow")
   case opened of
     Err _ -> 10
     Ok f -> do
@@ -85,7 +85,7 @@ check-mapped expected r = case r of
 -- mapping holds it open; it is unmapped when the table is dropped.
 mapped-code: Bytes -> [IO] Int
 mapped-code expected = do
-  mapped <- map-file (from-string "roundtrip.arrow")
+  mapped <- map-file (path/from-string "roundtrip.arrow")
   case mapped of
     Err _ -> 4
     Ok file -> check-mapped expected (ipc-read-buf file)

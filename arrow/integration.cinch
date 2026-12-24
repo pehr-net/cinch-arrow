@@ -47,19 +47,19 @@
 import arrow/array
 import arrow/buf
 import data/bool
-import data/bytes
+import data/bytes as bytes
 import data/bytes/build
 import data/bytes-builder
 import data/core
 import data/int
 import data/json
-import data/list
+import data/list as list
 import data/machine
-import data/nat
-import data/option
-import data/result
-import data/string
-import text/hex
+import data/nat as nat
+import data/option as option
+import data/result as result
+import data/string as string
+import text/hex as hex
 import text/strconv
 
 export json-table, table-diff

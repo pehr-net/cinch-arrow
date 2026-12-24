@@ -21,9 +21,9 @@ import data/core
 import data/machine
 import data/nat
 import data/path
-import data/result
-import data/string
-import foreign/managed
+import data/result as result
+import data/string as string
+import foreign/managed as managed
 import prim/sys/io/linux
 
 export map-file

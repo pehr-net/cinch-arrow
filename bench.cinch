@@ -25,10 +25,10 @@ import arrow/mapped
 import data/core
 import data/list
 import data/nat
-import data/option
+import data/option as option
 import data/path
-import data/result
-import data/string
+import data/result as result
+import data/string as string
 import effect/process
 
 say: String -> [IO] Unit
@@ -92,6 +92,6 @@ main = do
     Ok (Cons mode (Cons path Nil)) ->
       if mode == "start" then 0
         else do
-          mapped <- map-file (from-string path)
+          mapped <- map-file (path/from-string path)
           report mode mapped
     _ -> 64

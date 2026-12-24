@@ -34,17 +34,17 @@
 -- bounds.
 
 import arrow/buf
-import data/bytes
+import data/bytes as bytes
 import data/bytes/build
 import data/bytes-builder
 import data/bool
 import data/core
-import data/list
+import data/list as list
 import data/machine
 import data/nat
-import data/option
-import data/result
-import data/string
+import data/option as option
+import data/result as result
+import data/string as string
 
 export TimeUnit (..), IntervalUnit (..), UnionMode (..), Meta (..), DictEncoding (..)
 export ArrowType (..), Field (..), Fields (..), ArrowArray (..), Arrays (..), DictRef (..), Part (..)
