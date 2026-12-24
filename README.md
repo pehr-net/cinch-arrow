@@ -353,21 +353,14 @@ this one are earlier, dated runs.
 
 Each round is a faint dot and each median a large one with its 95% interval; the axis is logarithmic.
 
-| case: what it times | cinch-arrow, median ms per call | arrow-rs, median ms per call | pyarrow, median ms per call | arrow-rs-shim, median ms per call | pyarrow-shim, median ms per call |
-|---|---|---|---|---|---|
-| sum every int64 column of the file, read in place (sum/int64) | 10.9 | 17.3 | 18.1 | 17.0 | 18.0 |
-| sum every int8 column of the file, read in place (sum/int8) | 5.17 | 16.1 | 19.0 | 16.0 | 18.8 |
-| sum every uint16 column of the file, read in place (sum/uint16) | 5.28 | 17.2 | 12.3 | 16.8 | 12.3 |
-| sum every int32 column of the file, read in place (sum/int32) | 7.74 | 20.4 | 15.7 | 19.8 | 15.6 |
+**read and sum an Arrow IPC file, 4 columns of 7,999,992 rows, a tenth null, `arrow/compare/2026-12-23T1640-chatg`: time per call in milliseconds, and Cinch's time over each other's.** Cinch is faster than arrow-rs in 4 of 4 cases; faster than pyarrow in 4 of 4 cases; faster than arrow-rs-shim in 4 of 4 cases; faster than pyarrow-shim in 4 of 4 cases. A time is the median of 10 launches' medians, each over 20 rounds; a ratio is each launch's median of its rounds paired, then the median over launches, and below 1 Cinch is faster.
 
-Cinch's time over each other implementation's, each launch's median of its rounds paired, then the median over launches; below 1, Cinch is faster:
-
-| case: what it times | Cinch / arrow-rs, time ratio, lower is faster | Cinch / pyarrow, time ratio, lower is faster | Cinch / arrow-rs-shim, time ratio, lower is faster | Cinch / pyarrow-shim, time ratio, lower is faster |
-|---|---|---|---|---|
-| sum every int64 column of the file, read in place (sum/int64) | 0.638 | 0.605 | 0.644 | 0.608 |
-| sum every int8 column of the file, read in place (sum/int8) | 0.321 | 0.268 | 0.321 | 0.272 |
-| sum every uint16 column of the file, read in place (sum/uint16) | 0.306 | 0.429 | 0.312 | 0.430 |
-| sum every int32 column of the file, read in place (sum/int32) | 0.378 | 0.493 | 0.387 | 0.493 |
+| case: what it times | cinch-arrow, ms per call | arrow-rs, ms per call | Cinch / arrow-rs, time ratio, below 1 = Cinch faster | pyarrow, ms per call | Cinch / pyarrow, time ratio, below 1 = Cinch faster | arrow-rs-shim, ms per call | Cinch / arrow-rs-shim, time ratio, below 1 = Cinch faster | pyarrow-shim, ms per call | Cinch / pyarrow-shim, time ratio, below 1 = Cinch faster |
+|---|---|---|---|---|---|---|---|---|---|
+| sum every int64 column of the file, read in place (sum/int64) | 10.9 | 17.3 | 0.638 | 18.1 | 0.605 | 17.0 | 0.644 | 18.0 | 0.608 |
+| sum every int8 column of the file, read in place (sum/int8) | 5.17 | 16.1 | 0.321 | 19.0 | 0.268 | 16.0 | 0.321 | 18.8 | 0.272 |
+| sum every uint16 column of the file, read in place (sum/uint16) | 5.28 | 17.2 | 0.306 | 12.3 | 0.429 | 16.8 | 0.312 | 12.3 | 0.430 |
+| sum every int32 column of the file, read in place (sum/int32) | 7.74 | 20.4 | 0.378 | 15.7 | 0.493 | 19.8 | 0.387 | 15.6 | 0.493 |
 
 Every difference is significant at p < 0.05 (Wilcoxon's signed-rank test on the paired ratios, and the 95% interval lies beyond 1 by more than 5%, the spread between separate runs).
 <!-- portbench:end -->
@@ -404,15 +397,18 @@ unchanged, so the difference is the machine's (other work held a load of 1.2 her
 
 The table above has cinch-arrow's kernel as main had it at `e5cec2255`. With the kernel
 of branch `arrow-speed/work`, the same run on `arrow-speed/work` at `79ca255` (2026-12-22, cincha, load about 2 from
-other sessions), alternating with runs of the earlier kernel in the same build, two each;
-ms, routes for arrow-rs and pyarrow, cinch-arrow's earlier kernel in brackets:
+other sessions), alternating with runs of the earlier kernel in the same build, two each,
+arrow-rs and pyarrow through the routes:
 
-| file | cinch-arrow | arrow-rs | pyarrow |
-|---|---|---|---|
-| int64 | 10.0 to 10.8 (12.0 to 12.1) | 10.2 to 11.1 | 13.1 to 14.2 |
-| int8 | 4.6 to 4.9 (9.9 to 10.0) | 15.6 to 16.3 | 22.2 to 23.3 |
-| uint16 | 6.4 to 6.7 (8.8 to 9.1) | 13.7 to 14.5 | 13.2 to 13.6 |
-| int32 | 10.4 to 10.9 (10.5 to 11.0) | 14.6 to 16.1 | 13.9 to 15.1 |
+**Sum of every column of a file, cinch-arrow's kernel against its earlier one, `arrow-speed/work`
+at `79ca255`, 2026-12-22 on cincha: ms per call, the lowest and highest of the runs.**
+
+| file | cinch-arrow, low ms | cinch-arrow, high ms | earlier kernel, low ms | earlier kernel, high ms | arrow-rs, low ms | arrow-rs, high ms | pyarrow, low ms | pyarrow, high ms |
+|---|---|---|---|---|---|---|---|---|
+| int64 | 10.0 | 10.8 | 12.0 | 12.1 | 10.2 | 11.1 | 13.1 | 14.2 |
+| int8 | 4.6 | 4.9 | 9.9 | 10.0 | 15.6 | 16.3 | 22.2 | 23.3 |
+| uint16 | 6.4 | 6.7 | 8.8 | 9.1 | 13.7 | 14.5 | 13.2 | 13.6 |
+| int32 | 10.4 | 10.9 | 10.5 | 11.0 | 14.6 | 16.1 | 13.9 | 15.1 |
 
 On int64 cinch-arrow and arrow-rs now take the same time, within 3% either way, where
 arrow-rs was 13% faster; with the mapping warm, cinch-arrow's kernel alone is 5% faster
@@ -435,14 +431,18 @@ A Rust caller writes `cinch_arrow::sum(path)` and a Python one `cinch_arrow.sum(
 nothing typed by hand. Each times cinch-arrow against its own library in its own process, on
 its monotonic clock, with the same files, rounds and warm-up as above, and every caller must
 get the same sum (main `e5cec2255` patched, 2026-12-22, cincha shared with another session's
-builds, load 3 to 4 on 8 cores; ms, the ratio to cinch-arrow in the same process in brackets):
+builds, load 3 to 4 on 8 cores):
 
-| file | from Rust: cinch-arrow | arrow-rs | from Python: cinch-arrow | pyarrow |
-|---|---|---|---|---|
-| int64 | 11.7 | 10.3 (0.88) | 12.5 | 13.5 (1.08) |
-| int8 | 9.6 | 14.7 (1.53) | 9.9 | 21.2 (2.15) |
-| uint16 | 8.6 | 14.0 (1.64) | 8.7 | 12.5 (1.43) |
-| int32 | 10.4 | 14.8 (1.42) | 10.6 | 13.7 (1.30) |
+**Sum of every column of a file, called from Rust and from Python, main `e5cec2255` patched,
+2026-12-22 on cincha: ms per call, and cinch-arrow's time over the library's in the same
+process.**
+
+| file | from Rust: cinch-arrow, ms per call | from Rust: arrow-rs, ms per call | Cinch / arrow-rs, time ratio, below 1 = Cinch faster | from Python: cinch-arrow, ms per call | from Python: pyarrow, ms per call | Cinch / pyarrow, time ratio, below 1 = Cinch faster |
+|---|---|---|---|---|---|---|
+| int64 | 11.7 | 10.3 | 1.14 | 12.5 | 13.5 | 0.93 |
+| int8 | 9.6 | 14.7 | 0.65 | 9.9 | 21.2 | 0.47 |
+| uint16 | 8.6 | 14.0 | 0.61 | 8.7 | 12.5 | 0.70 |
+| int32 | 10.4 | 14.8 | 0.70 | 10.6 | 13.7 | 0.77 |
 
 The absolute times are about 10% above the Cinch-side table's, as are arrow-rs's and
 pyarrow's in the same runs, which is the shared VM; the ratios match it, and a Cinch-side
@@ -451,15 +451,18 @@ cinch-arrow. So the library boundary costs nothing measurable on a 10 ms call, a
 does the copy of the standard library object a library links without tail-call twins
 (cinch-bindings' project/README.md, "Library mode"). All agree on every sum.
 
-With the kernel of `arrow-speed/work` (`79ca255`, cincha, load about 2; one run; ms, the
-ratio to cinch-arrow in brackets):
+With the kernel of `arrow-speed/work` (cincha, load about 2; one run):
 
-| file | from Rust: cinch-arrow | arrow-rs | from Python: cinch-arrow | pyarrow |
-|---|---|---|---|---|
-| int64 | 10.5 | 12.4 (1.18) | 11.9 | 16.8 (1.42) |
-| int8 | 5.0 | 16.9 (3.38) | 5.2 | 23.0 (4.43) |
-| uint16 | 6.5 | 15.2 (2.32) | 7.0 | 14.0 (2.00) |
-| int32 | 10.7 | 16.2 (1.52) | 10.8 | 14.5 (1.34) |
+**Sum of every column of a file, called from Rust and from Python, `arrow-speed/work` at
+`79ca255`, 2026-12-22 on cincha: ms per call, and cinch-arrow's time over the library's in the
+same process.**
+
+| file | from Rust: cinch-arrow, ms per call | from Rust: arrow-rs, ms per call | Cinch / arrow-rs, time ratio, below 1 = Cinch faster | from Python: cinch-arrow, ms per call | from Python: pyarrow, ms per call | Cinch / pyarrow, time ratio, below 1 = Cinch faster |
+|---|---|---|---|---|---|---|
+| int64 | 10.5 | 12.4 | 0.85 | 11.9 | 16.8 | 0.70 |
+| int8 | 5.0 | 16.9 | 0.30 | 5.2 | 23.0 | 0.23 |
+| uint16 | 6.5 | 15.2 | 0.43 | 7.0 | 14.0 | 0.50 |
+| int32 | 10.7 | 16.2 | 0.66 | 10.8 | 14.5 | 0.75 |
 
 Called from Rust, cinch-arrow is now ahead of arrow-rs on int64 too; all agree on every sum.
 
@@ -512,17 +515,21 @@ figures stay Preliminary, and no difference under 5% is called. The cases:
 
 Each round is a faint dot and each median a large one with its 95% interval; the axis is logarithmic.
 
-| case: what it times | seed, pinned, median ms per call | seed, patched, median ms per call | Stage 3, pinned, median ms per call | Stage 3, needed only, median ms per call | Stage 3, patched, median ms per call | pyarrow, median ms per call |
-|---|---|---|---|---|---|---|
-| start the program and return at once, the start-up every case also pays (start-up/int64) | 1.40 | 1.30 | does not build | 1.09 | 1.15 |  |
-| sum every int64 column with the bulk kernel, nulls as zero (sum/int64) | 221 | 10.9 | does not build | 189 | 11.3 | 17.3 |
-| sum every int64 column slot by slot (slots/int64) | 3176 | 2349 | does not build | 4992 | 4898 |  |
-| sum every int64 column slot by slot, through a reader entered once per array (reader/int64) | 287 | 23.7 | does not build | 139 | 26.8 |  |
-| sum every int64 values buffer, one checked read per value (values/int64) | 1275 | 870 | does not build | 1614 | 1570 |  |
-| sum every int64 values buffer, one check per buffer (bulk/int64) | 123 | 13.7 | does not build | 58.0 | 17.4 |  |
-| sum every int8 column with the bulk kernel, nulls as zero (sum/int8) | 70.2 | 6.66 | does not build | 59.1 | 5.44 | 18.5 |
-| sum every uint16 column with the bulk kernel, nulls as zero (sum/uint16) | 139 | 11.0 | does not build | 118 | 5.92 | 12.3 |
-| sum every int32 column with the bulk kernel, nulls as zero (sum/int32) | 220 | 10.7 | does not build | 189 | 8.25 | 15.4 |
+**read and sum an Arrow IPC file of 4 columns, 7,999,992 rows, built by each compiler, `arrow/compilers/2026-12-23T1718-chatg`: time per call in milliseconds, and "Stage 3, patched"'s time over each other's.** "Stage 3, patched" is faster than "seed, pinned" in 6 of 9 cases and slower in 2; faster than "seed, patched" in 3 of 9 cases and slower in 3; faster than "Stage 3, needed only" in 6 of 9 cases; faster than pyarrow in 4 of 4 cases. A time is the median of the rounds; a ratio is the median of the rounds paired, and below 1 "Stage 3, patched" is faster.
+
+| case: what it times | "seed, pinned", ms per call | "Stage 3, patched" / "seed, pinned", time ratio, below 1 = "Stage 3, patched" faster | "seed, patched", ms per call | "Stage 3, patched" / "seed, patched", time ratio, below 1 = "Stage 3, patched" faster | "Stage 3, pinned", ms per call | "Stage 3, needed only", ms per call | "Stage 3, patched" / "Stage 3, needed only", time ratio, below 1 = "Stage 3, patched" faster | "Stage 3, patched", ms per call | pyarrow, ms per call | "Stage 3, patched" / pyarrow, time ratio, below 1 = "Stage 3, patched" faster |
+|---|---|---|---|---|---|---|---|---|---|---|
+| start the program and return at once, the start-up every case also pays (start-up/int64) | 1.40 | ≈ 0.774 | 1.30 | ≈ 0.899 | does not build | 1.09 | ≈ 1.03 | 1.15 |  |  |
+| sum every int64 column with the bulk kernel, nulls as zero (sum/int64) | 221 | 0.0516 | 10.9 | ≈ 1.04 | does not build | 189 | 0.0592 | 11.3 | 17.3 | 0.653 |
+| sum every int64 column slot by slot (slots/int64) | 3176 | 1.54 | 2349 | 2.08 | does not build | 4992 | ≈ 0.981 | 4898 |  |  |
+| sum every int64 column slot by slot, through a reader entered once per array (reader/int64) | 287 | 0.0935 | 23.7 | ≈ 1.14 | does not build | 139 | 0.193 | 26.8 |  |  |
+| sum every int64 values buffer, one checked read per value (values/int64) | 1275 | 1.23 | 870 | 1.82 | does not build | 1614 | ≈ 0.974 | 1570 |  |  |
+| sum every int64 values buffer, one check per buffer (bulk/int64) | 123 | 0.140 | 13.7 | 1.27 | does not build | 58.0 | 0.295 | 17.4 |  |  |
+| sum every int8 column with the bulk kernel, nulls as zero (sum/int8) | 70.2 | 0.0762 | 6.66 | 0.802 | does not build | 59.1 | 0.0911 | 5.44 | 18.5 | 0.300 |
+| sum every uint16 column with the bulk kernel, nulls as zero (sum/uint16) | 139 | 0.0421 | 11.0 | 0.538 | does not build | 118 | 0.0502 | 5.92 | 12.3 | 0.486 |
+| sum every int32 column with the bulk kernel, nulls as zero (sum/int32) | 220 | 0.0369 | 10.7 | 0.754 | does not build | 189 | 0.0437 | 8.25 | 15.4 | 0.532 |
+
+Every difference is significant at p < 0.001 (Wilcoxon's signed-rank test on the paired ratios, and the 95% interval lies beyond 1 by more than 5%, the spread between separate runs) except those marked ≈.
 
 - seed, pinned: Cinch Rust seed at upstream `e5cec2255` (2026-12-22), unpatched; opt level 2
 - seed, patched: Cinch Rust seed at upstream `e5cec2255` (2026-12-22), with 4 patches of ours (0003 to 0004, 0006 to 0007); opt level 2
@@ -532,21 +539,35 @@ Each round is a faint dot and each median a large one with its 95% interval; the
 
 - Stage 3, pinned does not build: bootstrap.check:480:47: type mismatch: expected Int, found I64 bootstrap.check:480:43: ill-sorted proof predicate bootstrap.check:480:100: ill-formed function proof contract bootstrap.check:480:88: ill-formed contracted dependent function bootstrap.check:480:68: ill-formed contracted dependent function
 
-Stage 3, patched's time over each other column's, the median of the rounds paired; below 1, Stage 3, patched is faster:
+Appendix: the patches each column was built with.
 
-| case: what it times | Stage 3, patched / seed, pinned, time ratio, lower is faster | Stage 3, patched / seed, patched, time ratio, lower is faster | Stage 3, patched / Stage 3, needed only, time ratio, lower is faster | Stage 3, patched / pyarrow, time ratio, lower is faster |
-|---|---|---|---|---|
-| start the program and return at once, the start-up every case also pays (start-up/int64) | ≈ 0.774 | ≈ 0.899 | ≈ 1.03 |  |
-| sum every int64 column with the bulk kernel, nulls as zero (sum/int64) | 0.0516 | ≈ 1.04 | 0.0592 | 0.653 |
-| sum every int64 column slot by slot (slots/int64) | 1.54 | 2.08 | ≈ 0.981 |  |
-| sum every int64 column slot by slot, through a reader entered once per array (reader/int64) | 0.0935 | ≈ 1.14 | 0.193 |  |
-| sum every int64 values buffer, one checked read per value (values/int64) | 1.23 | 1.82 | ≈ 0.974 |  |
-| sum every int64 values buffer, one check per buffer (bulk/int64) | 0.140 | 1.27 | 0.295 |  |
-| sum every int8 column with the bulk kernel, nulls as zero (sum/int8) | 0.0762 | 0.802 | 0.0911 | 0.300 |
-| sum every uint16 column with the bulk kernel, nulls as zero (sum/uint16) | 0.0421 | 0.538 | 0.0502 | 0.486 |
-| sum every int32 column with the bulk kernel, nulls as zero (sum/int32) | 0.0369 | 0.754 | 0.0437 | 0.532 |
+**seed, patched**: Cinch Rust seed at upstream `e5cec2255531d9e3b21e5fb053213d3e2272aa79` (2026-12-22), 4 patches:
 
-Every difference is significant at p < 0.001 (Wilcoxon's signed-rank test on the paired ratios, and the 95% interval lies beyond 1 by more than 5%, the spread between separate runs) except those marked ≈.
+- 0003: 0003-codegen-an-unknown-callee-is-the-worst-case.patch
+- 0004: 0004-lambda-set-a-closure-created-where-the-web-scan-cannot-see-is-not-lowered.patch
+- 0006: 0006-driver-an-optimised-build-lowers-the-base-units-it-reaches.patch
+- 0007: 0007-simplify-a-decision-on-an-if-s-constructor-becomes-the-if.patch
+
+**Stage 3, needed only**: Cinch Stage 3 at upstream `e5cec2255531d9e3b21e5fb053213d3e2272aa79` (2026-12-22), 2 patches:
+
+- 0003: 0003-precondition-calls-a-quantified-function.patch
+- 0009: 0009-guard-reads-a-call-as-the-precondition-does.patch
+
+**Stage 3, patched**: Cinch Stage 3 at upstream `e5cec2255531d9e3b21e5fb053213d3e2272aa79` (2026-12-22), 13 patches:
+
+- 0001: 0001-name-the-colliding-unit.patch
+- 0002: 0002-roots-are-own-definitions.patch
+- 0003: 0003-precondition-calls-a-quantified-function.patch
+- 0004: 0004-name-reserved-keywords.patch
+- 0006: 0006-target-alone-is-a-name.patch
+- 0007: 0007-refusal-names-its-file.patch
+- 0008: 0008-crate-diagnostics-name-the-module-file.patch
+- 0009: 0009-guard-reads-a-call-as-the-precondition-does.patch
+- 0011: 0011-a-program-can-import-the-provider-scalars.patch
+- 0012: 0012-nat-from-i64-word-takes-the-fast-path.patch
+- 0013: 0013-wrapping-step-reads-as-exact-in-range.patch
+- 0015: 0015-a-linear-value-is-unique-only-when-proved.patch
+- 0036: 0036-a-library-enables-reclamation-when-loaded.patch
 <!-- portbench:end compilers -->
 
 Each patch of the speed set, timed by leaving it out of the whole series:
@@ -562,37 +583,73 @@ Each patch of the speed set, timed by leaving it out of the whole series:
 
 Each round is a faint dot and each median a large one with its 95% interval; the axis is logarithmic.
 
-| case: what it times | Stage 3, without 0011, median ms per call | Stage 3, without 0012, median ms per call | Stage 3, patched, median ms per call | pyarrow, median ms per call |
-|---|---|---|---|---|
-| start the program and return at once, the start-up every case also pays (start-up/int64) | 1.16 | 1.16 | 1.23 |  |
-| sum every int64 column with the bulk kernel, nulls as zero (sum/int64) | 187 | 11.7 | 11.4 | 17.6 |
-| sum every int64 column slot by slot (slots/int64) | 4971 | 4902 | 4907 |  |
-| sum every int64 column slot by slot, through a reader entered once per array (reader/int64) | 135 | 27.1 | 26.9 |  |
-| sum every int64 values buffer, one checked read per value (values/int64) | 1638 | 1589 | 1572 |  |
-| sum every int64 values buffer, one check per buffer (bulk/int64) | 61.6 | 16.8 | 17.5 |  |
-| sum every int8 column with the bulk kernel, nulls as zero (sum/int8) | 57.8 | 5.76 | 4.86 | 18.4 |
-| sum every uint16 column with the bulk kernel, nulls as zero (sum/uint16) | 119 | 6.92 | 5.46 | 12.4 |
-| sum every int32 column with the bulk kernel, nulls as zero (sum/int32) | 191 | 8.78 | 7.75 | 15.5 |
+**read and sum an Arrow IPC file of 4 columns, 7,999,992 rows, built by Stage 3 with and without single patches, `arrow/speed-patches/2026-12-23T1726-chatg`: time per call in milliseconds, and "Stage 3, patched"'s time over each other's.** "Stage 3, patched" is faster than "Stage 3, without 0011" in 6 of 9 cases; faster than "Stage 3, without 0012" in 3 of 9 cases; faster than pyarrow in 3 of 4 cases. A time is the median of the rounds; a ratio is the median of the rounds paired, and below 1 "Stage 3, patched" is faster.
+
+| case: what it times | "Stage 3, without 0011", ms per call | "Stage 3, patched" / "Stage 3, without 0011", time ratio, below 1 = "Stage 3, patched" faster | "Stage 3, without 0012", ms per call | "Stage 3, patched" / "Stage 3, without 0012", time ratio, below 1 = "Stage 3, patched" faster | "Stage 3, patched", ms per call | pyarrow, ms per call | "Stage 3, patched" / pyarrow, time ratio, below 1 = "Stage 3, patched" faster |
+|---|---|---|---|---|---|---|---|
+| start the program and return at once, the start-up every case also pays (start-up/int64) | 1.16 | ≈ 1.05 | 1.16 | ≈ 0.996 | 1.23 |  |  |
+| sum every int64 column with the bulk kernel, nulls as zero (sum/int64) | 187 | 0.0611 | 11.7 | ≈ 0.973 | 11.4 | 17.6 | ≈ 0.649 |
+| sum every int64 column slot by slot (slots/int64) | 4971 | ≈ 0.981 | 4902 | ≈ 0.998 | 4907 |  |  |
+| sum every int64 column slot by slot, through a reader entered once per array (reader/int64) | 135 | 0.201 | 27.1 | ≈ 0.992 | 26.9 |  |  |
+| sum every int64 values buffer, one checked read per value (values/int64) | 1638 | ≈ 0.960 | 1589 | ≈ 0.989 | 1572 |  |  |
+| sum every int64 values buffer, one check per buffer (bulk/int64) | 61.6 | 0.286 | 16.8 | ≈ 1.03 | 17.5 |  |  |
+| sum every int8 column with the bulk kernel, nulls as zero (sum/int8) | 57.8 | 0.0849 | 5.76 | 0.848 | 4.86 | 18.4 | 0.268 |
+| sum every uint16 column with the bulk kernel, nulls as zero (sum/uint16) | 119 | 0.0452 | 6.92 | 0.792 | 5.46 | 12.4 | 0.443 |
+| sum every int32 column with the bulk kernel, nulls as zero (sum/int32) | 191 | 0.0403 | 8.78 | 0.882 | 7.75 | 15.5 | 0.501 |
+
+Every difference is significant at p < 0.05 (Wilcoxon's signed-rank test on the paired ratios, and the 95% interval lies beyond 1 by more than 5%, the spread between separate runs) except those marked ≈.
 
 - Stage 3, without 0011: Cinch Stage 3 at upstream `e5cec2255` (2026-12-22), with 12 patches of ours (0001 to 0004, 0006 to 0009, 0012 to 0013, 0015, 0036); opt level 2, lto thin
 - Stage 3, without 0012: Cinch Stage 3 at upstream `e5cec2255` (2026-12-22), with 12 patches of ours (0001 to 0004, 0006 to 0009, 0011, 0013, 0015, 0036); opt level 2, lto thin
 - Stage 3, patched: Cinch Stage 3 at upstream `e5cec2255` (2026-12-22), with 13 patches of ours (0001 to 0004, 0006 to 0009, 0011 to 0013, 0015, 0036); opt level 2, lto thin
 
-Stage 3, patched's time over each other column's, the median of the rounds paired; below 1, Stage 3, patched is faster:
+Appendix: the patches each column was built with.
 
-| case: what it times | Stage 3, patched / Stage 3, without 0011, time ratio, lower is faster | Stage 3, patched / Stage 3, without 0012, time ratio, lower is faster | Stage 3, patched / pyarrow, time ratio, lower is faster |
-|---|---|---|---|
-| start the program and return at once, the start-up every case also pays (start-up/int64) | ≈ 1.05 | ≈ 0.996 |  |
-| sum every int64 column with the bulk kernel, nulls as zero (sum/int64) | 0.0611 | ≈ 0.973 | ≈ 0.649 |
-| sum every int64 column slot by slot (slots/int64) | ≈ 0.981 | ≈ 0.998 |  |
-| sum every int64 column slot by slot, through a reader entered once per array (reader/int64) | 0.201 | ≈ 0.992 |  |
-| sum every int64 values buffer, one checked read per value (values/int64) | ≈ 0.960 | ≈ 0.989 |  |
-| sum every int64 values buffer, one check per buffer (bulk/int64) | 0.286 | ≈ 1.03 |  |
-| sum every int8 column with the bulk kernel, nulls as zero (sum/int8) | 0.0849 | 0.848 | 0.268 |
-| sum every uint16 column with the bulk kernel, nulls as zero (sum/uint16) | 0.0452 | 0.792 | 0.443 |
-| sum every int32 column with the bulk kernel, nulls as zero (sum/int32) | 0.0403 | 0.882 | 0.501 |
+**Stage 3, without 0011**: Cinch Stage 3 at upstream `e5cec2255531d9e3b21e5fb053213d3e2272aa79` (2026-12-22), 12 patches:
 
-Every difference is significant at p < 0.05 (Wilcoxon's signed-rank test on the paired ratios, and the 95% interval lies beyond 1 by more than 5%, the spread between separate runs) except those marked ≈.
+- 0001: 0001-name-the-colliding-unit.patch
+- 0002: 0002-roots-are-own-definitions.patch
+- 0003: 0003-precondition-calls-a-quantified-function.patch
+- 0004: 0004-name-reserved-keywords.patch
+- 0006: 0006-target-alone-is-a-name.patch
+- 0007: 0007-refusal-names-its-file.patch
+- 0008: 0008-crate-diagnostics-name-the-module-file.patch
+- 0009: 0009-guard-reads-a-call-as-the-precondition-does.patch
+- 0012: 0012-nat-from-i64-word-takes-the-fast-path.patch
+- 0013: 0013-wrapping-step-reads-as-exact-in-range.patch
+- 0015: 0015-a-linear-value-is-unique-only-when-proved.patch
+- 0036: 0036-a-library-enables-reclamation-when-loaded.patch
+
+**Stage 3, without 0012**: Cinch Stage 3 at upstream `e5cec2255531d9e3b21e5fb053213d3e2272aa79` (2026-12-22), 12 patches:
+
+- 0001: 0001-name-the-colliding-unit.patch
+- 0002: 0002-roots-are-own-definitions.patch
+- 0003: 0003-precondition-calls-a-quantified-function.patch
+- 0004: 0004-name-reserved-keywords.patch
+- 0006: 0006-target-alone-is-a-name.patch
+- 0007: 0007-refusal-names-its-file.patch
+- 0008: 0008-crate-diagnostics-name-the-module-file.patch
+- 0009: 0009-guard-reads-a-call-as-the-precondition-does.patch
+- 0011: 0011-a-program-can-import-the-provider-scalars.patch
+- 0013: 0013-wrapping-step-reads-as-exact-in-range.patch
+- 0015: 0015-a-linear-value-is-unique-only-when-proved.patch
+- 0036: 0036-a-library-enables-reclamation-when-loaded.patch
+
+**Stage 3, patched**: Cinch Stage 3 at upstream `e5cec2255531d9e3b21e5fb053213d3e2272aa79` (2026-12-22), 13 patches:
+
+- 0001: 0001-name-the-colliding-unit.patch
+- 0002: 0002-roots-are-own-definitions.patch
+- 0003: 0003-precondition-calls-a-quantified-function.patch
+- 0004: 0004-name-reserved-keywords.patch
+- 0006: 0006-target-alone-is-a-name.patch
+- 0007: 0007-refusal-names-its-file.patch
+- 0008: 0008-crate-diagnostics-name-the-module-file.patch
+- 0009: 0009-guard-reads-a-call-as-the-precondition-does.patch
+- 0011: 0011-a-program-can-import-the-provider-scalars.patch
+- 0012: 0012-nat-from-i64-word-takes-the-fast-path.patch
+- 0013: 0013-wrapping-step-reads-as-exact-in-range.patch
+- 0015: 0015-a-linear-value-is-unique-only-when-proved.patch
+- 0036: 0036-a-library-enables-reclamation-when-loaded.patch
 <!-- portbench:end speed-patches -->
 
 What the tables show, and the case they make upstream for each patch set:

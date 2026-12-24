@@ -1,4 +1,4 @@
-# Copied unchanged from portbench/record.py at e573ba9; copy it again rather than edit it here.
+# Copied unchanged from portbench/record.py at 502dc52; copy it again rather than edit it here.
 """The results record a Cinch port's bench run writes on the VM (portbench/README.md).
 
 Standard library only, since it runs in the VM's build sandbox beside the port's compare.py.
@@ -17,6 +17,7 @@ import importlib.metadata
 import json
 import os
 import platform
+import re
 import subprocess
 import time
 import tomllib
@@ -82,13 +83,17 @@ def compiler(tree, patches_dir=None, name="Cinch Stage 3"):
     """What built the port: the compiler tree's upstream revision and the patches applied to it.
 
     The patches are the files in `patches_dir` (the series the tree was built with), each with
-    its SHA-256, and the SHA-256 of the tree's diff from its revision, so two runs that claim the
-    same series can be checked to have built the same compiler. The compiler is named by these
-    hashes alone, never by where its tree sits on a machine."""
+    its SHA-256 and its one-line subject, and the SHA-256 of the tree's diff from its revision,
+    so two runs that claim the same series can be checked to have built the same compiler. The
+    compiler is named by these hashes alone, never by where its tree sits on a machine."""
     patches = []
     if patches_dir and Path(patches_dir).is_dir():
         for p in sorted(Path(patches_dir).glob("*.patch")):
-            patches.append({"file": p.name, "sha256": hashlib.sha256(p.read_bytes()).hexdigest()})
+            data = p.read_bytes()
+            entry = {"file": p.name, "sha256": hashlib.sha256(data).hexdigest()}
+            if subject := patch_subject(data):
+                entry["subject"] = subject
+            patches.append(entry)
     diff = git(tree, "diff", "HEAD")
     return {
         "name": name,
@@ -97,6 +102,16 @@ def compiler(tree, patches_dir=None, name="Cinch Stage 3"):
         "patches": patches,
         "tree_diff_sha256": hashlib.sha256(diff.encode()).hexdigest() if diff else None,
     }
+
+
+def patch_subject(data):
+    """A patch's `Subject:` line, without its `[PATCH]` tag; None when it has none."""
+    for line in data.decode("utf-8", "replace").splitlines():
+        if line.startswith("Subject:"):
+            return re.sub(r"^\[PATCH[^\]]*\]\s*", "", line[len("Subject:"):].strip()) or None
+        if line.startswith(("diff --git", "--- ")):
+            return None
+    return None
 
 
 def cpu_model():
