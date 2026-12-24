@@ -20,7 +20,7 @@ import arrow/buf
 import arrow/ipc
 import arrow/mapped
 import data/bool
-import data/core
+import data/core (Err, Nil, None, Ok, Result, Some)
 import data/list
 import data/machine
 import data/option as option

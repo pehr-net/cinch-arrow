@@ -31,7 +31,7 @@ import arrow/buf
 import arrow/ipc
 import data/bool
 import data/bytes
-import data/core
+import data/core (Cons, Err, List, Nil, Ok, Result)
 import data/list
 import data/machine
 import data/nat

@@ -27,7 +27,7 @@ import arrow/ipc
 import arrow/mapped
 import data/bytes as bytes
 import data/bytes-builder
-import data/core
+import data/core (Err, None, Ok, Some)
 import data/list as list
 import data/machine
 import data/nat

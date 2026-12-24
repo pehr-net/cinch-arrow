@@ -22,7 +22,7 @@ import arrow/array
 import arrow/buf
 import arrow/ipc
 import arrow/mapped
-import data/core
+import data/core (Cons, Err, List, Nil, Ok, Result)
 import data/list
 import data/nat
 import data/option as option

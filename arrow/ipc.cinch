@@ -55,7 +55,7 @@ import arrow/metadata
 import data/bytes
 import data/bytes/build
 import data/bool
-import data/core
+import data/core (Cons, Err, List, Nil, None, Ok, Option, Result, Some)
 import data/list as list
 import data/machine
 import data/nat

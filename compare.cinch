@@ -29,7 +29,7 @@ import arrow/buf (i64-text)
 import arrow/ipc
 import arrow/mapped
 import data/bytes
-import data/core
+import data/core (Cons, Err, Nil, Ok)
 import data/list
 import data/machine
 import data/nat

@@ -35,7 +35,7 @@ import arrow/ipc
 import arrow/mapped
 import data/bool
 import data/bytes as bytes
-import data/core
+import data/core (Err, None, Ok, Option, Result, Some)
 import data/float (f64-bits)
 import data/json
 import data/list as list

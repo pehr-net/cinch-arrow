@@ -21,7 +21,7 @@
 import arrow/buf
 import data/bool
 import data/bytes
-import data/core
+import data/core (Err, List, Nil, None, Ok, Option, Result, Some)
 import data/list
 import data/nat
 import data/option as option

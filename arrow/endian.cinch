@@ -25,7 +25,7 @@ import arrow/array
 import arrow/buf
 import data/bytes as bytes
 import data/bytes-builder
-import data/core
+import data/core (Cons, Err, List, Nil, Ok)
 import data/list as list
 import data/machine
 

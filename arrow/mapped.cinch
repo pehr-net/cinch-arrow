@@ -17,7 +17,7 @@
 import arrow/buf
 import data/bool
 import data/bytes
-import data/core
+import data/core (Err, Ok, Result)
 import data/machine
 import data/nat
 import data/path
