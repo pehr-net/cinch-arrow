@@ -10,13 +10,7 @@ export twins-hold
 
 data Window = { waddr: I64, wlen: I64 }
 
-window-len: Window -> I64
-window-len w = w.wlen
-
 data Mapping = { maddr: I64, msize: I64 }
-
-mapping-size: Mapping -> I64
-mapping-size mp = mp.msize
 
 -- index-bounds --------------------------------------------------------------
 
@@ -44,17 +38,17 @@ list-view-order n s e = if 0 <= s && s <= e && e <= n then Some (range-within n 
 
 -- read-bounds ---------------------------------------------------------------
 
-window-u8: (0 <= i, i < window-len w) => (w: Window) -> (i: I64) -> I64
-window-u8 w i = wrapping-add-i64 w.waddr i
+window-u8: (0 <= i, i < n) => (n: I64) -> (a: I64) -> (i: I64) -> I64
+window-u8 n a i = wrapping-add-i64 a i
 
-window-le32: (0 <= i, i + 4 <= window-len w) => (w: Window) -> (i: I64) -> I64
-window-le32 w i = wrapping-add-i64 w.waddr i
+window-le32: (0 <= i, i + 4 <= n) => (n: I64) -> (a: I64) -> (i: I64) -> I64
+window-le32 n a i = wrapping-add-i64 a i
 
-window-le64: (0 <= i, i + 8 <= window-len w) => (w: Window) -> (i: I64) -> I64
-window-le64 w i = wrapping-add-i64 w.waddr i
+window-le64: (0 <= i, i + 8 <= n) => (n: I64) -> (a: I64) -> (i: I64) -> I64
+window-le64 n a i = wrapping-add-i64 a i
 
-window-of: (0 <= off, 0 <= len, off + len <= mapping-size mp) => (mp: Mapping) -> (off: I64) -> (len: I64) -> I64
-window-of mp off len = wrapping-add-i64 mp.maddr off
+window-of: (0 <= off, 0 <= len, off + len <= size) => (size: I64) -> (addr: I64) -> (off: I64) -> (len: I64) -> I64
+window-of size addr off len = wrapping-add-i64 addr off
 
 slice-u8: (0 <= i, i < n) => (n: I64) -> (b: Bytes) -> (start: I64) -> (i: I64) -> I64
 slice-u8 n b start i = wrapping-add-i64 start i
@@ -63,26 +57,32 @@ slice-within: (0 <= pos, 0 <= len, pos + len <= n) => (n: I64) -> (pos: I64) -> 
 slice-within n pos len = pos
 
 mapped-byte: Window -> I64 -> I64
-mapped-byte w i = if 0 <= i && i < window-len w then window-u8 w i else 0
+mapped-byte w i =
+  let n = w.wlen in
+  if 0 <= i && i < n then window-u8 n w.waddr i else 0
 
 mapped-word-4: Window -> I64 -> I64
 mapped-word-4 w i =
-  if 0 <= i && 4 <= window-len w && nat/from-i64 i <= nat/from-i64 (window-len w) - 4 then window-le32 w i else 0
+  let n = w.wlen in
+  if 0 <= i && 4 <= n && nat/from-i64 i <= nat/from-i64 n - 4 then window-le32 n w.waddr i else 0
 
 mapped-word-8: Window -> I64 -> I64
 mapped-word-8 w i =
-  if 0 <= i && 8 <= window-len w && nat/from-i64 i <= nat/from-i64 (window-len w) - 8 then window-le64 w i else 0
+  let n = w.wlen in
+  if 0 <= i && 8 <= n && nat/from-i64 i <= nat/from-i64 n - 8 then window-le64 n w.waddr i else 0
 
 mapped-copy: Window -> Nat -> I64 -> I64 -> I64
 mapped-copy w k i acc =
+  let n = w.wlen in
   if k == 0 then acc
-    else if 0 <= i && i < window-len w then mapped-copy w (k - 1) (wrapping-add-i64 i 1) (wrapping-add-i64 acc (window-u8 w i))
+    else if 0 <= i && i < n then mapped-copy w (k - 1) (wrapping-add-i64 i 1) (wrapping-add-i64 acc (window-u8 n w.waddr i))
     else acc
 
 mapped-window: Mapping -> I64 -> I64 -> I64
 mapped-window mp off len =
-  if 0 <= off && 0 <= len && len <= mapping-size mp && nat/from-i64 off <= nat/from-i64 (mapping-size mp) - nat/from-i64 len
-    then window-of mp off len else 0
+  let size = mp.msize in
+  if 0 <= off && 0 <= len && len <= size && nat/from-i64 off <= nat/from-i64 size - nat/from-i64 len
+    then window-of size mp.maddr off len else 0
 
 heap-slice: I64 -> Bytes -> I64 -> I64 -> I64
 heap-slice n b start i = if 0 <= i && i < n then slice-u8 n b start i else 0

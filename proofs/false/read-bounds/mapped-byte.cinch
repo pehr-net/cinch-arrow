@@ -5,14 +5,13 @@ import data/core
 -- | A window and its loads as arrow/buf.cinch declares them, the load itself left out.
 data Window = { waddr: I64, wlen: I64 }
 
-window-len: Window -> I64
-window-len w = w.wlen
-
-window-u8: (0 <= i, i < window-len w) => (w: Window) -> (i: I64) -> I64
-window-u8 w i = wrapping-add-i64 w.waddr i
+window-u8: (0 <= i, i < n) => (n: I64) -> (a: I64) -> (i: I64) -> I64
+window-u8 n a i = wrapping-add-i64 a i
 
 rd: Window -> I64 -> I64
-rd w i = if 0 <= i && i <= window-len w then window-u8 w i else 0
+rd w i =
+  let n = w.wlen in
+  if 0 <= i && i <= n then window-u8 n w.waddr i else 0
 
 main: Int
 main = if eq-i64 (rd (Window { waddr = 0, wlen = 4 }) 1) 1 then 0 else 1
