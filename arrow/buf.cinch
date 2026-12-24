@@ -207,21 +207,29 @@ buf-mapped m len = Raw m 0 len
 at-mapped: forall b. Managed Mapping -> I64 -> (I64 -> b) -> b
 at-mapped m off f = with-managed m (\r -> let mp = copyOut r in f (wrapping-add-i64 mp.maddr off))
 
--- | `wlen` readable bytes at address `waddr`. `with-window` alone makes one, from a live
+-- | `wlen` readable bytes at address `waddr`. `window-of` alone makes one, from a live
 -- mapping's own size, so a load below `window-len` stays inside the mapping.
 data Window = { waddr: I64, wlen: I64 }
 
 window-len: Window -> I64
 window-len w = w.wlen
 
--- | `f` given the `len` bytes from offset `off` of `m`, run while `m` is borrowed. This
--- is the one trusted step of a mapped read: a range outside the mapping gives a window
--- of no bytes, which no load can read. `f` must not return the window.
+mapping-size: Mapping -> I64
+mapping-size mp = mp.msize
+
+-- | The window of `len` bytes from offset `off` of `mp`, proved inside it. Trusted: that
+-- the mapping holds the bytes the kernel said, at the address it gave.
+window-of: (0 <= off, 0 <= len, off + len <= mapping-size mp) => (mp: Mapping) -> (off: I64) -> (len: I64) -> Window
+window-of mp off len = Window { waddr = wrapping-add-i64 mp.maddr off, wlen = len }
+
+-- | `f` given the `len` bytes from offset `off` of `m`, run while `m` is borrowed; for a
+-- range outside the mapping, a window of no bytes, which no load can read. `f` must not
+-- return the window.
 with-window: forall b. Managed Mapping -> I64 -> I64 -> (Window -> b) -> b
 with-window m off len f = with-managed m (\r ->
   let mp = copyOut r in
-  if 0 <= off && 0 <= len && len <= mp.msize && off <= wrapping-sub-i64 mp.msize len
-    then f (Window { waddr = wrapping-add-i64 mp.maddr off, wlen = len })
+  if 0 <= off && 0 <= len && len <= mapping-size mp && nat/from-i64 off <= nat/from-i64 (mapping-size mp) - nat/from-i64 len
+    then f (window-of mp off len)
     else f (Window { waddr = 0, wlen = 0 }))
 
 -- | Byte `i` of a window, and the little-endian word of 4 or 8 bytes from byte `i`: each

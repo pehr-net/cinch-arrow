@@ -48,9 +48,9 @@
  },
  "proofs": {
   "parser/bounds": {
-   "claim": "every byte the IPC reader loads, from a file in memory or mapped, is in bounds: arrow/ipc, metadata, array's slot accessors and endian read through arrow/buf's rd-* and buf-bytes, whose loads each carry their bound as a precondition the guard at the site discharges, and through cinch-flatbuffers' reads, checked in the same build. Trusted, not proved: that the mapping holds the bytes the kernel reported (with-window, a file cut short while mapped included), and the three unsafe loads behind window-u8, window-le32 and window-le64. Outside the claim: the column kernels and slot views (with-*-slots, buf-sum-*, lab-sum), which load mapped memory by address after one range check and answer to kernel/bounds, and arrow/compress's codecs, which are Rust",
+   "claim": "every byte the IPC reader loads, from a file in memory or mapped, is in bounds: arrow/ipc, metadata, array's slot accessors and endian read through arrow/buf's rd-* and buf-bytes, whose loads each carry their bound as a precondition the guard at the site discharges, and through cinch-flatbuffers' reads, checked in the same build. Trusted, not proved: that the mapping holds the bytes the kernel reported (window-of, a file cut short while mapped included), and the three unsafe loads behind window-u8, window-le32 and window-le64. Outside the claim: the column kernels and slot views (with-*-slots, buf-sum-*, lab-sum), which load mapped memory by address after one range check and answer to kernel/bounds, and arrow/compress's codecs, which are Rust",
    "status": "partial",
-   "tested": "that with-window hands out an address range inside the mapping: a run-time test and review, and main.cinch's round trip through a mapped file",
+   "tested": "that the kernel's address and size are the mapping's, and that window-of alone makes a Window: review, and main.cinch's round trip through a mapped file",
    "check": "proofs/read-check.cinch",
    "proved": [
     "arrow/ipc.cinch",
@@ -65,7 +65,7 @@
   "parser/no-fault": {
    "claim": "no trap is reachable from any input in the IPC reader (arrow/ipc, metadata, array, endian, mapped and buf): every nat/from-i64 carries its 0 <= x evidence, every Nat subtraction its bound, nothing divides, and every other machine operation is a total wrapping or checked form. Outside the claim: running out of memory or stack, a mapped file cut short while it is read, and the column kernels and slot views' loads, as in parser/bounds",
    "status": "partial",
-   "tested": "that a load from a mapping cannot fault, which rests on with-window as in parser/bounds",
+   "tested": "that a load from a mapping cannot fault, which rests on the kernel's address and size as in parser/bounds",
    "check": "proofs/read-check.cinch",
    "proved": [
     "arrow/ipc.cinch",

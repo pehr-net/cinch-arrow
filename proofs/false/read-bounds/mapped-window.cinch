@@ -1,0 +1,18 @@
+-- | False bounds: arrow/buf.cinch's `with-window`, a range of a mapping tested by its start
+-- alone (`off <= size`), so its end may pass the mapping's.
+import data/core
+
+data Mapping = { maddr: I64, msize: I64 }
+
+mapping-size: Mapping -> I64
+mapping-size mp = mp.msize
+
+window-of: (0 <= off, 0 <= len, off + len <= mapping-size mp) => (mp: Mapping) -> (off: I64) -> (len: I64) -> I64
+window-of mp off len = wrapping-add-i64 mp.maddr off
+
+window: Mapping -> I64 -> I64 -> I64
+window mp off len =
+  if 0 <= off && 0 <= len && len <= mapping-size mp && off <= mapping-size mp then window-of mp off len else 0
+
+main: Int
+main = if eq-i64 (window (Mapping { maddr = 0, msize = 8 }) 2 4) 2 then 0 else 1
