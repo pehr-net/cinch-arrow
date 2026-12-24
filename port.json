@@ -47,6 +47,27 @@
   }
  },
  "proofs": {
+  "effects/pure-core": {
+   "claim": "no export of arrow/array, buf, endian, ipc or metadata has an effect in its type, and the source of every module they reach, the standard library apart, holds no foreign import and no axiom, and no prim or raw-layer import beyond those `trusts` names: arrow/buf's 17 prims, twelve of which load from an address its callers bound, and foreign/managed, which keeps a mapped file alive. A store into a Bytes, the caller's included, shows in no type, so this says nothing of it",
+   "entry": "main.cinch",
+   "surface": ["arrow/array.cinch", "arrow/buf.cinch", "arrow/endian.cinch", "arrow/ipc.cinch", "arrow/metadata.cinch"],
+   "trusts": ["arrow/buf.raw-u8", "arrow/buf.raw-le32", "arrow/buf.raw-le64", "arrow/buf.slot-s8", "arrow/buf.slot-u8", "arrow/buf.slot-s16", "arrow/buf.slot-u16", "arrow/buf.slot-s32", "arrow/buf.slot-u32", "arrow/buf.slot-i64", "arrow/buf.l-add", "arrow/buf.l-sub", "arrow/buf.l-and", "arrow/buf.l-shr", "arrow/buf.l-lt", "arrow/buf.l-ld64", "arrow/buf.l-ld8", "foreign/managed"],
+   "false": "proofs/false/effects-ambient"
+  },
+  "effects/capability-only": {
+   "claim": "no export of arrow/array, buf, endian, ipc or metadata does input or output, so none reaches a network, file, clock, environment or random source without a capability: the source of every module they reach, the standard library apart, holds no foreign import and no axiom, and no prim or raw-layer import beyond those `trusts` names: arrow/buf's 17 prims, twelve of which load from an address its callers bound, and foreign/managed, which keeps a mapped file alive. arrow/mapped and arrow/compress are outside the claim: their exports are [IO] and take no capability",
+   "entry": "main.cinch",
+   "surface": ["arrow/array.cinch", "arrow/buf.cinch", "arrow/endian.cinch", "arrow/ipc.cinch", "arrow/metadata.cinch"],
+   "trusts": ["arrow/buf.raw-u8", "arrow/buf.raw-le32", "arrow/buf.raw-le64", "arrow/buf.slot-s8", "arrow/buf.slot-u8", "arrow/buf.slot-s16", "arrow/buf.slot-u16", "arrow/buf.slot-s32", "arrow/buf.slot-u32", "arrow/buf.slot-i64", "arrow/buf.l-add", "arrow/buf.l-sub", "arrow/buf.l-and", "arrow/buf.l-shr", "arrow/buf.l-lt", "arrow/buf.l-ld64", "arrow/buf.l-ld8", "foreign/managed"],
+   "false": "proofs/false/effects-ambient"
+  },
+  "effects/foreign-listed": {
+   "claim": "arrow/array, buf, endian, ipc, metadata and mapped reach no C symbol, by a foreign import or from a prim; what the standard library calls is the compiler's. arrow/mapped's munmap is a system call in a prim's assembly, which is no C symbol. arrow/compress, which calls cinch_arrow_decompress in this package's Rust codecs, is outside the claim, since the prove step does not link them",
+   "entry": "main.cinch",
+   "surface": ["arrow/array.cinch", "arrow/buf.cinch", "arrow/endian.cinch", "arrow/ipc.cinch", "arrow/metadata.cinch", "arrow/mapped.cinch"],
+   "foreign": [],
+   "false": "proofs/false/effects-foreign"
+  },
   "parser/bounds": {
    "claim": "every byte the IPC reader loads, from a file in memory or mapped, is in bounds: arrow/ipc, metadata, array's slot accessors and endian read through arrow/buf's rd-* and buf-bytes, whose loads each carry their bound in the slice as a precondition the guard at the site discharges, as does a slice of a slice, and through cinch-flatbuffers' reads, checked in the same build. Trusted, not proved: that a mapping holds the bytes the kernel reported at the address it gave (buf-mapped, which only arrow/mapped calls; a file cut short while mapped included), and the three unsafe loads behind window-u8, window-le32 and window-le64. By reading, not proved: that the length a load's bound is proved against belongs to the address or bytes it loads from; every caller takes both from one record. Outside the claim: the column kernels and slot views (with-*-slots, buf-sum-*, lab-sum), which load mapped memory by address after one range check and answer to kernel/bounds, and arrow/compress's codecs, which are Rust. Checked with cinch-flatbuffers' branch proofs/parser-set, not a release",
    "status": "partial",
