@@ -16,7 +16,9 @@ patches in the Cinch Patch Series are offered to them, theirs to take, change or
 run on the VM [Where Cinch runs](#where-cinch-runs) describes, with Cinch at commit
 `e5cec2255531` (2026-12-22) and Rust 1.100.1.** Both programs typecheck, the round trip in `main.cinch`
 runs clean, mapped reads included, and the driver validates all 91 gold files and their 91
-streams, built at the default level and at `--opt-level 2`. Every recursion is proved
+streams, built at the default level and at `--opt-level 2`. At Cinch `078988572`
+(2026-12-24), on Stage 3 with the whole Cinch Patch Series, the driver validates the same 91
+gold files; [Where Cinch runs](#where-cinch-runs) says which four patches it needs. Every recursion is proved
 to terminate; none is marked `#[diverges]`. Getting there
 took a list of fixes the documentation did not prepare us for; the friction log
 gives each, with the change to Cinch or its docs that would have saved it.
@@ -221,8 +223,15 @@ run.py --sh '"$CINCH" check arrow/ipc.cinch'   # any command, in the shipped tre
 ```
 
 The runner's `CINCH` must be the seed with the Cinch Patch Series' compiler patches, and its
-Stage 3 patched as well: the cinch-flatbuffers modules need the series' 0013, which lets a
-`u32` load's bound be proved, and the unpatched seed refuses them.
+Stage 3 patched as well. At Cinch `078988572`, Stage 3 builds cinch-arrow and passes its gold
+files with four of the series' patches:
+- 0003, so a precondition may call a function over quantified parameters: the buffer views'
+  contracts in `arrow/buf.cinch`;
+- 0009, so a guard reads a call as the precondition does;
+- 0013, so a wrapping step reads as exact in range: the bound of cinch-flatbuffers' `u32`
+  load;
+- 0002, for cinch-flatbuffers' reader, whose proof names the builder's `abs-of`, a unit
+  the library object already provides.
 
 A timing step's record is directional (Preliminary) unless it runs inside a timing window,
 when it may be reviewed. The compiler table in "Speed" is made by the maintainers' tooling,
