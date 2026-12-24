@@ -27,7 +27,7 @@
 -- support (archery counts every nonzero status as a failure, so a runner
 -- skips such cases by name); 64 a bad command line.
 
-import arrow/array (arr-binary, arr-bool, arr-float, arr-int, ArrowArray, column-sum, column-sum-reader, column-sum-slots, Table, with-bool-array, with-float-array, with-int-array, with-str-array)
+import arrow/array (arr-binary, arr-bool, arr-float, arr-int, ArrowArray, Batch, column-sum, column-sum-reader, column-sum-slots, Table, with-bool-array, with-float-array, with-int-array, with-str-array)
 import arrow/buf (ArrowError, BadMagic, BadUtf8, bool-slot-of, BoolSlots, Buf, buf-len, count-i64, float-slot-of, FloatSlots, i64-text, int-slot-of, IntSlots, Malformed, nat-of, OsError, rd-u8, str-byte-of, str-slot-of, StrSlots, Truncated, Unsupported)
 import arrow/compress (ipc-read-buf-compressed)
 import arrow/integration (json-table, table-diff)
