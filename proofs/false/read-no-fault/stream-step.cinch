@@ -2,12 +2,8 @@
 -- message longer than what is left of the stream takes the count below zero.
 import data/core
 
-#[decreases(left)]
-scan: Nat -> Nat -> Nat
-scan step left =
-  if left == 0 then 0
-    else if step == 0 then 1
-    else scan step (left - step)
+left-after: Nat -> Nat -> Nat
+left-after step left = if left == 0 then 0 else left - step
 
 main: Int
-main = if scan 2 4 == 0 then 0 else 1
+main = if left-after 2 4 == 2 then 0 else 1

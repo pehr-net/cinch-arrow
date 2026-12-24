@@ -1,0 +1,12 @@
+-- | False bounds: arrow/buf.cinch's `buf-slice`, tested by its start and its length each alone,
+-- so the part's end may pass the slice's.
+import data/core
+
+slice-within: (0 <= pos, 0 <= len, pos + len <= n) => (n: I64) -> (pos: I64) -> (len: I64) -> I64
+slice-within n pos len = pos
+
+part: I64 -> I64 -> I64 -> I64
+part n pos len = if 0 <= pos && 0 <= len && len <= n && pos <= n then slice-within n pos len else 0
+
+main: Int
+main = if eq-i64 (part 8 2 4) 2 then 0 else 1

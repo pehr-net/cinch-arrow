@@ -706,6 +706,7 @@ read-block file blocks i = do
   let body-len = vec-i64 blocks 24 i 16
   block-ok <-? refuse-if (not (aligned8 offset && aligned8 meta-len && aligned8 body-len))
                  (Malformed "block not aligned to 8 bytes")
+  length-ok <-? refuse-if (meta-len < 0) (Malformed "block's metadata length is negative")
   marker <-? rd-u32 file offset
   let len-at = if eq-u32 marker 0xFFFFFFFF then wrapping-add-i64 offset 4 else offset
   fb-len <-? rd-i32 file len-at

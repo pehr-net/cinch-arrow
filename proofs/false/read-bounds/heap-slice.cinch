@@ -1,0 +1,13 @@
+-- | False bounds: arrow/buf.cinch's `rd-u8` of a slice in memory, its position tested against
+-- the whole `Bytes` and not the slice's `n`, so it may read the file beside the slice.
+import data/bytes as bytes
+import data/core
+
+slice-u8: (0 <= i, i < n) => (n: I64) -> (b: Bytes) -> (start: I64) -> (i: I64) -> I64
+slice-u8 n b start i = wrapping-add-i64 start i
+
+rd: I64 -> Bytes -> I64 -> I64 -> I64
+rd n b start i = if 0 <= i && i < bytes/len-i64 b then slice-u8 n b start i else 0
+
+main: Int
+main = if eq-i64 (rd 4 (bytes/new 8) 0 1) 1 then 0 else 1

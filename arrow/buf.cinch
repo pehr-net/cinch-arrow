@@ -32,7 +32,7 @@ import foreign/managed as managed
 import data/int as int
 
 export ArrowError (..), count-i64, i64-text, nat-of, pair-one, pair-two, le32, le64, zeros, fits, bitmap-bytes
-export Mapping (..), Buf, buf-of, buf-mapped, buf-len, buf-slice, buf-bytes, buf-pinned, buf-equals
+export Mapping, mapping-addr, mapping-size, Buf, buf-of, buf-mapped, buf-len, buf-slice, buf-bytes, buf-pinned, buf-equals
 export rd-u8, rd-u16, rd-u32, rd-i32, rd-u64, rd-i64, sign-extend, buf-sum-ints, buf-sum-i64, buf-sum-i64-unproved, lab-sum
 export IntSlots, with-int-slots, int-slots-len, int-slots-kind, int-slot, int-slot-of, sum-int-view
 export FloatSlots, with-float-slots, float-slots-len, float-slots-width, float-slot-of, half-to-f64
@@ -185,8 +185,8 @@ prim slot-i64: I64 -> I64 -> I64
 
 -- Slices --------------------------------------------------------------------
 
--- | A live mapping: its address and length in bytes. Only `arrow/mapped`
--- makes one, from what the kernel returned, inside the handle that unmaps it.
+-- | A live mapping: its address and length in bytes. Only `buf-mapped` makes one, inside
+-- the handle that unmaps it.
 data Mapping = { maddr: I64, msize: I64 }
 
 -- | `Heap b start len`: bytes `start` to `start + len` of `b`.
@@ -198,9 +198,17 @@ data Buf
 buf-of: Bytes -> Buf
 buf-of b = Heap b 0 (bytes/len-i64 b)
 
--- | The whole of a mapping, `len` bytes long.
-buf-mapped: Managed Mapping -> I64 -> Buf
-buf-mapped m len = Raw m 0 len
+mapping-addr: Mapping -> I64
+mapping-addr mp = mp.maddr
+
+mapping-size: Mapping -> I64
+mapping-size mp = mp.msize
+
+-- | The whole of the mapping of `size` bytes at `addr`, which `release` unmaps when its last
+-- view is dropped. Trusted: every bound on mapped memory rests on this address and size, so
+-- only `arrow/mapped` calls it, with what the kernel returned.
+buf-mapped: I64 -> I64 -> ReclaimFn Mapping -> Buf
+buf-mapped addr size release = Raw (managed/new (Mapping { maddr = addr, msize = size }) release) 0 size
 
 -- | `f` given the address of offset `off`, run while `m` is borrowed, so the
 -- mapping cannot be unmapped before `f` returns.
@@ -213,9 +221,6 @@ data Window = { waddr: I64, wlen: I64 }
 
 window-len: Window -> I64
 window-len w = w.wlen
-
-mapping-size: Mapping -> I64
-mapping-size mp = mp.msize
 
 -- | The window of `len` bytes from offset `off` of `mp`, proved inside it. Trusted: that
 -- the mapping holds the bytes the kernel said, at the address it gave.
@@ -259,10 +264,16 @@ items-in-range b pos n w = 0 <= pos && pos <= buf-len b && fits n w (wrapping-su
 -- | `len` bytes from `pos`, sharing the storage: no copy.
 buf-slice: Buf -> I64 -> I64 -> Result ArrowError Buf
 buf-slice b pos len =
-  if not (in-range b pos len) then Err (Truncated pos)
-    else case b of
-      Heap bytes start _ -> Ok (Heap bytes (wrapping-add-i64 start pos) len)
-      Raw m off _ -> Ok (Raw m (wrapping-add-i64 off pos) len)
+  let n = buf-len b in
+  if 0 <= pos && 0 <= len && len <= n && nat/from-i64 pos <= nat/from-i64 n - nat/from-i64 len
+    then Ok (slice-within n b pos len)
+    else Err (Truncated pos)
+
+-- | The part of `b`, of `n` bytes, proved inside it.
+slice-within: (0 <= pos, 0 <= len, pos + len <= n) => (n: I64) -> (b: Buf) -> (pos: I64) -> (len: I64) -> Buf
+slice-within n b pos len = case b of
+  Heap bytes start _ -> Heap bytes (wrapping-add-i64 start pos) len
+  Raw m off _ -> Raw m (wrapping-add-i64 off pos) len
 
 -- | Bytes `i` onward of a window, `k` of them at most, pushed onto `bb`.
 push-window: Window -> Nat -> I64 -> BytesBuilder %1 -> BytesBuilder
@@ -324,13 +335,22 @@ heap-u64 b j =
       if j <= lim then Ok (bytes/load-le64-at b j) else Err (Truncated j)
     else Err (Truncated j)
 
+-- | Byte `i`, and the word of 4 or 8 bytes from byte `i`, of the `n` bytes from `start` of
+-- `b`: each caller proves the whole of it inside the slice, and `heap-*` that it is inside `b`.
+slice-u8: (0 <= i, i < n) => (n: I64) -> (b: Bytes) -> (start: I64) -> (i: I64) -> Result ArrowError U8
+slice-u8 n b start i = heap-u8 b (wrapping-add-i64 start i)
+
+slice-u32: (0 <= i, i + 4 <= n) => (n: I64) -> (b: Bytes) -> (start: I64) -> (i: I64) -> Result ArrowError U32
+slice-u32 n b start i = heap-u32 b (wrapping-add-i64 start i)
+
+slice-u64: (0 <= i, i + 8 <= n) => (n: I64) -> (b: Bytes) -> (start: I64) -> (i: I64) -> Result ArrowError U64
+slice-u64 n b start i = heap-u64 b (wrapping-add-i64 start i)
+
 rd-u8: Buf -> I64 -> Result ArrowError U8
-rd-u8 b i =
-  if not (in-range b i 1) then Err (Truncated i)
-    else case b of
-      Heap bytes start _ -> heap-u8 bytes (wrapping-add-i64 start i)
-      Raw m off len -> with-window m off len (\w ->
-        if 0 <= i && i < window-len w then Ok (window-u8 w i) else Err (Truncated i))
+rd-u8 b i = case b of
+  Heap bytes start n -> if 0 <= i && i < n then slice-u8 n bytes start i else Err (Truncated i)
+  Raw m off len -> with-window m off len (\w ->
+    if 0 <= i && i < window-len w then Ok (window-u8 w i) else Err (Truncated i))
 
 rd-u16: Buf -> I64 -> Result ArrowError I64
 rd-u16 b i = do
@@ -339,25 +359,25 @@ rd-u16 b i = do
   Ok (bit-or-i64 (u8-to-i64 lo) (wrapping-shl-i64 (u8-to-i64 hi) 8))
 
 rd-u32: Buf -> I64 -> Result ArrowError U32
-rd-u32 b i =
-  if not (in-range b i 4) then Err (Truncated i)
-    else case b of
-      Heap bytes start _ -> heap-u32 bytes (wrapping-add-i64 start i)
-      Raw m off len -> with-window m off len (\w ->
-        if 0 <= i && 4 <= window-len w && nat/from-i64 i <= nat/from-i64 (window-len w) - 4 then Ok (window-le32 w i)
-          else Err (Truncated i))
+rd-u32 b i = case b of
+  Heap bytes start n ->
+    if 0 <= i && 4 <= n && nat/from-i64 i <= nat/from-i64 n - 4 then slice-u32 n bytes start i
+      else Err (Truncated i)
+  Raw m off len -> with-window m off len (\w ->
+    if 0 <= i && 4 <= window-len w && nat/from-i64 i <= nat/from-i64 (window-len w) - 4 then Ok (window-le32 w i)
+      else Err (Truncated i))
 
 rd-i32: Buf -> I64 -> Result ArrowError I64
 rd-i32 b i = result/map (\v -> i32-to-i64 (wrapping-u32-to-i32 v)) (rd-u32 b i)
 
 rd-u64: Buf -> I64 -> Result ArrowError U64
-rd-u64 b i =
-  if not (in-range b i 8) then Err (Truncated i)
-    else case b of
-      Heap bytes start _ -> heap-u64 bytes (wrapping-add-i64 start i)
-      Raw m off len -> with-window m off len (\w ->
-        if 0 <= i && 8 <= window-len w && nat/from-i64 i <= nat/from-i64 (window-len w) - 8 then Ok (window-le64 w i)
-          else Err (Truncated i))
+rd-u64 b i = case b of
+  Heap bytes start n ->
+    if 0 <= i && 8 <= n && nat/from-i64 i <= nat/from-i64 n - 8 then slice-u64 n bytes start i
+      else Err (Truncated i)
+  Raw m off len -> with-window m off len (\w ->
+    if 0 <= i && 8 <= window-len w && nat/from-i64 i <= nat/from-i64 (window-len w) - 8 then Ok (window-le64 w i)
+      else Err (Truncated i))
 
 rd-i64: Buf -> I64 -> Result ArrowError I64
 rd-i64 b i = result/map wrapping-u64-to-i64 (rd-u64 b i)
