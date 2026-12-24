@@ -4,6 +4,7 @@
   "port.json",
   "steps",
   "main.cinch",
+  "malformed.cinch",
   "json-integration-test.cinch",
   "bench.cinch",
   "compare.cinch",
@@ -64,6 +65,11 @@
    "help": "cinch run main.cinch on the seed, the round trip; argument: the optimisation level",
    "sandbox": "build",
    "script": "steps/test.sh"
+  },
+  "malformed": {
+   "help": "cinch run malformed.cinch on the seed: malformed files, each refused for its reason, one through a mapping (writes nothing back)",
+   "sandbox": "build",
+   "script": "steps/malformed.sh"
   },
   "gold": {
    "help": "arrow-testing's gold files through the integration driver built on the seed; arguments: the optimisation level, then run-gold.py's (--arrow-rs, --writer PATH, --show)",

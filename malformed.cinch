@@ -1,0 +1,134 @@
+-- | Malformed files, each refused when read with its own reason. A case is a table the
+-- writer lays out as it is told, so its field nodes or data say what no writer should: a
+-- length whose size in bytes passes 2^63, over buffers that are empty; an index, a range or
+-- a run end outside what it points into.
+--
+-- Each line printed is a case and what reading it gave. Then the first case is saved as
+-- `malformed.arrow`, mapped, and its column summed if it was read: a reader that takes the
+-- length at its word loads past the mapping there and the program is killed by a signal.
+--
+-- Exit status: 0 every case refused for its reason; 1 one was read, or refused for another;
+-- 2 the mapped file was read; 10 it could not be written or mapped.
+
+import arrow/array (arr-build, arr-from-ints, arrays-of, ArrowArray, ArrowType, Batch, column-sum, DictChunks, DictEncoding, Field, field, NoDict, Table, TBool, TDecimal, TFixedBinary, TFixedList, TFloat, TInt, TListView, TRunEnd, TUtf8)
+import arrow/buf (ArrowError, i64-text, le32, Malformed)
+import arrow/ipc (ipc-read, ipc-read-buf, ipc-write)
+import arrow/mapped (map-file)
+import data/bytes as bytes
+import data/bytes/build as build
+import data/core (Cons, Err, List, Nil, None, Ok, Option, Result, Some)
+import data/path as path
+import data/string as string
+import effect/file as file
+
+-- | One case: its name, the reason it must be refused for, and the file.
+data Case = { name: String, reason: String, table: Table }
+
+one-column: Field -> I64 -> ArrowArray -> Table
+one-column f n a = Table { schema = [f], metadata = Nil, batches = [Batch { rows = n, columns = [a] }] }
+
+-- | `n` slots of type `t` claimed over empty buffers, `kids` its children.
+claimed: String -> String -> ArrowType -> I64 -> List ArrowArray -> Case
+claimed name reason t n kids =
+  let e = bytes/new 0 in
+  Case { name = name, reason = reason, table = one-column (field "x" True t) n (arr-build t n None e e e Nil kids NoDict) }
+
+int64: Unit -> ArrowType
+int64 _ = TInt 64 True
+
+-- | Lengths whose size in bytes, slots or bits is past what an I64 holds.
+too-long: Unit -> List Case
+too-long _ = [
+  claimed "2^61 int64" "values buffer too short" (int64 ()) 2305843009213693952 Nil,
+  claimed "2^62 int32" "values buffer too short" (TInt 32 True) 4611686018427387904 Nil,
+  claimed "2^61 float64" "values buffer too short" (TFloat 64) 2305843009213693952 Nil,
+  claimed "2^60 decimal128" "values buffer too short" (TDecimal 128 10 2) 1152921504606846976 Nil,
+  claimed "2^60 fixed binary of 16" "values buffer too short" (TFixedBinary 16) 1152921504606846976 Nil,
+  claimed "2^63-1 bool" "values buffer too short" TBool 9223372036854775807 Nil,
+  claimed "2^62-1 utf8" "offsets buffer too short" TUtf8 4611686018427387903 Nil,
+  claimed "2^62 fixed-size list of 4" "fixed-size list child too short" (TFixedList (field "item" True (int64 ())) 4) 4611686018427387904 [arr-from-ints Nil] ]
+
+-- | One list view of 5 items over a child of 1.
+list-view-case: Unit -> Case
+list-view-case _ =
+  let t = TListView (field "item" True (int64 ())) in
+  let a = arr-build t 1 None (le32 0) (bytes/new 0) (le32 5) Nil [arr-from-ints [Some 1]] NoDict in
+  Case { name = "list view past its child", reason = "list view slot outside its child", table = one-column (field "x" True t) 1 a }
+
+-- | Index 7 into a dictionary of 1.
+dictionary-case: Unit -> Case
+dictionary-case _ =
+  let enc = DictEncoding { dict-id = 0, index-width = 32, index-signed = True, ordered = False } in
+  let f = Field { name = "x", nullable = True, atype = int64 (), dict = Some enc, metadata = Nil } in
+  let a = arr-build (TInt 32 True) 1 None (bytes/new 0) (le32 7) (bytes/new 0) Nil Nil (DictChunks (arrays-of [arr-from-ints [Some 1]])) in
+  Case { name = "dictionary index past its dictionary", reason = "dictionary index out of range", table = one-column f 1 a }
+
+-- | A run-end-encoded array of `n` slots whose 32-bit run ends are `ends`.
+run-end-case: String -> String -> I64 -> I64 -> List Bytes -> List (Option I64) -> Case
+run-end-case name reason n k ends vals =
+  let run-field = field "run_ends" False (TInt 32 True) in
+  let t = TRunEnd run-field (field "values" True (int64 ())) in
+  let e = bytes/new 0 in
+  let runs = arr-build (TInt 32 True) k None e (build/concat ends) e Nil Nil NoDict in
+  Case { name = name, reason = reason, table = one-column (field "x" True t) n (arr-build t n None e e e Nil [runs, arr-from-ints vals] NoDict) }
+
+cases: Unit -> List Case
+cases _ = append (too-long ()) [
+  list-view-case (),
+  dictionary-case (),
+  run-end-case "run ends that fall" "run ends do not rise" 1 2 [le32 2, le32 1] [Some 1, Some 2],
+  run-end-case "run ends short of the array" "runs end before the array" 3 2 [le32 1, le32 2] [Some 1, Some 2],
+  run-end-case "more runs than values" "fewer run values than runs" 2 2 [le32 1, le32 2] [Some 1] ]
+
+append: List Case -> List Case -> List Case
+append xs ys = case xs of
+  Nil -> ys
+  Cons x rest -> Cons x (append rest ys)
+
+say: String -> [IO] Unit
+say s = ioWrite (string/to-bytes (string/concat s "\n"))
+
+outcome: Result ArrowError Table -> String
+outcome r = case r of
+  Ok _ -> "READ"
+  Err (Malformed why) -> why
+  Err _ -> "another error"
+
+run-cases: List Case -> Int -> [IO] Int
+run-cases cs code = case cs of
+  Nil -> code
+  Cons c rest -> do
+    let got = outcome (ipc-read (ipc-write c.table))
+    let ok = got == c.reason
+    _ <- say (string/concat (if ok then "refused  " else "WRONG    ") (string/concat c.name (string/concat ": " got)))
+    run-cases rest (if ok then code else 1)
+
+-- | The first case through a mapping: 0 when refused.
+mapped-case: Unit -> [IO] Int
+mapped-case _ = do
+  let name = "malformed.arrow"
+  let c = claimed "" "" (int64 ()) 2305843009213693952 Nil
+  let data-bytes = ipc-write c.table
+  opened <- file/create (path/from-string name)
+  case opened of
+    Err _ -> 10
+    Ok f -> do
+      written <- file/write f data-bytes
+      closed <- file/close f
+      mapped <- map-file (path/from-string name)
+      case mapped of
+        Err _ -> 10
+        Ok b -> (case ipc-read-buf b of
+          Err _ -> do
+            _ <- say "refused  2^61 int64 in a mapped file"
+            0
+          Ok t -> do
+            _ <- say "WRONG    2^61 int64 in a mapped file: READ, summing it"
+            _ <- say (string/concat "sum " (i64-text (column-sum t 0)))
+            2)
+
+main: [IO] Int
+main = do
+  code <- run-cases (cases ()) 0
+  mapped <- mapped-case ()
+  if code == 0 then mapped else code

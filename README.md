@@ -56,6 +56,7 @@ Anything refused comes back as `Err (Unsupported ...)`, never as wrong data.
 | `arrow/compress.cinch` | `ipc-read-buf-compressed`: a scan's LZ4 and Zstandard buffers decoded through the codecs library, the one module with foreign code |
 | `codecs/` | The codecs library, Rust: one C-ABI function, `cinch_arrow_decompress`, over lz4_flex and ruzstd |
 | `arrow/integration.cinch` | Arrow's JSON integration format read into a `Table`, and `table-diff`, the comparison Arrow's validators make |
+| `malformed.cinch` | Malformed files, each refused when read for its own reason, one of them mapped |
 | `main.cinch` | Round trip: write, read, write again, compare bytes and values; then save `roundtrip.arrow`, map it and check it in place |
 | `json-integration-test.cinch` | The driver Arrow's integration runner calls: `--mode=JSON_TO_ARROW` and `--mode=VALIDATE` |
 | `conformance/run-gold.py` | Runs the driver over every gold file and stream in an arrow-testing checkout and reports pass, not covered or fail |
@@ -104,7 +105,8 @@ Anything refused comes back as `Err (Unsupported ...)`, never as wrong data.
   or overrun, a view outside its data buffer, a list view or union slot outside its
   child, run ends that do not rise or do not cover the array, and a dictionary index
   outside its dictionary, so a malformed file fails at read time rather than showing up
-  later as nulls.
+  later as nulls. A length from the file is multiplied exactly, so one whose size passes
+  2^63 is too long rather than small. `malformed.cinch` holds a file for each.
 - **FlatBuffers through cinch-flatbuffers, verified before use.** IPC metadata is read
   and written with [cinch-flatbuffers](https://github.com/pehr-net/cinch-flatbuffers),
   a general FlatBuffers runtime and the one dependency, declared in `package.toml` under
@@ -210,6 +212,7 @@ run.py --list            # the steps
 run.py fetch             # arrow-testing at its pin and every lockfile's crates, once, for offline builds
 run.py codecs            # codecs/' tests and release build
 run.py check             # cinch check on every module, on the seed
+run.py malformed         # malformed files, each refused for its reason
 run.py test -- 2         # the round trip, built optimised
 run.py gold              # the gold files through the driver the seed builds
 run.py gold -- 2 --arrow-rs --writer PATH   # the same, optimised, judged by arrow-rs too,
