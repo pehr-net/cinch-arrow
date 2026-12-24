@@ -11,8 +11,10 @@
 -- table viewing it is alive, and the last one dropped unmaps it. The slice
 -- keeps an offset, not an address; the address exists only inside
 -- `with-managed`, which keeps the handle alive across the load. Its loads go
--- through the three `unsafe` prims below, which check nothing themselves:
--- `buf-slice` and the `rd-*` checks keep every load inside the range.
+-- through the `unsafe` prims below, which check nothing themselves. The `rd-*`
+-- reads and `buf-bytes` reach them through a `Window`, whose loads take the bound
+-- as evidence the checker proves; the column kernels and slot views check their
+-- whole range once and load by address.
 
 import data/bytes as bytes
 import data/bytes/build as build
@@ -21,7 +23,7 @@ import data/bytes-builder as bytes-builder
 import data/bool (and, not)
 import data/core (Cons, Err, List, Nil, None, Ok, Option, Result, Some)
 import data/list as list
-import data/machine (bit-and-i64, f32-from-bits, f64-from-bits)
+import data/machine (bit-and-i64, checked-mul-i64, f32-from-bits, f64-from-bits)
 import data/nat as nat
 import data/option as option
 import data/result as result
@@ -29,7 +31,7 @@ import data/string as string
 import foreign/managed as managed
 import data/int as int
 
-export ArrowError (..), count-i64, i64-text, nat-of, pair-one, pair-two, le32, le64, zeros
+export ArrowError (..), count-i64, i64-text, nat-of, pair-one, pair-two, le32, le64, zeros, fits, bitmap-bytes
 export Mapping (..), Buf, buf-of, buf-mapped, buf-len, buf-slice, buf-bytes, buf-pinned, buf-equals
 export rd-u8, rd-u16, rd-u32, rd-i32, rd-u64, rd-i64, sign-extend, buf-sum-ints, buf-sum-i64, buf-sum-i64-unproved, lab-sum
 export IntSlots, with-int-slots, int-slots-len, int-slots-kind, int-slot, int-slot-of, sum-int-view
@@ -54,6 +56,18 @@ count-i64 xs = case xs of
 -- negative length or index, so the clamp never changes a value it reads.
 nat-of: I64 -> Nat
 nat-of x = if 0 <= x then nat/from-i64 x else 0
+
+-- | Whether `n` items of `w` each come to at most `limit`. The product is exact: a
+-- count from a file whose product passes 2^63 does not fit, where a wrapping
+-- product of 2^61 and 8 is 0 and would.
+fits: I64 -> I64 -> I64 -> Bool
+fits n w limit = case checked-mul-i64 n w of
+  Some size -> 0 <= n && 0 <= size && size <= limit
+  None -> False
+
+-- | The bytes a bitmap of `n` bits takes, for any `n` from 0 up: `n + 7` could wrap.
+bitmap-bytes: I64 -> I64
+bitmap-bytes n = wrapping-add-i64 (wrapping-shr-i64 n 3) (if eq-i64 (bit-and-i64 n 7) 0 then 0 else 1)
 
 i64-text: I64 -> String
 i64-text x = int-to-string (int/from-i64 x)
@@ -193,6 +207,34 @@ buf-mapped m len = Raw m 0 len
 at-mapped: forall b. Managed Mapping -> I64 -> (I64 -> b) -> b
 at-mapped m off f = with-managed m (\r -> let mp = copyOut r in f (wrapping-add-i64 mp.maddr off))
 
+-- | `wlen` readable bytes at address `waddr`. `with-window` alone makes one, from a live
+-- mapping's own size, so a load below `window-len` stays inside the mapping.
+data Window = { waddr: I64, wlen: I64 }
+
+window-len: Window -> I64
+window-len w = w.wlen
+
+-- | `f` given the `len` bytes from offset `off` of `m`, run while `m` is borrowed. This
+-- is the one trusted step of a mapped read: a range outside the mapping gives a window
+-- of no bytes, which no load can read. `f` must not return the window.
+with-window: forall b. Managed Mapping -> I64 -> I64 -> (Window -> b) -> b
+with-window m off len f = with-managed m (\r ->
+  let mp = copyOut r in
+  if 0 <= off && 0 <= len && len <= mp.msize && off <= wrapping-sub-i64 mp.msize len
+    then f (Window { waddr = wrapping-add-i64 mp.maddr off, wlen = len })
+    else f (Window { waddr = 0, wlen = 0 }))
+
+-- | Byte `i` of a window, and the little-endian word of 4 or 8 bytes from byte `i`: each
+-- caller proves the whole of it inside.
+window-u8: (0 <= i, i < window-len w) => (w: Window) -> (i: I64) -> U8
+window-u8 w i = raw-u8 w.waddr i
+
+window-le32: (0 <= i, i + 4 <= window-len w) => (w: Window) -> (i: I64) -> U32
+window-le32 w i = raw-le32 w.waddr i
+
+window-le64: (0 <= i, i + 8 <= window-len w) => (w: Window) -> (i: I64) -> U64
+window-le64 w i = raw-le64 w.waddr i
+
 buf-len: Buf -> I64
 buf-len b = case b of
   Heap _ _ n -> n
@@ -202,6 +244,10 @@ buf-len b = case b of
 in-range: Buf -> I64 -> I64 -> Bool
 in-range b pos len = 0 <= pos && 0 <= len && len <= wrapping-sub-i64 (buf-len b) pos
 
+-- | Whether `n` items of `w` bytes from `pos` lie inside the slice.
+items-in-range: Buf -> I64 -> I64 -> I64 -> Bool
+items-in-range b pos n w = 0 <= pos && pos <= buf-len b && fits n w (wrapping-sub-i64 (buf-len b) pos)
+
 -- | `len` bytes from `pos`, sharing the storage: no copy.
 buf-slice: Buf -> I64 -> I64 -> Result ArrowError Buf
 buf-slice b pos len =
@@ -210,11 +256,13 @@ buf-slice b pos len =
       Heap bytes start _ -> Ok (Heap bytes (wrapping-add-i64 start pos) len)
       Raw m off _ -> Ok (Raw m (wrapping-add-i64 off pos) len)
 
--- | Bytes `i` onward (k of them) of a mapped range, pushed onto `bb`.
-push-raw: I64 -> Nat -> I64 -> BytesBuilder %1 -> BytesBuilder
-push-raw addr k i bb =
+-- | Bytes `i` onward of a window, `k` of them at most, pushed onto `bb`.
+push-window: Window -> Nat -> I64 -> BytesBuilder %1 -> BytesBuilder
+push-window w k i bb =
   if k == 0 then bb
-    else push-raw addr (k - 1) (wrapping-add-i64 i 1) (bytes-builder/push-u8 bb (raw-u8 addr i))
+    else if 0 <= i && i < window-len w then
+      push-window w (k - 1) (wrapping-add-i64 i 1) (bytes-builder/push-u8 bb (window-u8 w i))
+    else bb
 
 -- | The slice as an owned `Bytes`: a copy, for the writer and for strings.
 buf-bytes: Buf -> Bytes
@@ -230,7 +278,7 @@ buf-bytes b = case b of
           else bytes/new 0
       else bytes/new 0
   Raw m off len ->
-    at-mapped m off (\a -> bytes-builder/finish (push-raw a (nat-of len) 0 (bytes-builder/with-capacity len)))
+    with-window m off len (\w -> bytes-builder/finish (push-window w (nat-of len) 0 (bytes-builder/with-capacity (window-len w))))
 
 -- | The slice as the `Bytes` holding it and the offset of its first byte
 -- there, for handing an address (`bytes-data`) to foreign code. A heap slice
@@ -273,7 +321,8 @@ rd-u8 b i =
   if not (in-range b i 1) then Err (Truncated i)
     else case b of
       Heap bytes start _ -> heap-u8 bytes (wrapping-add-i64 start i)
-      Raw m off _ -> Ok (at-mapped m off (\a -> raw-u8 a i))
+      Raw m off len -> with-window m off len (\w ->
+        if 0 <= i && i < window-len w then Ok (window-u8 w i) else Err (Truncated i))
 
 rd-u16: Buf -> I64 -> Result ArrowError I64
 rd-u16 b i = do
@@ -286,7 +335,9 @@ rd-u32 b i =
   if not (in-range b i 4) then Err (Truncated i)
     else case b of
       Heap bytes start _ -> heap-u32 bytes (wrapping-add-i64 start i)
-      Raw m off _ -> Ok (at-mapped m off (\a -> raw-le32 a i))
+      Raw m off len -> with-window m off len (\w ->
+        if 0 <= i && 4 <= window-len w && nat/from-i64 i <= nat/from-i64 (window-len w) - 4 then Ok (window-le32 w i)
+          else Err (Truncated i))
 
 rd-i32: Buf -> I64 -> Result ArrowError I64
 rd-i32 b i = result/map (\v -> i32-to-i64 (wrapping-u32-to-i32 v)) (rd-u32 b i)
@@ -296,7 +347,9 @@ rd-u64 b i =
   if not (in-range b i 8) then Err (Truncated i)
     else case b of
       Heap bytes start _ -> heap-u64 bytes (wrapping-add-i64 start i)
-      Raw m off _ -> Ok (at-mapped m off (\a -> raw-le64 a i))
+      Raw m off len -> with-window m off len (\w ->
+        if 0 <= i && 8 <= window-len w && nat/from-i64 i <= nat/from-i64 (window-len w) - 8 then Ok (window-le64 w i)
+          else Err (Truncated i))
 
 rd-i64: Buf -> I64 -> Result ArrowError I64
 rd-i64 b i = result/map wrapping-u64-to-i64 (rd-u64 b i)
@@ -405,7 +458,7 @@ std-word a v base n acc =
 -- `word` masked by `validity`, slot by slot or 64 slots a word.
 lab-sum: String -> Buf -> Buf -> I64 -> Result ArrowError I64
 lab-sum how values validity n =
-  if n < 0 || not (in-range values 0 (wrapping-mul-i64 n 8)) || not (in-range validity 0 (wrapping-shr-i64 (wrapping-add-i64 n 7) 3)) then Err (Truncated n)
+  if n < 0 || not (items-in-range values 0 n 8) || not (in-range validity 0 (bitmap-bytes n)) then Err (Truncated n)
     else case (values, validity) of
       (Raw m off _, Raw vm voff _) -> Ok (at-mapped m off (\a -> at-mapped vm voff (\v ->
         if how == "plain" then lab-plain a 0 n 0
@@ -424,11 +477,10 @@ lab-sum how values validity n =
 -- branch. A uint64 above the I64 maximum wraps negative, as `int-at` reads it.
 buf-sum-ints: Buf -> Buf -> Bool -> I64 -> Bool -> I64 -> Result ArrowError I64
 buf-sum-ints values validity masked width is-signed n =
-  let size = wrapping-mul-i64 n (wrapping-shr-i64 width 3) in
-  let vsize = wrapping-shr-i64 (wrapping-add-i64 n 7) 3 in
+  let vsize = bitmap-bytes n in
   if n < 0 || not (eq-i64 width 8 || eq-i64 width 16 || eq-i64 width 32 || eq-i64 width 64) then
       Err (Malformed "an integer column needs 8, 16, 32 or 64 bits")
-    else if not (in-range values 0 size) then Err (Truncated size)
+    else if not (items-in-range values 0 n (wrapping-shr-i64 width 3)) then Err (Truncated n)
     else if masked && not (in-range validity 0 vsize) then Err (Truncated vsize)
     else case (values, validity, masked) of
       (Raw m off _, Raw vm voff _, True) ->
@@ -477,10 +529,9 @@ int-slots-len rd = rd.count
 -- checked accessors.
 with-int-slots: forall r. Buf -> Buf -> Bool -> I64 -> Bool -> I64 -> (forall s. Option (IntSlots s) -> r) -> r
 with-int-slots values validity masked width is-signed n k =
-  let size = wrapping-mul-i64 n (wrapping-shr-i64 width 3) in
-  let vsize = wrapping-shr-i64 (wrapping-add-i64 n 7) 3 in
+  let vsize = bitmap-bytes n in
   if n < 0 || not (eq-i64 width 8 || eq-i64 width 16 || eq-i64 width 32 || eq-i64 width 64)
-       || not (in-range values 0 size) || (masked && not (in-range validity 0 vsize)) then k None
+       || not (items-in-range values 0 n (wrapping-shr-i64 width 3)) || (masked && not (in-range validity 0 vsize)) then k None
     else case (values, validity, masked) of
       (Raw m off _, Raw vm voff _, True) ->
         at-mapped m off (\a -> at-mapped vm voff (\v -> k (Some (IntSlots (kind-of width is-signed) a v n))))
@@ -539,10 +590,9 @@ float-slots-width rd = rd.fwidth
 -- as `with-int-slots`.
 with-float-slots: forall r. Buf -> Buf -> Bool -> I64 -> I64 -> (forall s. Option (FloatSlots s) -> r) -> r
 with-float-slots values validity masked width n k =
-  let size = wrapping-mul-i64 n (wrapping-shr-i64 width 3) in
-  let vsize = wrapping-shr-i64 (wrapping-add-i64 n 7) 3 in
+  let vsize = bitmap-bytes n in
   if n < 0 || not (eq-i64 width 16 || eq-i64 width 32 || eq-i64 width 64)
-       || not (in-range values 0 size) || (masked && not (in-range validity 0 vsize)) then k None
+       || not (items-in-range values 0 n (wrapping-shr-i64 width 3)) || (masked && not (in-range validity 0 vsize)) then k None
     else with-addresses values validity masked (\ad -> case ad of
       Some (a, v) -> k (Some (FloatSlots width a v n))
       None -> k None)
@@ -570,7 +620,7 @@ bool-slots-len rd = rd.bcount
 -- `with-int-slots`.
 with-bool-slots: forall r. Buf -> Buf -> Bool -> I64 -> (forall s. Option (BoolSlots s) -> r) -> r
 with-bool-slots values validity masked n k =
-  let vsize = wrapping-shr-i64 (wrapping-add-i64 n 7) 3 in
+  let vsize = bitmap-bytes n in
   if n < 0 || not (in-range values 0 vsize) || (masked && not (in-range validity 0 vsize)) then k None
     else with-addresses values validity masked (\ad -> case ad of
       Some (a, v) -> k (Some (BoolSlots a v n))
@@ -602,10 +652,9 @@ str-data-len rd = rd.dlen
 -- the offsets' and the bitmap's lengths and takes the data's length from its buffer.
 with-str-slots: forall r. Buf -> Buf -> Buf -> Bool -> I64 -> I64 -> (forall s. Option (StrSlots s) -> r) -> r
 with-str-slots offsets bytes validity masked owidth n k =
-  let osize = wrapping-mul-i64 (wrapping-add-i64 n 1) owidth in
-  let vsize = wrapping-shr-i64 (wrapping-add-i64 n 7) 3 in
+  let vsize = bitmap-bytes n in
   if n < 0 || not (eq-i64 owidth 4 || eq-i64 owidth 8)
-       || not (in-range offsets 0 osize) || (masked && not (in-range validity 0 vsize)) then k None
+       || not (items-in-range offsets 0 (wrapping-add-i64 n 1) owidth) || (masked && not (in-range validity 0 vsize)) then k None
     else with-addresses offsets validity masked (\ad -> case ad of
       None -> k None
       Some (o, v) -> case bytes of
@@ -915,7 +964,7 @@ sum-bits ld byte base b k acc =
 -- pays both per value.
 buf-sum-i64: Buf -> I64 -> I64 -> Result ArrowError I64
 buf-sum-i64 b pos n =
-  if n < 0 || not (in-range b pos (wrapping-mul-i64 n 8)) then Err (Truncated pos)
+  if n < 0 || not (items-in-range b pos n 8) then Err (Truncated pos)
     else case b of
       Heap bytes start _ -> Ok (heap-sum-i64 bytes (wrapping-add-i64 start pos) (nat-of n) 0)
       Raw m off _ -> Ok (at-mapped m off (\a -> raw-sum-i64 a pos (nat-of n) 0))
@@ -932,7 +981,7 @@ heap-sum-i64 bytes p k acc =
 -- prices the Nat counter a termination proof needs.
 buf-sum-i64-unproved: Buf -> I64 -> I64 -> Result ArrowError I64
 buf-sum-i64-unproved b pos n =
-  if n < 0 || not (in-range b pos (wrapping-mul-i64 n 8)) then Err (Truncated pos)
+  if n < 0 || not (items-in-range b pos n 8) then Err (Truncated pos)
     else case b of
       Heap bytes start _ -> Ok (heap-sum-i64 bytes (wrapping-add-i64 start pos) (nat-of n) 0)
       Raw m off _ -> Ok (at-mapped m off (\a -> raw-sum-i64-unproved a pos (wrapping-add-i64 pos (wrapping-mul-i64 n 8)) 0))
