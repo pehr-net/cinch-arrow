@@ -106,5 +106,42 @@
    "sandbox": "build",
    "script": "steps/package.sh"
   }
- }
+ },
+ "benches": {"compare": {
+  "subject": "read and sum an Arrow IPC file, 4 columns of 7,999,992 rows, a tenth null",
+  "cases": {
+   "sum/int64": "sum every int64 column of the file, read in place",
+   "sum/int8": "sum every int8 column of the file, read in place",
+   "sum/uint16": "sum every uint16 column of the file, read in place",
+   "sum/int32": "sum every int32 column of the file, read in place"
+  }
+ },
+ "compilers": {
+  "subject": "read and sum an Arrow IPC file of 4 columns, 7,999,992 rows, built by each compiler",
+  "cases": {
+   "start-up/int64": "start the program and return at once, the start-up every case also pays",
+   "sum/int64": "sum every int64 column with the bulk kernel, nulls as zero",
+   "sum/int8": "sum every int8 column with the bulk kernel, nulls as zero",
+   "sum/uint16": "sum every uint16 column with the bulk kernel, nulls as zero",
+   "sum/int32": "sum every int32 column with the bulk kernel, nulls as zero",
+   "slots/int64": "sum every int64 column slot by slot",
+   "reader/int64": "sum every int64 column slot by slot, through a reader entered once per array",
+   "values/int64": "sum every int64 values buffer, one checked read per value",
+   "bulk/int64": "sum every int64 values buffer, one check per buffer"
+  }
+ },
+ "speed-patches": {
+  "subject": "read and sum an Arrow IPC file of 4 columns, 7,999,992 rows, built by Stage 3 with and without single patches",
+  "cases": {
+   "start-up/int64": "start the program and return at once, the start-up every case also pays",
+   "sum/int64": "sum every int64 column with the bulk kernel, nulls as zero",
+   "sum/int8": "sum every int8 column with the bulk kernel, nulls as zero",
+   "sum/uint16": "sum every uint16 column with the bulk kernel, nulls as zero",
+   "sum/int32": "sum every int32 column with the bulk kernel, nulls as zero",
+   "slots/int64": "sum every int64 column slot by slot",
+   "reader/int64": "sum every int64 column slot by slot, through a reader entered once per array",
+   "values/int64": "sum every int64 values buffer, one checked read per value",
+   "bulk/int64": "sum every int64 values buffer, one check per buffer"
+  }
+ }}
 }
