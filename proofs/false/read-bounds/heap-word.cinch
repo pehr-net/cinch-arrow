@@ -1,0 +1,16 @@
+-- | False bounds: arrow/buf.cinch's `heap-u64`, its limit one byte too loose (`n - 7`).
+import data/bytes as bytes
+import data/core
+import data/nat as nat
+
+heap-u64: Bytes -> I64 -> U64
+heap-u64 b j =
+  let n = bytes/len b in
+  if 0 <= j && 8 <= n then
+      let lim-n = n - 7 in
+      let lim = nat/to-i64 lim-n in
+      if j <= lim then bytes/load-le64-at b j else 0
+    else 0
+
+main: Int
+main = if eq-u64 (heap-u64 (bytes/new 16) 0) 0 then 0 else 1

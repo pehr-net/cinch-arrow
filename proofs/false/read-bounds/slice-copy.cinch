@@ -1,0 +1,16 @@
+-- | False bounds: arrow/buf.cinch's `buf-bytes`, a slice of a `Bytes` copied out, with the
+-- source's bound one byte too loose (`p + n <= len + 1`).
+import data/bytes as bytes
+import data/core
+import data/nat as nat
+
+copy: Bytes -> Nat -> Nat -> Bytes
+copy b p n =
+  if p + n <= bytes/len b + 1 then
+      let out = bytes/new n in
+      let _ = bytes/copy-range out b 0 p n in
+      out
+    else bytes/new 0
+
+main: Int
+main = if bytes/len (copy (bytes/new 8) 2 4) == 4 then 0 else 1
