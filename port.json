@@ -76,6 +76,11 @@
     "stage3"
    ]
   },
+  "callgrind": {
+   "help": "instructions per slot of the column sum, int64 and each narrow width, under callgrind, each less a scan of the same file (reads)",
+   "sandbox": "build",
+   "script": "steps/callgrind.sh"
+  },
   "bench": {
    "help": "the timing run against pyarrow on the seed, about two minutes; argument: the optimisation level (2)",
    "sandbox": "build",
