@@ -61,13 +61,13 @@ mapped-byte w i =
   let n = w.wlen in
   if 0 <= i && i < n then window-u8 n w.waddr i else 0
 
-mapped-word-4: Window -> I64 -> I64
-mapped-word-4 w i =
+mapped-word4: Window -> I64 -> I64
+mapped-word4 w i =
   let n = w.wlen in
   if 0 <= i && 4 <= n && nat/from-i64 i <= nat/from-i64 n - 4 then window-le32 n w.waddr i else 0
 
-mapped-word-8: Window -> I64 -> I64
-mapped-word-8 w i =
+mapped-word8: Window -> I64 -> I64
+mapped-word8 w i =
   let n = w.wlen in
   if 0 <= i && 8 <= n && nat/from-i64 i <= nat/from-i64 n - 8 then window-le64 n w.waddr i else 0
 
@@ -131,7 +131,7 @@ twins-hold _ =
   let w = Window { waddr = 0, wlen = 16 } in
   given (dictionary-index 4 1) && given (dictionary-negative 4 1) && given (run-value 4 4 1)
     && ranged (list-view-range 4 1 2) && ranged (list-view-order 4 1 2)
-    && eq-i64 (mapped-byte w 1) 1 && eq-i64 (mapped-word-4 w 1) 1 && eq-i64 (mapped-word-8 w 1) 1
+    && eq-i64 (mapped-byte w 1) 1 && eq-i64 (mapped-word4 w 1) 1 && eq-i64 (mapped-word8 w 1) 1
     && eq-i64 (mapped-copy w 2 0 0) 1 && eq-i64 (mapped-window (Mapping { maddr = 0, msize = 8 }) 2 4) 2
     && eq-i64 (heap-slice 4 (bytes/new 8) 0 1) 1 && eq-i64 (slice-of-slice 8 2 4) 2
     && eq-u64 (heap-word (bytes/new 16) 0) 0 && bytes/len (slice-copy (bytes/new 8) 2 4) == 4

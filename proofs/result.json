@@ -1,0 +1,114 @@
+{
+ "date": "2026-12-24T16:42:51-0600",
+ "port_commit": "851e5e162",
+ "machine": "cinchb",
+ "opt": 2,
+ "compiler": {
+  "name": "Cinch Stage 3",
+  "upstream_rev": "dd48b48474aad47897522d8d913bd199ddaefb62",
+  "upstream_date": "2026-12-24",
+  "patches": [],
+  "tree_diff_sha256": null,
+  "stage3_sha256": "34daddd195625ed613a2c95cbb310ffd1e82a20e470bc2080ffb42f0abe835b3",
+  "driver_sha256": "61da4b34743fb858257a3e83921a933a2419ac94b1d135a2b6ff67ae19d9862c",
+  "driver_key": "97e431ecb4d7b7fa",
+  "target": "x86_64-pc-linux-gnu",
+  "llvm": "Ubuntu clang version 21.1.8 (6ubuntu1)",
+  "os": "Ubuntu 26.04.1 LTS"
+ },
+ "claims": {
+  "parser/bounds": {
+   "claim": "every byte the IPC reader loads, from a file in memory or mapped, is in bounds: arrow/ipc, metadata, array's slot accessors and endian read through arrow/buf's rd-* and buf-bytes, whose loads each carry their bound in the slice as a precondition the guard at the site discharges, as does a slice of a slice, and through cinch-flatbuffers' reads, checked in the same build. Trusted, not proved: that a mapping holds the bytes the kernel reported at the address it gave (buf-mapped, which only arrow/mapped calls; a file cut short while mapped included), and the three unsafe loads behind window-u8, window-le32 and window-le64. Outside the claim: the column kernels and slot views (with-*-slots, buf-sum-*, lab-sum), which load mapped memory by address after one range check and answer to kernel/bounds, and arrow/compress's codecs, which are Rust. Checked with cinch-flatbuffers' branch proofs/parser-set, not a release",
+   "check": "proofs/read-check.cinch",
+   "built": true,
+   "obligations": null,
+   "files": {
+    "arrow/array.cinch": "3ad641fa200313eaf105cf07bcce0632496446cc",
+    "arrow/buf.cinch": "d55173804ecc467ba0f6651140d012b24dc5d09f",
+    "arrow/endian.cinch": "fe0bd49453cf2354bec425e8b13c5bb20c5f80d2",
+    "arrow/ipc.cinch": "a5c05f1c8542e2bfcddda118781a4471b53ef7c3",
+    "arrow/mapped.cinch": "ef7f264b4b783639b7779ab89eb608482cc96427",
+    "arrow/metadata.cinch": "db5ffd457fba0a493b1a5650035715d92982aeb0",
+    "proofs/false/read-bounds/heap-slice.cinch": "61633ec9e6e07d2621ebde7539d87de602ee4c6e",
+    "proofs/false/read-bounds/heap-word.cinch": "a77bd23320ffbd7924fa372a42685d9c49069896",
+    "proofs/false/read-bounds/mapped-byte.cinch": "6dc12951d4ab03fe119be00cd56fc7c074654ea0",
+    "proofs/false/read-bounds/mapped-copy.cinch": "dde2ed08b2f759dda3ea6954d8a80bc6273a4bbe",
+    "proofs/false/read-bounds/mapped-window.cinch": "7d667a1513ae9a1251963180a37f9fcfd91649b6",
+    "proofs/false/read-bounds/mapped-word-4.cinch": "8353255ef84e801717b73dce2ba1412dc4015a6d",
+    "proofs/false/read-bounds/mapped-word-8.cinch": "96b0a822c6a8e770c01e41be3702bf52fc646faa",
+    "proofs/false/read-bounds/slice-copy.cinch": "f308f1c49d0288e4f9a0babfb23af3dadd67dd20",
+    "proofs/false/read-bounds/slice-of-slice.cinch": "19222398c15c1883e6192b964ec2f7c6bbd3452a",
+    "proofs/read-check.cinch": "20afe5bb5d1b23049357692b9f002b25a4d61ac5"
+   },
+   "false": {
+    "proofs/false/read-bounds/heap-slice.cinch": "refused",
+    "proofs/false/read-bounds/heap-word.cinch": "refused",
+    "proofs/false/read-bounds/mapped-byte.cinch": "refused",
+    "proofs/false/read-bounds/mapped-copy.cinch": "refused",
+    "proofs/false/read-bounds/mapped-window.cinch": "refused",
+    "proofs/false/read-bounds/mapped-word-4.cinch": "refused",
+    "proofs/false/read-bounds/mapped-word-8.cinch": "refused",
+    "proofs/false/read-bounds/slice-copy.cinch": "refused",
+    "proofs/false/read-bounds/slice-of-slice.cinch": "refused"
+   }
+  },
+  "parser/no-fault": {
+   "claim": "no trap is reachable from any input in the IPC reader (arrow/ipc, metadata, array, endian, mapped and buf): every nat/from-i64 carries its 0 <= x evidence, every Nat subtraction its bound, nothing divides, and every other machine operation is a total wrapping or checked form. Outside the claim: running out of memory or stack; arrow/compress, whose codecs are Rust and which allocates the length a compressed buffer states, without a limit; a mapped file cut short while it is read, and the column kernels and slot views' loads, as in parser/bounds. Checked with cinch-flatbuffers' branch proofs/parser-set, not a release",
+   "check": "proofs/read-check.cinch",
+   "built": true,
+   "obligations": null,
+   "files": {
+    "arrow/array.cinch": "3ad641fa200313eaf105cf07bcce0632496446cc",
+    "arrow/buf.cinch": "d55173804ecc467ba0f6651140d012b24dc5d09f",
+    "arrow/endian.cinch": "fe0bd49453cf2354bec425e8b13c5bb20c5f80d2",
+    "arrow/ipc.cinch": "a5c05f1c8542e2bfcddda118781a4471b53ef7c3",
+    "arrow/mapped.cinch": "ef7f264b4b783639b7779ab89eb608482cc96427",
+    "arrow/metadata.cinch": "db5ffd457fba0a493b1a5650035715d92982aeb0",
+    "proofs/false/read-no-fault/count-to-nat.cinch": "c3c5eafc7855b0ac8ff1f1b8cb37e77aee96a96d",
+    "proofs/false/read-no-fault/stream-step.cinch": "38d5917bf5ee3c2313495526654b4ea7e8f87be0",
+    "proofs/false/read-no-fault/word-limit.cinch": "b51ff193c7fb113f37eb8ed40ce5ed428b3d42c5",
+    "proofs/read-check.cinch": "20afe5bb5d1b23049357692b9f002b25a4d61ac5"
+   },
+   "false": {
+    "proofs/false/read-no-fault/count-to-nat.cinch": "refused",
+    "proofs/false/read-no-fault/stream-step.cinch": "refused",
+    "proofs/false/read-no-fault/word-limit.cinch": "refused"
+   }
+  },
+  "kernel/bounds": {
+   "claim": "every index and range arrow/array hands out from a file's data lies in the array it points into, tested where it is used: a list, list view, fixed-size list or map slot's range in its child (arr-range), a dictionary index in its chunk (arr-dict-slot), and a run in the values child (arr-run). Not proved, and in this key: the loads of the column kernels and slot views in arrow/buf (buf-sum-*, with-*-slots, lab-sum), which go by address after one test of the whole range; and a union slot in its child (arr-union), tested when the file is read",
+   "check": "proofs/index-check.cinch",
+   "built": false,
+   "obligations": null,
+   "files": {
+    "arrow/array.cinch": "3ad641fa200313eaf105cf07bcce0632496446cc",
+    "proofs/false/index-bounds/dictionary-index.cinch": "23ff19ccc4d2ecdf1ab5c339bdfa7742bbb31bf9",
+    "proofs/false/index-bounds/dictionary-negative.cinch": "692beead1a8585ed6161a8fc5720195eac2224a9",
+    "proofs/false/index-bounds/list-view-order.cinch": "b2d2f2a9a8e6527036e92f41811067ca77ddc077",
+    "proofs/false/index-bounds/list-view-range.cinch": "32f8fc4ce755e5753c23d8367de89fa4b1dec413",
+    "proofs/false/index-bounds/run-value.cinch": "65b340e77ba5a265da83955fedb4e4e92672bc1d",
+    "proofs/index-check.cinch": "c532cedd6f4f6f2bd9606551936fe64c1cceca36"
+   },
+   "false": {
+    "proofs/false/index-bounds/dictionary-index.cinch": "refused",
+    "proofs/false/index-bounds/dictionary-negative.cinch": "refused",
+    "proofs/false/index-bounds/list-view-order.cinch": "refused",
+    "proofs/false/index-bounds/list-view-range.cinch": "refused",
+    "proofs/false/index-bounds/run-value.cinch": "refused"
+   },
+   "tail": [
+    "cinch-project: proofs/twins:",
+    "bootstrap.resolve:64:1: the parser cannot model this declaration: mapped-word-4: Window -> I64 -> I64",
+    "bootstrap.resolve:65:1: the parser cannot model this declaration: mapped-word-4 w i =",
+    "  let n = w.wlen in",
+    "  if 0 <= i && 4 <= n && nat/from-i64 i <= nat/from-i64 n - 4 then window-le32 n w.waddr i else 0",
+    "bootstrap.resolve:69:1: the parser cannot model this declaration: mapped-word-8: Window -> I64 -> I64",
+    "bootstrap.resolve:70:1: the parser cannot model this declaration: mapped-word-8 w i =",
+    "  let n = w.wlen in",
+    "  if 0 <= i && 8 <= n && nat/from-i64 i <= nat/from-i64 n - 8 then window-le64 n w.waddr i else 0",
+    "bootstrap.resolve:134:46: unknown name mapped-word (name is not in scope: mapped-word)",
+    "bootstrap.resolve:134:78: unknown name mapped-word (name is not in scope: mapped-word)"
+   ]
+  }
+ }
+}
