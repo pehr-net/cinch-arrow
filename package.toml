@@ -40,10 +40,10 @@ classifiers = [
 requires-python = ">=3.9"
 
 # FlatBuffers, which Arrow's IPC metadata is: cinch-flatbuffers' builder, reader and verifier
-# (arrow/metadata, arrow/ipc), at its 0.1.0 release's commit; `version` checks the manifest
+# (arrow/metadata, arrow/ipc), at its 0.1.1 release's commit; `version` checks the manifest
 # found there. The table of inline entries, not `[[dependencies]]`: Stage 3 reads only this
 # form. the maintainers' tooling ships the package at this rev from the workstation's checkout, and no
 # `.cinchlock` is committed while `cinch pkg` cannot install a git source offline
 # (the maintainers' README, "Depending on another port").
 [dependencies]
-"pehr-net/cinch-flatbuffers" = { git = "https://github.com/pehr-net/cinch-flatbuffers.git", rev = "6c542b5d2b288fc3e3c6e9fb9624d38fcd348b5e", version = "0.1.0" }
+"pehr-net/cinch-flatbuffers" = { git = "https://github.com/pehr-net/cinch-flatbuffers.git", rev = "0bc0018f0e744f7a02e21ce4026f08f220f10449", version = "0.1.1" }
