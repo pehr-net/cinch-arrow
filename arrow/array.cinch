@@ -33,15 +33,15 @@
 -- index, or a buffer too short for the slot, so a bad array never reads out of
 -- bounds.
 
-import arrow/buf
+import arrow/buf (ArrowError, BadUtf8, BoolSlots, Buf, buf-bytes, buf-of, buf-slice, buf-sum-ints, count-i64, FloatSlots, half-to-f64, i64-text, IntSlots, Malformed, nat-of, pair-one, pair-two, rd-i32, rd-i64, rd-u16, rd-u32, rd-u64, rd-u8, sign-extend, StrSlots, sum-int-view, Unsupported, with-bool-slots, with-float-slots, with-int-slots, with-str-slots)
 import data/bytes as bytes
-import data/bytes/build
-import data/bytes-builder
-import data/bool
+import data/bytes/build as build
+import data/bytes-builder (BytesBuilder, len) as bytes-builder
+import data/bool (not)
 import data/core (Cons, Err, List, Nil, None, Ok, Option, Result, Some)
 import data/list as list
-import data/machine
-import data/nat
+import data/machine (bit-and-i64, f32-from-bits, f64-bits, f64-from-bits)
+import data/nat as nat
 import data/option as option
 import data/result as result
 import data/string as string

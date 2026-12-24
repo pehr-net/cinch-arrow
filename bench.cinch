@@ -18,18 +18,18 @@
 -- Exit status: 0 done; 2 the file could not be mapped or read; 64 a bad
 -- command line.
 
-import arrow/array
-import arrow/buf
-import arrow/ipc
-import arrow/mapped
+import arrow/array (ArrowArray, Batch, column-sum, column-sum-reader, column-sum-slots, Table, table-rows)
+import arrow/buf (ArrowError, Buf, buf-sum-i64, buf-sum-i64-unproved, i64-text, lab-sum, nat-of, rd-i64)
+import arrow/ipc (ipc-read-buf)
+import arrow/mapped (map-file)
 import data/core (Cons, Err, List, Nil, Ok, Result)
-import data/list
-import data/nat
+import data/list as list
+import data/nat as nat
 import data/option as option
-import data/path
+import data/path as path
 import data/result as result
 import data/string as string
-import effect/process
+import effect/process as process
 
 say: String -> [IO] Unit
 say s = ioWrite (string/to-bytes (string/concat s "\n"))

@@ -26,15 +26,15 @@
 -- buffer this module allocates at the stated length; it fails, and nothing is
 -- read from that buffer, when the data decodes to any other length.
 
-import arrow/array
-import arrow/buf
-import arrow/ipc
-import data/bool
-import data/bytes
+import arrow/array (Table)
+import arrow/buf (ArrowError, Buf, buf-len, buf-of, buf-pinned, buf-slice, Malformed, nat-of, rd-i64, Unsupported)
+import arrow/ipc (Body, Codec, DictBody, ipc-assemble, ipc-scan-any, Plain, Scan, Zstd)
+import data/bool as bool
+import data/bytes (bytes-data) as bytes
 import data/core (Cons, Err, List, Nil, Ok, Result)
-import data/list
-import data/machine
-import data/nat
+import data/list (reverse)
+import data/machine as machine
+import data/nat as nat
 import data/result as result
 import data/string as string
 

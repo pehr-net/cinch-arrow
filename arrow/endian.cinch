@@ -21,13 +21,13 @@
 -- copy of its fixed-width buffers rather than none, as Arrow C++ does when it
 -- swaps on read. Children are rewritten by the caller as it reads them.
 
-import arrow/array
-import arrow/buf
+import arrow/array (ArrowArray, ArrowType, DayTime, fixed-bytes, MonthDayNano, offset-width, TBinaryView, TFixedBinary, TInterval, TUtf8View)
+import arrow/buf (Buf, buf-len, buf-of, nat-of, rd-u8)
 import data/bytes as bytes
-import data/bytes-builder
+import data/bytes-builder (BytesBuilder, len) as bytes-builder
 import data/core (Cons, Err, List, Nil, Ok)
 import data/list as list
-import data/machine
+import data/machine as machine
 
 export to-little
 

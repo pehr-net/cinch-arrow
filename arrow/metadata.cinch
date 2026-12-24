@@ -18,19 +18,19 @@
 -- Once verified, a read cannot leave the copy, so the accessors here return
 -- values rather than `Result`. A field is named by its id in the .fbs file.
 
-import arrow/buf
-import data/bool
-import data/bytes
+import arrow/buf (ArrowError, Buf, buf-bytes, Malformed)
+import data/bool as bool
+import data/bytes as bytes
 import data/core (Err, List, Nil, None, Ok, Option, Result, Some)
-import data/list
-import data/nat
+import data/list as list
+import data/nat as nat
 import data/option as option
 import data/result as result
 import data/string as string
 import flatbuffers/build (field-slot)
 import flatbuffers/error (error-text)
 import flatbuffers/read (read-i32, read-i64, root-pos, get-scalar, get-signed, get-bool, ref-pos, get-ref, get-string, vector-len, vector-elem, vector-at)
-import flatbuffers/verify
+import flatbuffers/verify (EScalar, EStruct, ETable, FieldType, field, FScalar, FString, FStruct, FTable, FUnion, FVector, required-field, Schema, TableDef, verify)
 
 export FbTable (..), footer-open, message-open
 export fb-i64, fb-i32, fb-u16, fb-u8, fb-bool, fb-table, fb-string, fb-vector

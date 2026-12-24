@@ -15,19 +15,19 @@
 -- differ; 7 no mutation was refused as malformed; 10 the file could not be
 -- written.
 
-import arrow/array
-import arrow/buf
-import arrow/ipc
-import arrow/mapped
-import data/bool
+import arrow/array (arr-from-bools, arr-from-ints, arr-from-strings, arr-utf8, Batch, column-sum, field, Table, table-column, table-rows, TBool, TInt, TUtf8)
+import arrow/buf (ArrowError, i64-text, Malformed, nat-of)
+import arrow/ipc (ipc-read, ipc-read-buf, ipc-write)
+import arrow/mapped (map-file)
+import data/bool (not)
 import data/core (Err, Nil, None, Ok, Result, Some)
-import data/list
-import data/machine
+import data/list as list
+import data/machine (bit-and-i64)
 import data/option as option
-import data/path
+import data/path as path
 import data/result as result
 import data/string as string
-import effect/file
+import effect/file as file
 import flatbuffers/build (store-scalar, load-scalar, copy-bytes)
 import data/bytes as bytes
 

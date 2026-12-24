@@ -24,20 +24,20 @@
 -- Exit status: 0 done; 3 pyarrow could not be imported; 64 a bad command line.
 -- A library that fails prints its sum as the most negative I64.
 
-import arrow/array
+import arrow/array (column-sum, Table)
 import arrow/buf (i64-text)
-import arrow/ipc
-import arrow/mapped
-import data/bytes
+import arrow/ipc (ipc-read-buf)
+import arrow/mapped (map-file)
+import data/bytes (bytes-data) as bytes
 import data/core (Cons, Err, Nil, Ok)
-import data/list
-import data/machine
-import data/nat
-import data/path
+import data/list as list
+import data/machine as machine
+import data/nat as nat
+import data/path as path
 import data/result as result
 import data/string as string
-import effect/process
-import route/held
+import effect/process as process
+import route/held (failed-i64, Held, held-ok, release, with-text)
 
 -- portbench's clocks, from portbench/clocks.rs (competitors/src/clocks.rs).
 foreign import ccall "portbench_wall_ns" now-ns: [IO] I64

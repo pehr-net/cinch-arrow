@@ -47,18 +47,18 @@
 -- stream format over a pipe, shared memory, the C data interface) is out of
 -- scope here.
 
-import arrow/array
-import arrow/buf
-import arrow/endian
+import arrow/array (add-dict, append, arr-binary, arr-children, arr-int, arr-offset, arr-range, arr-union, arr-valid, array-buffers, Arrays, arrays-list, ArraysCons, ArraysEnd, ArrowArray, ArrowType, attach, attach-all, Batch, child-fields, DayTime, Dense, dict-fields, DictChunks, DictEncoding, Dicts, each-slot, Field, Fields, fields-list, fields-of, FieldsCons, FieldsEnd, fixed-bytes, has-validity, id-lookup, IntervalUnit, is-view, layout, layout-type, max-depth, Meta, Micro, Milli, MonthDayNano, Nano, NoDict, offset-width, Part, plain-field, POffsets, PSizes, PValidity, PValues, Second, Sparse, Table, TBinary, TBinaryView, TBool, TDate, TDecimal, TDuration, TFixedBinary, TFixedList, TFloat, TimeUnit, TInt, TInterval, TLargeBinary, TLargeList, TLargeListView, TLargeUtf8, TList, TListView, TMap, TNull, too-deep, TRunEnd, TStruct, TTime, TTimestamp, TUnion, TUtf8, TUtf8View, UnionMode, with-children, YearMonth)
+import arrow/buf (ArrowError, BadMagic, Buf, buf-bytes, buf-equals, buf-len, buf-of, buf-slice, count-i64, i64-text, le32, le64, Malformed, nat-of, pair-one, pair-two, rd-i32, rd-u32, Unsupported, zeros)
+import arrow/endian (to-little)
 import flatbuffers/build (Builder, builder-new, field-slot, start-table, end-table, slot-bool, slot-u8, slot-i16, slot-i32, slot-i64, slot-offset, create-string, create-vector-offsets, create-vector-structs, create-vector-scalars, finish, finished-data)
-import arrow/metadata
-import data/bytes
-import data/bytes/build
-import data/bool
+import arrow/metadata (fb-bool, fb-i32, fb-i64, fb-string, fb-table, fb-u16, fb-u8, fb-vector, FbTable, footer-open, message-open, vec-count, vec-i32, vec-i64, vec-table)
+import data/bytes (len) as bytes
+import data/bytes/build as build
+import data/bool (not)
 import data/core (Cons, Err, List, Nil, None, Ok, Option, Result, Some)
 import data/list as list
-import data/machine
-import data/nat
+import data/machine (bit-and-i64)
+import data/nat as nat
 import data/option as option
 import data/result as result
 import data/string as string

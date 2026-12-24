@@ -15,12 +15,12 @@
 -- `buf-slice` and the `rd-*` checks keep every load inside the range.
 
 import data/bytes as bytes
-import data/bytes/build
-import data/bytes-builder
-import data/bool
+import data/bytes/build as build
+import data/bytes-builder (BytesBuilder, len) as bytes-builder
+import data/bool (and, not)
 import data/core (Cons, Err, List, Nil, None, Ok, Option, Result, Some)
 import data/list as list
-import data/machine
+import data/machine (bit-and-i64, f32-from-bits, f64-from-bits)
 import data/nat as nat
 import data/option as option
 import data/result as result

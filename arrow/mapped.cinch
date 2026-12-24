@@ -14,17 +14,17 @@
 -- truncates it faults the reader (SIGBUS), as for every reader of a mapped
 -- file, Arrow's own included.
 
-import arrow/buf
-import data/bool
-import data/bytes
+import arrow/buf (ArrowError, Buf, buf-mapped, Mapping, OsError, Truncated)
+import data/bool as bool
+import data/bytes (bytes-data) as bytes
 import data/core (Err, Ok, Result)
-import data/machine
-import data/nat
-import data/path
+import data/machine as machine
+import data/nat as nat
+import data/path (Path) as path
 import data/result as result
 import data/string as string
 import foreign/managed as managed
-import prim/sys/io/linux
+import prim/sys/io/linux (at-fdcwd, map-private, o-cloexec, o-rdonly, prot-read) as linux
 
 export map-file
 

@@ -21,18 +21,18 @@
 -- competitors' own; Stage 3 reserves `cinch_` for its runtime, all but
 -- `cinch_export_`.
 
-import arrow/array
+import arrow/array (column-sum, Table)
 import arrow/buf (nat-of)
-import arrow/ipc
-import arrow/mapped
+import arrow/ipc (ipc-read-buf)
+import arrow/mapped (map-file)
 import data/bytes as bytes
-import data/bytes-builder
+import data/bytes-builder (BytesBuilder, len) as bytes-builder
 import data/core (Err, None, Ok, Some)
 import data/list as list
-import data/machine
-import data/nat
-import data/path
-import data/result
+import data/machine as machine
+import data/nat as nat
+import data/path as path
+import data/result as result
 import data/string as string
 
 failed: I64
