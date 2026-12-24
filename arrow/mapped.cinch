@@ -16,15 +16,18 @@
 
 import arrow/buf (ArrowError, Buf, buf-mapped, Mapping, OsError, Truncated)
 import data/bool as bool
-import data/bytes (bytes-data) as bytes
+import data/bytes (bytes-data)
+import data/bytes as bytes
 import data/core (Err, Ok, Result)
 import data/machine as machine
 import data/nat as nat
-import data/path (Path) as path
+import data/path (Path)
+import data/path as path
 import data/result as result
 import data/string as string
 import foreign/managed as managed
-import prim/sys/io/linux (at-fdcwd, map-private, o-cloexec, o-rdonly, prot-read) as linux
+import prim/sys/io/linux (at-fdcwd, map-private, o-cloexec, o-rdonly, prot-read)
+import prim/sys/io/linux as linux
 
 export map-file
 

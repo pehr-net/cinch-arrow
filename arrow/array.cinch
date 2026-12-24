@@ -36,7 +36,8 @@
 import arrow/buf (ArrowError, BadUtf8, BoolSlots, Buf, buf-bytes, buf-of, buf-slice, buf-sum-ints, count-i64, FloatSlots, half-to-f64, i64-text, IntSlots, Malformed, nat-of, pair-one, pair-two, rd-i32, rd-i64, rd-u16, rd-u32, rd-u64, rd-u8, sign-extend, StrSlots, sum-int-view, Unsupported, with-bool-slots, with-float-slots, with-int-slots, with-str-slots)
 import data/bytes as bytes
 import data/bytes/build as build
-import data/bytes-builder (BytesBuilder, len) as bytes-builder
+import data/bytes-builder (BytesBuilder, len)
+import data/bytes-builder as bytes-builder
 import data/bool (not)
 import data/core (Cons, Err, List, Nil, None, Ok, Option, Result, Some)
 import data/list as list

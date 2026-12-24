@@ -16,7 +16,8 @@
 
 import data/bytes as bytes
 import data/bytes/build as build
-import data/bytes-builder (BytesBuilder, len) as bytes-builder
+import data/bytes-builder (BytesBuilder, len)
+import data/bytes-builder as bytes-builder
 import data/bool (and, not)
 import data/core (Cons, Err, List, Nil, None, Ok, Option, Result, Some)
 import data/list as list

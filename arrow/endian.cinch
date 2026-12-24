@@ -24,7 +24,8 @@
 import arrow/array (ArrowArray, ArrowType, DayTime, fixed-bytes, MonthDayNano, offset-width, TBinaryView, TFixedBinary, TInterval, TUtf8View)
 import arrow/buf (Buf, buf-len, buf-of, nat-of, rd-u8)
 import data/bytes as bytes
-import data/bytes-builder (BytesBuilder, len) as bytes-builder
+import data/bytes-builder (BytesBuilder, len)
+import data/bytes-builder as bytes-builder
 import data/core (Cons, Err, List, Nil, Ok)
 import data/list as list
 import data/machine as machine

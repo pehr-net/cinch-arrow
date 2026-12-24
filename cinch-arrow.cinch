@@ -26,7 +26,8 @@ import arrow/buf (nat-of)
 import arrow/ipc (ipc-read-buf)
 import arrow/mapped (map-file)
 import data/bytes as bytes
-import data/bytes-builder (BytesBuilder, len) as bytes-builder
+import data/bytes-builder (BytesBuilder, len)
+import data/bytes-builder as bytes-builder
 import data/core (Err, None, Ok, Some)
 import data/list as list
 import data/machine as machine

@@ -49,7 +49,8 @@ import arrow/buf (ArrowError, Buf, buf-bytes, buf-len, buf-of, count-i64, i64-te
 import data/bool (not)
 import data/bytes as bytes
 import data/bytes/build as build
-import data/bytes-builder (BytesBuilder, len) as bytes-builder
+import data/bytes-builder (BytesBuilder, len)
+import data/bytes-builder as bytes-builder
 import data/core (Cons, Err, List, Nil, None, Ok, Option, Result, Some)
 import data/int as int
 import data/json (JArr, JBool, JFloat, JNum, JObj, Json, JStr)

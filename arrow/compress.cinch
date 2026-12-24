@@ -30,7 +30,8 @@ import arrow/array (Table)
 import arrow/buf (ArrowError, Buf, buf-len, buf-of, buf-pinned, buf-slice, Malformed, nat-of, rd-i64, Unsupported)
 import arrow/ipc (Body, Codec, DictBody, ipc-assemble, ipc-scan-any, Plain, Scan, Zstd)
 import data/bool as bool
-import data/bytes (bytes-data) as bytes
+import data/bytes (bytes-data)
+import data/bytes as bytes
 import data/core (Cons, Err, List, Nil, Ok, Result)
 import data/list (reverse)
 import data/machine as machine

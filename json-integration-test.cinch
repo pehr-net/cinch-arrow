@@ -44,7 +44,8 @@ import data/option as option
 import data/path as path
 import data/result as result
 import data/string as string
-import effect/fs (read) as fs
+import effect/fs (read)
+import effect/fs as fs
 import effect/process as process
 import text/json (parse-json)
 import text/parse (Outcome, Parsed, Failed)
