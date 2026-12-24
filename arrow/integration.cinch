@@ -46,7 +46,6 @@
 
 import arrow/array
 import arrow/buf
-import arrow/flatbuf
 import data/bool
 import data/bytes
 import data/bytes/build

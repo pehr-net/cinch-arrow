@@ -4,9 +4,16 @@
 -- things reading it in place. The file stays for an outside reader such as
 -- pyarrow to judge conformance.
 --
+-- Then every one-byte mutation of the file's FlatBuffers metadata (the
+-- footer and each message's metadata: each byte raised by 1 to 255, as the
+-- FlatBuffers Rust runtime's `verifier_one_byte_errors_do_not_crash` does to
+-- a buffer) is read. Each must come back as a table or an error, never a
+-- crash, and the verifier must refuse some of them; the counts are printed.
+--
 -- Exit status: 0 pass; 1 read failed; 2 bytes differ; 3 values differ;
 -- 4 mapping or the mapped read failed; 5 mapped bytes differ; 6 mapped values
--- differ; 10 the file could not be written.
+-- differ; 7 no mutation was refused as malformed; 10 the file could not be
+-- written.
 
 import arrow/array
 import arrow/buf
@@ -21,6 +28,7 @@ import data/path (path-from-string)
 import data/result
 import data/string
 import effect/file
+import flatbuffers/build (store-scalar, load-scalar, copy-bytes)
 
 sample: Unit -> Table
 sample _ =
@@ -81,10 +89,72 @@ mapped-code expected = do
     Err _ -> 4
     Ok file -> check-mapped expected (ipc-read-buf file)
 
+-- Mutations -----------------------------------------------------------------
+
+-- | What reading the mutations gave: tables read, refusals as malformed
+-- (the verifier's among them), other errors.
+data Tally = { tread: I64, tmalformed: I64, tother: I64 }
+
+-- | `bytes` with byte `i` raised by `d`, wrapping.
+mutated: Bytes -> I64 -> I64 -> Bytes
+mutated bytes i d =
+  let n = bytes-len-i64 bytes in
+  let out = bytes-new (nat-of n) in
+  let _ = copy-bytes out 0 bytes 0 n in
+  let _ = store-scalar out i 1 (bit-and-i64 (wrapping-add-i64 (load-scalar out i 1) d) 255) in
+  out
+
+tally: Tally -> Result ArrowError Table -> Tally
+tally t r = case r of
+  Ok back -> Tally { tread = wrapping-add-i64 t.tread (if 0 <= table-rows back then 1 else 0), tmalformed = t.tmalformed, tother = t.tother }
+  Err (Malformed _) -> Tally { tread = t.tread, tmalformed = wrapping-add-i64 t.tmalformed 1, tother = t.tother }
+  Err _ -> Tally { tread = t.tread, tmalformed = t.tmalformed, tother = wrapping-add-i64 t.tother 1 }
+
+-- | Every byte from `i` to `end` raised by `d`, each read.
+#[decreases(end - i)]
+mutate-range: Bytes -> I64 -> I64 -> I64 -> Tally -> Tally
+mutate-range bytes d i end t =
+  if i < end then mutate-range bytes d (wrapping-add-i64 i 1) end (tally t (ipc-read (mutated bytes i d)))
+    else t
+
+-- | Every byte from `start` to `end` raised by each of 1 to 255.
+#[decreases(256 - d)]
+mutate-all: Bytes -> I64 -> I64 -> I64 -> Tally -> Tally
+mutate-all bytes start end d t =
+  if d < 256 then mutate-all bytes start end (wrapping-add-i64 d 1) (mutate-range bytes d start end t) else t
+
+-- | The 4-byte little-endian length at `i`.
+len-at: Bytes -> I64 -> I64
+len-at bytes i = load-scalar bytes i 4
+
+-- | The mutations of `bytes`, a file `ipc-write` wrote of one batch and no
+-- dictionaries: the schema message's metadata at 16 (after the magic, its
+-- padding and the 8-byte message prefix), the batch's after the schema's,
+-- and the footer, before its length and the closing magic.
+mutations: Bytes -> Tally
+mutations bytes =
+  let schema-len = len-at bytes 12 in
+  let batch-at = wrapping-add-i64 16 schema-len in
+  let batch-len = len-at bytes (wrapping-add-i64 batch-at 4) in
+  let n = bytes-len-i64 bytes in
+  let footer-len = len-at bytes (wrapping-sub-i64 n 10) in
+  let zero = Tally { tread = 0, tmalformed = 0, tother = 0 } in
+  let t1 = mutate-all bytes 16 batch-at 1 zero in
+  let t2 = mutate-all bytes (wrapping-add-i64 batch-at 8) (wrapping-add-i64 (wrapping-add-i64 batch-at 8) batch-len) 1 t1 in
+  mutate-all bytes (wrapping-sub-i64 (wrapping-sub-i64 n 10) footer-len) (wrapping-sub-i64 n 10) 1 t2
+
+say: String -> [IO] Unit
+say s = ioWrite (string-to-bytes (string-concat s "\n"))
+
 main: [IO] Int
 main = do
   let code = round-trip-code
   let bytes = ipc-write (sample ())
   saved <- save bytes
   in-place <- mapped-code bytes
-  if not (code == 0) then code else if not (saved == 0) then saved else in-place
+  let t = mutations bytes
+  _ <- say (string-concat "mutations: " (string-concat (i64-text t.tread) (string-concat " read, "
+         (string-concat (i64-text t.tmalformed) (string-concat " malformed, " (string-concat (i64-text t.tother) " other errors"))))))
+  if not (code == 0) then code else if not (saved == 0) then saved
+    else if not (in-place == 0) then in-place
+    else if eq-i64 t.tmalformed 0 then 7 else 0

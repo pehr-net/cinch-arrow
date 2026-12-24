@@ -1,0 +1,225 @@
+-- | Arrow's IPC metadata: the FlatBuffers tables of Schema.fbs, Message.fbs,
+-- File.fbs, Tensor.fbs and SparseTensor.fbs written as cinch-flatbuffers
+-- schema values, and the read of a footer or a message's metadata through them.
+--
+-- Upstream (upstream.json): apache/arrow apache-arrow-27.0.0 at 90e35ebf8, format/File.fbs,
+-- format/Message.fbs, format/Schema.fbs, format/Tensor.fbs, format/SparseTensor.fbs.
+--
+-- Every footer and every message's metadata is copied out of the file into
+-- `Bytes` of its own, verified against its schema, and read from the copy.
+-- The copy is the design, not a convenience: a mapped file can change under
+-- the reader between a verify and a read, and a private copy cannot, so what
+-- was verified is what is read. It costs the metadata's bytes, a few KB per
+-- file. Verification is the Rust runtime's, with its default limits (depth
+-- 64, a million tables), as arrow-rs's `root_as_footer` and
+-- `root_as_message` run it; a buffer that fails is `Malformed`, naming the
+-- fault.
+--
+-- Once verified, a read cannot leave the copy, so the accessors here return
+-- values rather than `Result`. A field is named by its id in the .fbs file.
+
+import arrow/buf
+import data/bool
+import data/bytes
+import data/core
+import data/list
+import data/nat
+import data/option
+import data/result
+import data/string
+import flatbuffers/build (field-slot)
+import flatbuffers/error (error-text)
+import flatbuffers/read (read-i32, read-i64, root-pos, get-scalar, get-signed, get-bool, ref-pos, get-ref, get-string, vector-len, vector-elem, vector-at)
+import flatbuffers/verify
+
+export FbTable (..), footer-open, message-open
+export fb-i64, fb-i32, fb-u16, fb-u8, fb-bool, fb-table, fb-string, fb-vector
+export vec-count, vec-table, vec-i32, vec-i64
+
+-- The tables ------------------------------------------------------------------
+
+-- Tables by index. Every table of the five files is here, so a message
+-- header is verified whole whatever its kind, as arrow-rs verifies it,
+-- though this reader refuses Tensor and SparseTensor messages afterwards.
+-- Types without fields share the one empty table, 15.
+--
+--  0 Footer          6 RecordBatch       12 SparseTensorIndexCOO   18 Decimal     24 FixedSizeBinary
+--  1 Schema          7 DictionaryBatch   13 SparseMatrixIndexCSX   19 Date        25 FixedSizeList
+--  2 Field           8 BodyCompression   14 SparseTensorIndexCSF   20 Time        26 Map
+--  3 KeyValue        9 Tensor            15 (no fields)            21 Timestamp   27 Duration
+--  4 DictionaryEncoding 10 TensorDim     16 Int                    22 Interval
+--  5 Message        11 SparseTensor      17 FloatingPoint          23 Union
+
+-- | The Type union's alternatives, by tag (Schema.fbs).
+type-alternatives: Unit -> List (I64, Nat)
+type-alternatives _ = [
+  (1, 15), (2, 16), (3, 17), (4, 15), (5, 15), (6, 15), (7, 18), (8, 19), (9, 20),
+  (10, 21), (11, 22), (12, 15), (13, 15), (14, 23), (15, 24), (16, 25), (17, 26),
+  (18, 27), (19, 15), (20, 15), (21, 15), (22, 15), (23, 15), (24, 15), (25, 15), (26, 15) ]
+
+key-values: Unit -> FieldType
+key-values _ = FVector (ETable 3)
+
+-- A heap value is made per call, by a function of Unit, never held in a
+-- top-level constant (ipc.cinch says why).
+arrow-tables: Unit -> List TableDef
+arrow-tables _ = [
+  TableDef { tname = "Footer", tfields = [
+    field "version" 0 (FScalar 2),
+    field "schema" 1 (FTable 1),
+    field "dictionaries" 2 (FVector (EStruct 24)),
+    field "recordBatches" 3 (FVector (EStruct 24)),
+    field "custom_metadata" 4 (key-values ()) ] },
+  TableDef { tname = "Schema", tfields = [
+    field "endianness" 0 (FScalar 2),
+    field "fields" 1 (FVector (ETable 2)),
+    field "custom_metadata" 2 (key-values ()),
+    field "features" 3 (FVector (EScalar 8)) ] },
+  TableDef { tname = "Field", tfields = [
+    field "name" 0 FString,
+    field "nullable" 1 (FScalar 1),
+    field "type" 3 (FUnion (type-alternatives ())),
+    field "dictionary" 4 (FTable 4),
+    field "children" 5 (FVector (ETable 2)),
+    field "custom_metadata" 6 (key-values ()) ] },
+  TableDef { tname = "KeyValue", tfields = [field "key" 0 FString, field "value" 1 FString] },
+  TableDef { tname = "DictionaryEncoding", tfields = [
+    field "id" 0 (FScalar 8),
+    field "indexType" 1 (FTable 16),
+    field "isOrdered" 2 (FScalar 1),
+    field "dictionaryKind" 3 (FScalar 2) ] },
+  TableDef { tname = "Message", tfields = [
+    field "version" 0 (FScalar 2),
+    field "header" 2 (FUnion [(1, 1), (2, 7), (3, 6), (4, 9), (5, 11)]),
+    field "bodyLength" 3 (FScalar 8),
+    field "custom_metadata" 4 (key-values ()) ] },
+  TableDef { tname = "RecordBatch", tfields = [
+    field "length" 0 (FScalar 8),
+    field "nodes" 1 (FVector (EStruct 16)),
+    field "buffers" 2 (FVector (EStruct 16)),
+    field "compression" 3 (FTable 8),
+    field "variadicBufferCounts" 4 (FVector (EScalar 8)) ] },
+  TableDef { tname = "DictionaryBatch", tfields = [
+    field "id" 0 (FScalar 8),
+    field "data" 1 (FTable 6),
+    field "isDelta" 2 (FScalar 1) ] },
+  TableDef { tname = "BodyCompression", tfields = [field "codec" 0 (FScalar 1), field "method" 1 (FScalar 1)] },
+  TableDef { tname = "Tensor", tfields = [
+    required-field "type" 1 (FUnion (type-alternatives ())),
+    required-field "shape" 2 (FVector (ETable 10)),
+    field "strides" 3 (FVector (EScalar 8)),
+    required-field "data" 4 (FStruct 16) ] },
+  TableDef { tname = "TensorDim", tfields = [field "size" 0 (FScalar 8), field "name" 1 FString] },
+  TableDef { tname = "SparseTensor", tfields = [
+    required-field "type" 1 (FUnion (type-alternatives ())),
+    required-field "shape" 2 (FVector (ETable 10)),
+    field "non_zero_length" 3 (FScalar 8),
+    required-field "sparseIndex" 5 (FUnion [(1, 12), (2, 13), (3, 14)]),
+    required-field "data" 6 (FStruct 16) ] },
+  TableDef { tname = "SparseTensorIndexCOO", tfields = [
+    required-field "indicesType" 0 (FTable 16),
+    field "indicesStrides" 1 (FVector (EScalar 8)),
+    required-field "indicesBuffer" 2 (FStruct 16),
+    field "isCanonical" 3 (FScalar 1) ] },
+  TableDef { tname = "SparseMatrixIndexCSX", tfields = [
+    field "compressedAxis" 0 (FScalar 2),
+    required-field "indptrType" 1 (FTable 16),
+    required-field "indptrBuffer" 2 (FStruct 16),
+    required-field "indicesType" 3 (FTable 16),
+    required-field "indicesBuffer" 4 (FStruct 16) ] },
+  TableDef { tname = "SparseTensorIndexCSF", tfields = [
+    required-field "indptrType" 0 (FTable 16),
+    required-field "indptrBuffers" 1 (FVector (EStruct 16)),
+    required-field "indicesType" 2 (FTable 16),
+    required-field "indicesBuffers" 3 (FVector (EStruct 16)),
+    required-field "axisOrder" 4 (FVector (EScalar 4)) ] },
+  TableDef { tname = "(no fields)", tfields = Nil },
+  TableDef { tname = "Int", tfields = [field "bitWidth" 0 (FScalar 4), field "is_signed" 1 (FScalar 1)] },
+  TableDef { tname = "FloatingPoint", tfields = [field "precision" 0 (FScalar 2)] },
+  TableDef { tname = "Decimal", tfields = [
+    field "precision" 0 (FScalar 4), field "scale" 1 (FScalar 4), field "bitWidth" 2 (FScalar 4) ] },
+  TableDef { tname = "Date", tfields = [field "unit" 0 (FScalar 2)] },
+  TableDef { tname = "Time", tfields = [field "unit" 0 (FScalar 2), field "bitWidth" 1 (FScalar 4)] },
+  TableDef { tname = "Timestamp", tfields = [field "unit" 0 (FScalar 2), field "timezone" 1 FString] },
+  TableDef { tname = "Interval", tfields = [field "unit" 0 (FScalar 2)] },
+  TableDef { tname = "Union", tfields = [field "mode" 0 (FScalar 2), field "typeIds" 1 (FVector (EScalar 4))] },
+  TableDef { tname = "FixedSizeBinary", tfields = [field "byteWidth" 0 (FScalar 4)] },
+  TableDef { tname = "FixedSizeList", tfields = [field "listSize" 0 (FScalar 4)] },
+  TableDef { tname = "Map", tfields = [field "keysSorted" 0 (FScalar 1)] },
+  TableDef { tname = "Duration", tfields = [field "unit" 0 (FScalar 2)] } ]
+
+footer-schema: Unit -> Schema
+footer-schema _ = Schema { stables = arrow-tables (), sroot = 0 }
+
+message-schema: Unit -> Schema
+message-schema _ = Schema { stables = arrow-tables (), sroot = 5 }
+
+-- Opening ---------------------------------------------------------------------
+
+-- | A table of a verified metadata copy: the copy and the table's position.
+data FbTable = { tbuf: Bytes, tpos: I64 }
+
+-- | The root table of `b`, copied and verified against `sc`; `what` names
+-- the buffer in an error.
+open-root: String -> Schema -> Buf -> Result ArrowError FbTable
+open-root what sc b =
+  let copy = buf-bytes b in
+  case verify copy sc of
+    Err e -> Err (Malformed (string-concat what (string-concat ": " (error-text e))))
+    Ok _ -> Ok (FbTable { tbuf = copy, tpos = root-pos copy })
+
+-- | A file's footer, verified as a Footer.
+footer-open: Buf -> Result ArrowError FbTable
+footer-open b = open-root "footer" (footer-schema ()) b
+
+-- | A message's metadata, verified as a Message.
+message-open: Buf -> Result ArrowError FbTable
+message-open b = open-root "message metadata" (message-schema ()) b
+
+-- Fields ----------------------------------------------------------------------
+
+-- | Field `id` as a signed long, or `d` when absent.
+fb-i64: FbTable -> I64 -> I64 -> I64
+fb-i64 t id d = get-signed t.tbuf t.tpos (field-slot id) 8 d
+
+fb-i32: FbTable -> I64 -> I64 -> I64
+fb-i32 t id d = get-signed t.tbuf t.tpos (field-slot id) 4 d
+
+fb-u16: FbTable -> I64 -> I64 -> I64
+fb-u16 t id d = get-scalar t.tbuf t.tpos (field-slot id) 2 d
+
+fb-u8: FbTable -> I64 -> I64 -> I64
+fb-u8 t id d = get-scalar t.tbuf t.tpos (field-slot id) 1 d
+
+fb-bool: FbTable -> I64 -> Bool -> Bool
+fb-bool t id d = get-bool t.tbuf t.tpos (field-slot id) d
+
+fb-table: FbTable -> I64 -> Option FbTable
+fb-table t id = case get-ref t.tbuf t.tpos (field-slot id) of
+  None -> None
+  Some p -> Some (FbTable { tbuf = t.tbuf, tpos = p })
+
+-- | A string field; the verifier has checked its UTF-8, so `None` means absent.
+fb-string: FbTable -> I64 -> Option String
+fb-string t id = get-string t.tbuf t.tpos (field-slot id)
+
+-- | A vector field, as the table it sits in and the position of its length;
+-- an absent vector reads as empty.
+fb-vector: FbTable -> I64 -> FbTable
+fb-vector t id = FbTable { tbuf = t.tbuf, tpos = ref-pos t.tbuf t.tpos (field-slot id) }
+
+-- | A vector's element count, 0 when it is absent.
+vec-count: FbTable -> I64
+vec-count v = if eq-i64 v.tpos 0 then 0 else vector-len v.tbuf v.tpos
+
+-- | Element `i` of a vector of tables.
+vec-table: FbTable -> I64 -> FbTable
+vec-table v i = FbTable { tbuf = v.tbuf, tpos = vector-at v.tbuf v.tpos i }
+
+-- | The 4-byte signed value at `off` within element `i`, elements `size` bytes.
+vec-i32: FbTable -> I64 -> I64 -> I64 -> I64
+vec-i32 v size i off = read-i32 v.tbuf (wrapping-add-i64 (vector-elem v.tpos size i) off)
+
+-- | The 8-byte value at `off` within element `i`, elements `size` bytes.
+vec-i64: FbTable -> I64 -> I64 -> I64 -> I64
+vec-i64 v size i off = read-i64 v.tbuf (wrapping-add-i64 (vector-elem v.tpos size i) off)
