@@ -37,6 +37,11 @@
     "bench/embed-rust",
     "bench/publish-consumer"
    ]
+  },
+  "cinch-flatbuffers": {
+   "ship": [
+    "flatbuffers"
+   ]
   }
  },
  "steps": {
