@@ -1,6 +1,6 @@
 {
- "date": "2026-12-24T16:42:51-0600",
- "port_commit": "851e5e162",
+ "date": "2026-12-24T16:46:17-0600",
+ "port_commit": "e9b51d0a9",
  "machine": "cinchb",
  "opt": 2,
  "compiler": {
@@ -34,8 +34,8 @@
     "proofs/false/read-bounds/mapped-byte.cinch": "6dc12951d4ab03fe119be00cd56fc7c074654ea0",
     "proofs/false/read-bounds/mapped-copy.cinch": "dde2ed08b2f759dda3ea6954d8a80bc6273a4bbe",
     "proofs/false/read-bounds/mapped-window.cinch": "7d667a1513ae9a1251963180a37f9fcfd91649b6",
-    "proofs/false/read-bounds/mapped-word-4.cinch": "8353255ef84e801717b73dce2ba1412dc4015a6d",
-    "proofs/false/read-bounds/mapped-word-8.cinch": "96b0a822c6a8e770c01e41be3702bf52fc646faa",
+    "proofs/false/read-bounds/mapped-word4.cinch": "8353255ef84e801717b73dce2ba1412dc4015a6d",
+    "proofs/false/read-bounds/mapped-word8.cinch": "96b0a822c6a8e770c01e41be3702bf52fc646faa",
     "proofs/false/read-bounds/slice-copy.cinch": "f308f1c49d0288e4f9a0babfb23af3dadd67dd20",
     "proofs/false/read-bounds/slice-of-slice.cinch": "19222398c15c1883e6192b964ec2f7c6bbd3452a",
     "proofs/read-check.cinch": "20afe5bb5d1b23049357692b9f002b25a4d61ac5"
@@ -46,8 +46,8 @@
     "proofs/false/read-bounds/mapped-byte.cinch": "refused",
     "proofs/false/read-bounds/mapped-copy.cinch": "refused",
     "proofs/false/read-bounds/mapped-window.cinch": "refused",
-    "proofs/false/read-bounds/mapped-word-4.cinch": "refused",
-    "proofs/false/read-bounds/mapped-word-8.cinch": "refused",
+    "proofs/false/read-bounds/mapped-word4.cinch": "refused",
+    "proofs/false/read-bounds/mapped-word8.cinch": "refused",
     "proofs/false/read-bounds/slice-copy.cinch": "refused",
     "proofs/false/read-bounds/slice-of-slice.cinch": "refused"
    }
@@ -78,7 +78,7 @@
   "kernel/bounds": {
    "claim": "every index and range arrow/array hands out from a file's data lies in the array it points into, tested where it is used: a list, list view, fixed-size list or map slot's range in its child (arr-range), a dictionary index in its chunk (arr-dict-slot), and a run in the values child (arr-run). Not proved, and in this key: the loads of the column kernels and slot views in arrow/buf (buf-sum-*, with-*-slots, lab-sum), which go by address after one test of the whole range; and a union slot in its child (arr-union), tested when the file is read",
    "check": "proofs/index-check.cinch",
-   "built": false,
+   "built": true,
    "obligations": null,
    "files": {
     "arrow/array.cinch": "3ad641fa200313eaf105cf07bcce0632496446cc",
@@ -95,20 +95,7 @@
     "proofs/false/index-bounds/list-view-order.cinch": "refused",
     "proofs/false/index-bounds/list-view-range.cinch": "refused",
     "proofs/false/index-bounds/run-value.cinch": "refused"
-   },
-   "tail": [
-    "cinch-project: proofs/twins:",
-    "bootstrap.resolve:64:1: the parser cannot model this declaration: mapped-word-4: Window -> I64 -> I64",
-    "bootstrap.resolve:65:1: the parser cannot model this declaration: mapped-word-4 w i =",
-    "  let n = w.wlen in",
-    "  if 0 <= i && 4 <= n && nat/from-i64 i <= nat/from-i64 n - 4 then window-le32 n w.waddr i else 0",
-    "bootstrap.resolve:69:1: the parser cannot model this declaration: mapped-word-8: Window -> I64 -> I64",
-    "bootstrap.resolve:70:1: the parser cannot model this declaration: mapped-word-8 w i =",
-    "  let n = w.wlen in",
-    "  if 0 <= i && 8 <= n && nat/from-i64 i <= nat/from-i64 n - 8 then window-le64 n w.waddr i else 0",
-    "bootstrap.resolve:134:46: unknown name mapped-word (name is not in scope: mapped-word)",
-    "bootstrap.resolve:134:78: unknown name mapped-word (name is not in scope: mapped-word)"
-   ]
+   }
   }
  }
 }
