@@ -33,7 +33,7 @@ import data/int as int
 
 export ArrowError (..), count-i64, i64-text, nat-of, pair-one, pair-two, le32, le64, zeros, fits, bitmap-bytes
 export Mapping, mapping-addr, mapping-size, Buf, buf-of, buf-mapped, buf-len, buf-slice, buf-bytes, buf-pinned, buf-equals
-export rd-u8, rd-u16, rd-u32, rd-i32, rd-u64, rd-i64, sign-extend, buf-sum-ints, buf-sum-i64, buf-sum-i64-unproved, lab-sum
+export rd-u8, rd-u16, rd-u32, rd-i32, rd-u64, rd-i64, sign-extend, buf-sum-ints, buf-sum-i64, buf-sum-i64-unproved
 export IntSlots, with-int-slots, int-slots-len, int-slots-kind, int-slot, int-slot-of, sum-int-view
 export FloatSlots, with-float-slots, float-slots-len, float-slots-width, float-slot-of, half-to-f64
 export BoolSlots, with-bool-slots, bool-slots-len, bool-slot-of
@@ -395,112 +395,6 @@ sign-extend is-signed width v =
   let full = wrapping-shl-i64 1 (wrapping-i64-to-u32 width) in
   let half = wrapping-shr-i64 full 1 in
   if is-signed && half <= v then wrapping-sub-i64 v full else v
-
--- Lab: loops whose every operation is a local prim ------------------------
-
-prim l-add: I64 -> I64 -> I64
-  llvm {
-    %r = add i64 %0, %1
-    ret i64 %r
-  }
-
-prim l-sub: I64 -> I64 -> I64
-  llvm {
-    %r = sub i64 %0, %1
-    ret i64 %r
-  }
-
-prim l-and: I64 -> I64 -> I64
-  llvm {
-    %r = and i64 %0, %1
-    ret i64 %r
-  }
-
-prim l-shr: I64 -> I64 -> I64
-  llvm {
-    %r = lshr i64 %0, %1
-    ret i64 %r
-  }
-
-prim l-lt: I64 -> I64 -> Bool
-  llvm {
-    %c = icmp slt i64 %0, %1
-    %r = zext i1 %c to i8
-    ret i8 %r
-  }
-
-prim l-ld64: I64 -> I64 -> I64
-  unsafe llvm {
-    %p = inttoptr i64 %0 to ptr
-    %q = getelementptr i8, ptr %p, i64 %1
-    %v = load i64, ptr %q, align 1
-    ret i64 %v
-  } when endian little
-
-prim l-ld8: I64 -> I64 -> I64
-  unsafe llvm {
-    %p = inttoptr i64 %0 to ptr
-    %q = getelementptr i8, ptr %p, i64 %1
-    %v = load i8, ptr %q, align 1
-    %r = zext i8 %v to i64
-    ret i64 %r
-  }
-
-#[diverges]
-lab-plain: I64 -> I64 -> I64 -> I64 -> I64
-lab-plain a i n acc =
-  if l-lt i n then lab-plain a (l-add i 1) n (l-add acc (l-ld64 a (l-add i (l-add i (l-add i (l-add i (l-add i (l-add i (l-add i i))))))))) else acc
-
-#[diverges]
-lab-mask: I64 -> I64 -> I64 -> I64 -> I64 -> I64
-lab-mask a v i n acc =
-  if l-lt i n then
-      let bit = l-and (l-shr (l-ld8 v (l-shr i 3)) (l-and i 7)) 1 in
-      lab-mask a v (l-add i 1) n (l-add acc (l-and (l-ld64 a (l-add i (l-add i (l-add i (l-add i (l-add i (l-add i (l-add i i)))))))) (l-sub 0 bit)))
-    else acc
-
--- | 64 slots from `base` under validity word `w`.
-#[diverges]
-lab-word-in: I64 -> I64 -> I64 -> I64 -> I64 -> I64
-lab-word-in a w base b acc =
-  if l-lt b 64 then
-      let i = l-add base b in
-      lab-word-in a w base (l-add b 1) (l-add acc (l-and (l-ld64 a (l-add i (l-add i (l-add i (l-add i (l-add i (l-add i (l-add i i)))))))) (l-sub 0 (l-and (l-shr w b) 1))))
-    else acc
-
-#[diverges]
-lab-word: I64 -> I64 -> I64 -> I64 -> I64 -> I64
-lab-word a v base n acc =
-  if l-lt (l-add base 63) n then lab-word a v (l-add base 64) n (lab-word-in a (l-ld64 v (l-shr base 3)) base 0 acc)
-    else lab-mask a v base n acc
-
--- | `lab-word`, with every operation but the loads from the standard library.
-#[diverges]
-std-word-in: I64 -> I64 -> I64 -> I64 -> I64 -> I64
-std-word-in a w base b acc =
-  if b < 64 then
-      let i = wrapping-add-i64 base b in
-      std-word-in a w base (wrapping-add-i64 b 1) (wrapping-add-i64 acc (bit-and-i64 (l-ld64 a (wrapping-mul-i64 i 8)) (wrapping-sub-i64 0 (bit-and-i64 (wrapping-shr-i64 w (wrapping-i64-to-u32 b)) 1))))
-    else acc
-
-#[diverges]
-std-word: I64 -> I64 -> I64 -> I64 -> I64 -> I64
-std-word a v base n acc =
-  if wrapping-add-i64 base 63 < n then std-word a v (wrapping-add-i64 base 64) n (std-word-in a (l-ld64 v (wrapping-shr-i64 base 3)) base 0 acc)
-    else lab-mask a v base n acc
-
--- | A lab sum over the first `n` int64 values: `plain` unmasked, `mask` and
--- `word` masked by `validity`, slot by slot or 64 slots a word.
-lab-sum: String -> Buf -> Buf -> I64 -> Result ArrowError I64
-lab-sum how values validity n =
-  if n < 0 || not (items-in-range values 0 n 8) || not (in-range validity 0 (bitmap-bytes n)) then Err (Truncated n)
-    else case (values, validity) of
-      (Raw m off _, Raw vm voff _) -> Ok (at-mapped m off (\a -> at-mapped vm voff (\v ->
-        if how == "plain" then lab-plain a 0 n 0
-          else if how == "mask" then lab-mask a v 0 n 0
-          else if how == "std" then std-word a v 0 n 0
-          else lab-word a v 0 n 0)))
-      _ -> Err (Unsupported "lab sums read mappings only")
 
 -- Column kernels ------------------------------------------------------------
 

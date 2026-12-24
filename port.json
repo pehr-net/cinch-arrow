@@ -48,9 +48,15 @@
  },
  "proofs": {
   "effects/pure-core": {
-   "claim": "no export of arrow/array, buf, endian, ipc or metadata has an effect in its type, and the source of every module they reach, the standard library apart, holds no foreign import and no axiom, and no prim or raw-layer import beyond those `trusts` names: arrow/buf's 17 prims, twelve of which load from an address its callers bound, and foreign/managed, which keeps a mapped file alive. A store into a Bytes, the caller's included, shows in no type, so this says nothing of it",
+   "claim": "no export of arrow/array, buf, endian, ipc or metadata has an effect in its type, and the source of every module they reach, the standard library apart, holds no foreign import and no axiom, and no prim or raw-layer import beyond those `trusts` names: arrow/buf's 10 prims, each a load from an address its callers bound, and foreign/managed, which keeps a mapped file alive. A store into a Bytes, the caller's included, shows in no type, so this says nothing of it",
    "entry": "main.cinch",
-   "surface": ["arrow/array.cinch", "arrow/buf.cinch", "arrow/endian.cinch", "arrow/ipc.cinch", "arrow/metadata.cinch"],
+   "surface": [
+    "arrow/array.cinch",
+    "arrow/buf.cinch",
+    "arrow/endian.cinch",
+    "arrow/ipc.cinch",
+    "arrow/metadata.cinch"
+   ],
    "trusts": {
     "arrow/buf.raw-u8": "loads from a mapped file by address, which no Bytes function can; the reader's loads carry a proved bound (Window), a view proves its position below a count checked once by hand, and the column kernels check their range once by hand",
     "arrow/buf.raw-le32": "loads from a mapped file by address, which no Bytes function can; the reader's loads carry a proved bound (Window), a view proves its position below a count checked once by hand, and the column kernels check their range once by hand",
@@ -62,21 +68,20 @@
     "arrow/buf.slot-s32": "loads one slot of a mapped column by address, for speed; the whole range is checked once, by hand, and a view also proves the slot below its count",
     "arrow/buf.slot-u32": "loads one slot of a mapped column by address, for speed; the whole range is checked once, by hand, and a view also proves the slot below its count",
     "arrow/buf.slot-i64": "loads one slot of a mapped column by address, for speed; the whole range is checked once, by hand, and a view also proves the slot below its count",
-    "arrow/buf.l-add": "one machine instruction on integers, touching no memory; part of a speed experiment",
-    "arrow/buf.l-sub": "one machine instruction on integers, touching no memory; part of a speed experiment",
-    "arrow/buf.l-and": "one machine instruction on integers, touching no memory; part of a speed experiment",
-    "arrow/buf.l-shr": "one machine instruction on integers, touching no memory; part of a speed experiment",
-    "arrow/buf.l-lt": "one machine instruction on integers, touching no memory; part of a speed experiment",
-    "arrow/buf.l-ld64": "loads by address in a speed experiment; the caller checks the range once, by hand",
-    "arrow/buf.l-ld8": "loads by address in a speed experiment; the caller checks the range once, by hand",
     "foreign/managed": "keeps a mapped file open while a slice of it is alive, and unmaps it after the last"
    },
    "false": "proofs/false/effects-ambient"
   },
   "effects/capability-only": {
-   "claim": "no export of arrow/array, buf, endian, ipc or metadata does input or output, so none reaches a network, file, clock, environment or random source without a capability: the source of every module they reach, the standard library apart, holds no foreign import and no axiom, and no prim or raw-layer import beyond those `trusts` names: arrow/buf's 17 prims, twelve of which load from an address its callers bound, and foreign/managed, which keeps a mapped file alive. arrow/mapped and arrow/compress are outside the claim: their exports are [IO] and take no capability",
+   "claim": "no export of arrow/array, buf, endian, ipc or metadata does input or output, so none reaches a network, file, clock, environment or random source without a capability: the source of every module they reach, the standard library apart, holds no foreign import and no axiom, and no prim or raw-layer import beyond those `trusts` names: arrow/buf's 10 prims, each a load from an address its callers bound, and foreign/managed, which keeps a mapped file alive. arrow/mapped and arrow/compress are outside the claim: their exports are [IO] and take no capability",
    "entry": "main.cinch",
-   "surface": ["arrow/array.cinch", "arrow/buf.cinch", "arrow/endian.cinch", "arrow/ipc.cinch", "arrow/metadata.cinch"],
+   "surface": [
+    "arrow/array.cinch",
+    "arrow/buf.cinch",
+    "arrow/endian.cinch",
+    "arrow/ipc.cinch",
+    "arrow/metadata.cinch"
+   ],
    "trusts": {
     "arrow/buf.raw-u8": "loads from a mapped file by address, which no Bytes function can; the reader's loads carry a proved bound (Window), a view proves its position below a count checked once by hand, and the column kernels check their range once by hand",
     "arrow/buf.raw-le32": "loads from a mapped file by address, which no Bytes function can; the reader's loads carry a proved bound (Window), a view proves its position below a count checked once by hand, and the column kernels check their range once by hand",
@@ -88,13 +93,6 @@
     "arrow/buf.slot-s32": "loads one slot of a mapped column by address, for speed; the whole range is checked once, by hand, and a view also proves the slot below its count",
     "arrow/buf.slot-u32": "loads one slot of a mapped column by address, for speed; the whole range is checked once, by hand, and a view also proves the slot below its count",
     "arrow/buf.slot-i64": "loads one slot of a mapped column by address, for speed; the whole range is checked once, by hand, and a view also proves the slot below its count",
-    "arrow/buf.l-add": "one machine instruction on integers, touching no memory; part of a speed experiment",
-    "arrow/buf.l-sub": "one machine instruction on integers, touching no memory; part of a speed experiment",
-    "arrow/buf.l-and": "one machine instruction on integers, touching no memory; part of a speed experiment",
-    "arrow/buf.l-shr": "one machine instruction on integers, touching no memory; part of a speed experiment",
-    "arrow/buf.l-lt": "one machine instruction on integers, touching no memory; part of a speed experiment",
-    "arrow/buf.l-ld64": "loads by address in a speed experiment; the caller checks the range once, by hand",
-    "arrow/buf.l-ld8": "loads by address in a speed experiment; the caller checks the range once, by hand",
     "foreign/managed": "keeps a mapped file open while a slice of it is alive, and unmaps it after the last"
    },
    "false": "proofs/false/effects-ambient"
@@ -102,12 +100,19 @@
   "effects/foreign-listed": {
    "claim": "arrow/array, buf, endian, ipc, metadata and mapped reach no C symbol, by a foreign import or from a prim; what the standard library calls is the compiler's. arrow/mapped's munmap is a system call in a prim's assembly, which is no C symbol. arrow/compress, which calls cinch_arrow_decompress in this package's Rust codecs, is outside the claim, since the prove step does not link them",
    "entry": "main.cinch",
-   "surface": ["arrow/array.cinch", "arrow/buf.cinch", "arrow/endian.cinch", "arrow/ipc.cinch", "arrow/metadata.cinch", "arrow/mapped.cinch"],
+   "surface": [
+    "arrow/array.cinch",
+    "arrow/buf.cinch",
+    "arrow/endian.cinch",
+    "arrow/ipc.cinch",
+    "arrow/metadata.cinch",
+    "arrow/mapped.cinch"
+   ],
    "foreign": [],
    "false": "proofs/false/effects-foreign"
   },
   "parser/bounds": {
-   "claim": "every byte the IPC reader loads, from a file in memory or mapped, is in bounds: arrow/ipc, metadata, array's slot accessors and endian read through arrow/buf's rd-* and buf-bytes, whose loads each carry their bound in the slice as a precondition the guard at the site discharges, as does a slice of a slice, and through cinch-flatbuffers' reads, checked in the same build. Trusted, not proved: that a mapping holds the bytes the kernel reported at the address it gave (buf-mapped, which only arrow/mapped calls; a file cut short while mapped included), and the three unsafe loads behind window-u8, window-le32 and window-le64. By reading, not proved: that the length a load's bound is proved against belongs to the address or bytes it loads from; every caller takes both from one record. Outside the claim: the column kernels and slot views (with-*-slots, buf-sum-*, lab-sum), which load mapped memory by address after one range check and answer to kernel/bounds, and arrow/compress's codecs, which are Rust. Checked with cinch-flatbuffers' branch proofs/parser-set, not a release",
+   "claim": "every byte the IPC reader loads, from a file in memory or mapped, is in bounds: arrow/ipc, metadata, array's slot accessors and endian read through arrow/buf's rd-* and buf-bytes, whose loads each carry their bound in the slice as a precondition the guard at the site discharges, as does a slice of a slice, and through cinch-flatbuffers' reads, checked in the same build. Trusted, not proved: that a mapping holds the bytes the kernel reported at the address it gave (buf-mapped, which only arrow/mapped calls; a file cut short while mapped included), and the three unsafe loads behind window-u8, window-le32 and window-le64. By reading, not proved: that the length a load's bound is proved against belongs to the address or bytes it loads from; every caller takes both from one record. Outside the claim: the column kernels and slot views (with-*-slots, buf-sum-*), which load mapped memory by address after one range check and answer to kernel/bounds, and arrow/compress's codecs, which are Rust. Checked with cinch-flatbuffers' branch proofs/parser-set, not a release",
    "status": "partial",
    "tested": "that window-of alone makes a Window over a mapping, and that only arrow/mapped calls buf-mapped: review, and main.cinch's round trip through a mapped file",
    "check": "proofs/read-check.cinch",
@@ -137,7 +142,7 @@
    "false": "proofs/false/read-no-fault"
   },
   "kernel/bounds": {
-   "claim": "every index and range arrow/array hands out from a file's data lies in the array it points into, tested where it is used: a list, list view, fixed-size list or map slot's range in its child (arr-range), a dictionary index in its chunk (arr-dict-slot), and a run in the values child (arr-run). Not proved, and in this key: the loads of the column kernels and slot views in arrow/buf (buf-sum-*, with-*-slots, lab-sum), which go by address after one test of the whole range, a view's reads each proving their slot below a count, that the count, load kind and width are those of the address being by reading; and a union slot in its child (arr-union), tested when the file is read",
+   "claim": "every index and range arrow/array hands out from a file's data lies in the array it points into, tested where it is used: a list, list view, fixed-size list or map slot's range in its child (arr-range), a dictionary index in its chunk (arr-dict-slot), and a run in the values child (arr-run). Not proved, and in this key: the loads of the column kernels and slot views in arrow/buf (buf-sum-*, with-*-slots), which go by address after one test of the whole range, a view's reads each proving their slot below a count, that the count, load kind and width are those of the address being by reading; and a union slot in its child (arr-union), tested when the file is read",
    "status": "partial",
    "tested": "the kernels' and views' loads: each buffer's length once per call against an exact product, and gold's SUMS mode, which requires every column's kernel, view and slot reads to agree; a union slot: check-union, on every slot when the file is read",
    "check": "proofs/index-check.cinch",
@@ -225,41 +230,238 @@
    "script": "steps/package.sh"
   }
  },
- "benches": {"compare": {
-  "subject": "read and sum an Arrow IPC file, 4 columns of 7,999,992 rows, a tenth null",
-  "cases": {
-   "sum/int64": "sum every int64 column of the file, read in place",
-   "sum/int8": "sum every int8 column of the file, read in place",
-   "sum/uint16": "sum every uint16 column of the file, read in place",
-   "sum/int32": "sum every int32 column of the file, read in place"
+ "benches": {
+  "compare": {
+   "subject": "read and sum an Arrow IPC file, 4 columns of 7,999,992 rows, a tenth null",
+   "cases": {
+    "sum/int64": "sum every int64 column of the file, read in place",
+    "sum/int8": "sum every int8 column of the file, read in place",
+    "sum/uint16": "sum every uint16 column of the file, read in place",
+    "sum/int32": "sum every int32 column of the file, read in place"
+   }
+  },
+  "compilers": {
+   "subject": "read and sum an Arrow IPC file of 4 columns, 7,999,992 rows, built by each compiler",
+   "cases": {
+    "start-up/int64": "start the program and return at once, the start-up every case also pays",
+    "sum/int64": "sum every int64 column with the bulk kernel, nulls as zero",
+    "sum/int8": "sum every int8 column with the bulk kernel, nulls as zero",
+    "sum/uint16": "sum every uint16 column with the bulk kernel, nulls as zero",
+    "sum/int32": "sum every int32 column with the bulk kernel, nulls as zero",
+    "slots/int64": "sum every int64 column slot by slot",
+    "reader/int64": "sum every int64 column slot by slot, through a reader entered once per array",
+    "values/int64": "sum every int64 values buffer, one checked read per value",
+    "bulk/int64": "sum every int64 values buffer, one check per buffer"
+   }
+  },
+  "speed-patches": {
+   "subject": "read and sum an Arrow IPC file of 4 columns, 7,999,992 rows, built by Stage 3 with and without single patches",
+   "cases": {
+    "start-up/int64": "start the program and return at once, the start-up every case also pays",
+    "sum/int64": "sum every int64 column with the bulk kernel, nulls as zero",
+    "sum/int8": "sum every int8 column with the bulk kernel, nulls as zero",
+    "sum/uint16": "sum every uint16 column with the bulk kernel, nulls as zero",
+    "sum/int32": "sum every int32 column with the bulk kernel, nulls as zero",
+    "slots/int64": "sum every int64 column slot by slot",
+    "reader/int64": "sum every int64 column slot by slot, through a reader entered once per array",
+    "values/int64": "sum every int64 values buffer, one checked read per value",
+    "bulk/int64": "sum every int64 values buffer, one check per buffer"
+   }
   }
  },
- "compilers": {
-  "subject": "read and sum an Arrow IPC file of 4 columns, 7,999,992 rows, built by each compiler",
-  "cases": {
-   "start-up/int64": "start the program and return at once, the start-up every case also pays",
-   "sum/int64": "sum every int64 column with the bulk kernel, nulls as zero",
-   "sum/int8": "sum every int8 column with the bulk kernel, nulls as zero",
-   "sum/uint16": "sum every uint16 column with the bulk kernel, nulls as zero",
-   "sum/int32": "sum every int32 column with the bulk kernel, nulls as zero",
-   "slots/int64": "sum every int64 column slot by slot",
-   "reader/int64": "sum every int64 column slot by slot, through a reader entered once per array",
-   "values/int64": "sum every int64 values buffer, one checked read per value",
-   "bulk/int64": "sum every int64 values buffer, one check per buffer"
+ "environment": {
+  "trusted-base": {
+   "obligation-generation": {
+    "relied_on_by": "every claim"
+   },
+   "arithmetic-checker": {
+    "relied_on_by": [
+     "parser/bounds",
+     "parser/no-fault",
+     "kernel/bounds"
+    ]
+   },
+   "bit-vector-checker": {
+    "not_relied_on": "no proof here is by bv_decide; cinch-flatbuffers' lemmas that are belong to its own claims"
+   },
+   "sat-checker": {
+    "not_relied_on": "no prim the port reaches carries a body marked justify verify; arrow/buf's prims are trusted, in the row raw-loads"
+   },
+   "core-recheck": {
+    "relied_on_by": "every claim"
+   },
+   "compiler-build": {
+    "relied_on_by": "every claim"
+   },
+   "lowering": {
+    "relied_on_by": "every claim"
+   },
+   "runtime": {
+    "relied_on_by": [
+     "parser/bounds",
+     "parser/no-fault",
+     "kernel/bounds"
+    ]
+   },
+   "declared-preconditions": {
+    "relied_on_by": [
+     "parser/bounds",
+     "parser/no-fault",
+     "kernel/bounds"
+    ]
+   },
+   "foreign-code": {
+    "relied_on_by": [
+     "parser/bounds",
+     "parser/no-fault",
+     "kernel/bounds",
+     "effects/pure-core",
+     "effects/capability-only"
+    ]
+   },
+   "effect-checker": {
+    "assumed": "a function whose type shows no effect has none, the ways past the checker that the kit's source check knows aside",
+    "relied_on_by": [
+     "effects/pure-core",
+     "effects/capability-only",
+     "effects/foreign-listed"
+    ],
+    "tested": "four false programs, each taking one of those ways, are refused",
+    "note": "the soundness of Cinch's effect checker is under audit; a way nobody has found would be missed"
+   },
+   "raw-loads": {
+    "assumed": "arrow/buf's 10 prims load the byte or word at the address they are given, and nothing else",
+    "relied_on_by": [
+     "parser/bounds",
+     "parser/no-fault",
+     "kernel/bounds",
+     "effects/pure-core",
+     "effects/capability-only"
+    ],
+    "tested": "main.cinch's round trip through a mapped file, and gold's SUMS mode, which compares every column's kernel, view and checked reads"
+   },
+   "mapping": {
+    "assumed": "a mapped file holds the bytes the kernel reported, at the address it gave, until foreign/managed unmaps it after its last slice; only arrow/mapped calls buf-mapped, which states them",
+    "relied_on_by": [
+     "parser/bounds",
+     "parser/no-fault"
+    ],
+    "tested": "main.cinch's round trip through a mapped file",
+    "note": "a file cut short while mapped faults the reader, as it does every reader of a mapped file; nothing tests that"
+   },
+   "length-of-its-address": {
+    "assumed": "the length, load kind and width a load is proved against are those of the address it loads from",
+    "relied_on_by": [
+     "parser/bounds",
+     "parser/no-fault",
+     "kernel/bounds"
+    ],
+    "tested": "nothing",
+    "note": "by reading: every caller takes them from one record. The checker accepts a pair that does not match, so no false program can show it"
+   },
+   "range-checked-once": {
+    "assumed": "the column kernels and slot views check their whole range before they load by address",
+    "relied_on_by": [
+     "kernel/bounds"
+    ],
+    "tested": "malformed.cinch, whose overflowing lengths are refused, one of them mapped, and gold's SUMS mode",
+    "note": "the kernels' loads carry no proof"
+   },
+   "flatbuffers": {
+    "assumed": "cinch-flatbuffers' verifier accepts only buffers whose reads are in bounds",
+    "relied_on_by": [
+     "parser/bounds",
+     "parser/no-fault"
+    ],
+    "tested": "main.cinch's damaged files, and cinch-flatbuffers' own suite and claims",
+    "note": "each of its loads also tests its bound, and is checked in the build of these claims"
+   },
+   "memory-and-stack": {
+    "assumed": "memory and stack suffice: running out of either is outside every claim",
+    "relied_on_by": "every claim",
+    "tested": "nothing",
+    "note": "arrow/compress allocates the length a compressed buffer states, without a limit"
+   },
+   "platform": {
+    "assumed": "64-bit little-endian Linux",
+    "relied_on_by": "every claim",
+    "tested": "the suites, on the x86-64 test machines only",
+    "note": "a big-endian build stops at the raw loads, which are declared for little-endian targets"
+   }
+  },
+  "isolation": {
+   "files": {
+    "excluded_by": [
+     "effects/pure-core"
+    ],
+    "not_shown": "the claim is of the library modules it names: arrow/mapped, which opens and maps a file, and arrow/compress are outside it"
+   },
+   "standard-streams": {
+    "excluded_by": [
+     "effects/pure-core"
+    ],
+    "not_shown": "the claim is of the library modules it names: arrow/mapped, which opens and maps a file, and arrow/compress are outside it"
+   },
+   "network": {
+    "excluded_by": [
+     "effects/pure-core"
+    ],
+    "not_shown": "the claim is of the library modules it names: arrow/mapped, which opens and maps a file, and arrow/compress are outside it"
+   },
+   "environment-variables": {
+    "excluded_by": [
+     "effects/pure-core"
+    ],
+    "not_shown": "the claim is of the library modules it names: arrow/mapped, which opens and maps a file, and arrow/compress are outside it"
+   },
+   "processes": {
+    "excluded_by": [
+     "effects/pure-core"
+    ],
+    "not_shown": "the claim is of the library modules it names: arrow/mapped, which opens and maps a file, and arrow/compress are outside it"
+   },
+   "clock": {
+    "excluded_by": [
+     "effects/pure-core"
+    ],
+    "not_shown": "the claim is of the library modules it names: arrow/mapped, which opens and maps a file, and arrow/compress are outside it"
+   },
+   "randomness": {
+    "excluded_by": [
+     "effects/pure-core"
+    ],
+    "not_shown": "the claim is of the library modules it names: arrow/mapped, which opens and maps a file, and arrow/compress are outside it"
+   },
+   "foreign-calls": {
+    "excluded_by": [
+     "effects/foreign-listed"
+    ],
+    "not_shown": "arrow/compress, which calls the Rust codecs, is outside the claim; arrow/mapped's munmap is a system call in a prim's assembly, which the list does not hold; nor does it hold the runtime built-ins the standard library uses"
+   },
+   "raw-memory": {
+    "used": "arrow/buf loads from a mapped file by address, through 10 prims; the reader's loads carry a proved bound, the column kernels and slot views check their range once",
+    "not_shown": "that the kernels' and views' loads are in bounds, which kernel/bounds says is not proved. No prim here stores, and arrow/mapped's unmap is outside the effects claims"
+   },
+   "caller-buffers": {
+    "open": "read from the source: every store goes to a buffer the function has just made. The type cannot say so, since a store into a Bytes shows in no type",
+    "not_shown": "that no write reaches a buffer the caller holds"
+   },
+   "input-changed-by-task": {
+    "open": "not tried for this port; DEFLATE's owner found that plain dd48b4847 refuses a program handing one Bytes to two tasks",
+    "not_shown": "anything about this reader: no claim here keeps that rule checked"
+   },
+   "input-changed-by-foreign-code": {
+    "open": "no Cinch proof can see it: a caller that shares the bytes with foreign code must not let it write while a table reads them",
+    "not_shown": "that values stay the same between two reads; each access is still tested against its length"
+   },
+   "input-changed-by-another-process": {
+    "open": "a mapped file can be changed by whatever else holds it open. Metadata is verified and read in a private copy, and an index or range from the data is tested again where it is used",
+    "not_shown": "that values stay the same between two reads, or that the file is not cut short, which stops the program with a bus error"
+   },
+   "memory-exhaustion": {
+    "open": "the runtime stops the program. A plain file's arrays are views of it; a compressed buffer is given the length it states, without a limit",
+    "not_shown": "how much memory a file needs"
+   }
   }
- },
- "speed-patches": {
-  "subject": "read and sum an Arrow IPC file of 4 columns, 7,999,992 rows, built by Stage 3 with and without single patches",
-  "cases": {
-   "start-up/int64": "start the program and return at once, the start-up every case also pays",
-   "sum/int64": "sum every int64 column with the bulk kernel, nulls as zero",
-   "sum/int8": "sum every int8 column with the bulk kernel, nulls as zero",
-   "sum/uint16": "sum every uint16 column with the bulk kernel, nulls as zero",
-   "sum/int32": "sum every int32 column with the bulk kernel, nulls as zero",
-   "slots/int64": "sum every int64 column slot by slot",
-   "reader/int64": "sum every int64 column slot by slot, through a reader entered once per array",
-   "values/int64": "sum every int64 values buffer, one checked read per value",
-   "bulk/int64": "sum every int64 values buffer, one check per buffer"
-  }
- }}
+ }
 }
