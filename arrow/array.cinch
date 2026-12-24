@@ -344,9 +344,9 @@ present a i r = if arr-valid a i then ok-option r else None
 int-at: Buf -> I64 -> I64 -> Bool -> Result ArrowError I64
 int-at b i width is-signed =
   let p = wrapping-mul-i64 i (wrapping-shr-i64 width 3) in
-  if eq-i64 width 8 then map-result (\v -> sign-extend is-signed 8 (u8-to-i64 v)) (rd-u8 b p)
-    else if eq-i64 width 16 then map-result (\v -> sign-extend is-signed 16 v) (rd-u16 b p)
-    else if eq-i64 width 32 then map-result (\v -> sign-extend is-signed 32 (u32-to-i64 v)) (rd-u32 b p)
+  if eq-i64 width 8 then result/map (\v -> sign-extend is-signed 8 (u8-to-i64 v)) (rd-u8 b p)
+    else if eq-i64 width 16 then result/map (\v -> sign-extend is-signed 16 v) (rd-u16 b p)
+    else if eq-i64 width 32 then result/map (\v -> sign-extend is-signed 32 (u32-to-i64 v)) (rd-u32 b p)
     else rd-i64 b p
 
 -- | Slot `i` of an integer-valued array: Int, Date, Time, Timestamp, Duration
@@ -387,9 +387,9 @@ f64-to-half f =
 arr-float: ArrowArray -> I64 -> Option F64
 arr-float a i = case a.kind of
   TFloat width ->
-    if eq-i64 width 64 then present a i (map-result f64-from-bits (rd-u64 a.values (wrapping-mul-i64 8 i)))
-      else if eq-i64 width 32 then present a i (map-result (\v -> f32-to-f64 (f32-from-bits v)) (rd-u32 a.values (wrapping-mul-i64 4 i)))
-      else present a i (map-result half-to-f64 (rd-u16 a.values (wrapping-mul-i64 2 i)))
+    if eq-i64 width 64 then present a i (result/map f64-from-bits (rd-u64 a.values (wrapping-mul-i64 8 i)))
+      else if eq-i64 width 32 then present a i (result/map (\v -> f32-to-f64 (f32-from-bits v)) (rd-u32 a.values (wrapping-mul-i64 4 i)))
+      else present a i (result/map half-to-f64 (rd-u16 a.values (wrapping-mul-i64 2 i)))
   _ -> None
 
 arr-bool: ArrowArray -> I64 -> Option Bool
@@ -483,7 +483,7 @@ utf8-raw a i =
 utf8-at: ArrowArray -> I64 -> Result ArrowError String
 utf8-at a i = do
   raw <-? utf8-raw a i
-  case string-from-bytes (buf-bytes raw) of
+  case string/from-bytes (buf-bytes raw) of
     None -> Err BadUtf8
     Some text -> Ok text
 
@@ -530,7 +530,7 @@ arr-union a i = case a.kind of
   TUnion mode ids _ ->
     if i < 0 || a.len <= i then None
       else case (rd-u8 a.values i, mode) of
-        (Ok tid, Sparse) -> map-option (\p -> (p, i)) (union-position ids (sign-extend True 8 (u8-to-i64 tid)))
+        (Ok tid, Sparse) -> option/map (\p -> (p, i)) (union-position ids (sign-extend True 8 (u8-to-i64 tid)))
         (Ok tid, Dense) -> case (union-position ids (sign-extend True 8 (u8-to-i64 tid)), rd-i32 a.offsets (wrapping-mul-i64 4 i)) of
           (Some p, Ok off) -> Some (p, off)
           _ -> None
@@ -645,7 +645,7 @@ check-indices a size = each-slot a.len (\i ->
 attach: Dicts -> Field -> ArrowArray -> Result ArrowError ArrowArray
 attach ds f a = case f.dict of
   Some d -> case id-lookup d.dict-id ds.known of
-    None -> Err (Malformed (string-concat "no dictionary with id " (i64-text d.dict-id)))
+    None -> Err (Malformed (string/concat "no dictionary with id " (i64-text d.dict-id)))
     Some chunks -> do
       ok <-? check-indices a (foldr (\c n -> wrapping-add-i64 c.len n) 0 chunks)
       Ok (with-dict a (DictChunks (arrays-of chunks)))
@@ -698,18 +698,18 @@ id-lookup k xs = case xs of
 -- | Pack booleans LSB-first; `acc` holds the byte being filled, `k` its next bit.
 pack-bits: List Bool -> BytesBuilder %1 -> U32 -> U32 -> Bytes
 pack-bits xs bb acc k = case xs of
-  Nil -> if eq-u32 k 0 then bb-finish bb else bb-finish (bb-push-u8 bb (wrapping-u32-to-u8 acc))
+  Nil -> if eq-u32 k 0 then bytes-builder/finish bb else bytes-builder/finish (bytes-builder/push-u8 bb (wrapping-u32-to-u8 acc))
   Cons x rest ->
     let acc2 = if x then bit-or-u32 acc (wrapping-shl-u32 1 k) else acc in
-    if eq-u32 k 7 then pack-bits rest (bb-push-u8 bb (wrapping-u32-to-u8 acc2)) 0 0
+    if eq-u32 k 7 then pack-bits rest (bytes-builder/push-u8 bb (wrapping-u32-to-u8 acc2)) 0 0
       else pack-bits rest bb acc2 (wrapping-add-u32 k 1)
 
 bitmap: List Bool -> Bytes
-bitmap bs = pack-bits bs (bb-with-capacity 8) 0 0
+bitmap bs = pack-bits bs (bytes-builder/with-capacity 8) 0 0
 
 -- | An empty buffer, made per use (see `magic` in arrow/ipc).
 none: Unit -> Buf
-none _ = buf-of (bytes-new 0)
+none _ = buf-of (bytes/new 0)
 
 -- | An array from its parts. `valid` gives each slot's validity, or is
 -- `None` for a layout without a bitmap (Null, Union, RunEndEncoded); a Null
@@ -735,31 +735,31 @@ slots-valid xs = Some (map is-some xs)
 push-ints: List (Option I64) -> BytesBuilder %1 -> BytesBuilder
 push-ints xs bb = case xs of
   Nil -> bb
-  Cons x rest -> push-ints rest (bb-push-u64-le bb (wrapping-i64-to-u64 (from-option 0 x)))
+  Cons x rest -> push-ints rest (bytes-builder/push-u64-le bb (wrapping-i64-to-u64 (option/from 0 x)))
 
 arr-from-ints: List (Option I64) -> ArrowArray
 arr-from-ints xs =
   let n = count-i64 xs in
-  arr-build (TInt 64 True) n (slots-valid xs) (bytes-new 0) (bb-finish (push-ints xs (bb-with-capacity (wrapping-mul-i64 8 n))))
-    (bytes-new 0) Nil Nil NoDict
+  arr-build (TInt 64 True) n (slots-valid xs) (bytes/new 0) (bytes-builder/finish (push-ints xs (bytes-builder/with-capacity (wrapping-mul-i64 8 n))))
+    (bytes/new 0) Nil Nil NoDict
 
 arr-from-bools: List (Option Bool) -> ArrowArray
 arr-from-bools xs =
-  arr-build TBool (count-i64 xs) (slots-valid xs) (bytes-new 0) (bitmap (map (from-option False) xs)) (bytes-new 0) Nil Nil NoDict
+  arr-build TBool (count-i64 xs) (slots-valid xs) (bytes/new 0) (bitmap (map (option/from False) xs)) (bytes/new 0) Nil Nil NoDict
 
 push-offsets: List Bytes -> I64 -> BytesBuilder %1 -> BytesBuilder
 push-offsets raws at bb = case raws of
   Nil -> bb
   Cons r rest ->
-    let next = wrapping-add-i64 at (bytes-len-i64 r) in
-    push-offsets rest next (bb-push-u32-le bb (wrapping-i64-to-u32 next))
+    let next = wrapping-add-i64 at (bytes/len-i64 r) in
+    push-offsets rest next (bytes-builder/push-u32-le bb (wrapping-i64-to-u32 next))
 
 arr-from-strings: List (Option String) -> ArrowArray
 arr-from-strings xs =
-  let raws = map (\x -> string-to-bytes (from-option "" x)) xs in
+  let raws = map (\x -> string/to-bytes (option/from "" x)) xs in
   let n = count-i64 xs in
-  let first = bb-push-u32-le (bb-with-capacity (wrapping-mul-i64 4 (wrapping-add-i64 n 1))) 0 in
-  arr-build TUtf8 n (slots-valid xs) (bb-finish (push-offsets raws 0 first)) (bytes-concat raws) (bytes-new 0) Nil Nil NoDict
+  let first = bytes-builder/push-u32-le (bytes-builder/with-capacity (wrapping-mul-i64 4 (wrapping-add-i64 n 1))) 0 in
+  arr-build TUtf8 n (slots-valid xs) (bytes-builder/finish (push-offsets raws 0 first)) (build/concat raws) (bytes/new 0) Nil Nil NoDict
 
 -- Using ---------------------------------------------------------------------
 
@@ -775,7 +775,7 @@ table-rows t = foldr (\b acc -> wrapping-add-i64 b.rows acc) 0 t.batches
 sum-ints: ArrowArray -> Nat -> I64 -> I64 -> I64
 sum-ints a k i acc =
   if k == 0 then acc
-    else sum-ints a (k - 1) (wrapping-add-i64 i 1) (wrapping-add-i64 acc (from-option 0 (arr-int a i)))
+    else sum-ints a (k - 1) (wrapping-add-i64 i 1) (wrapping-add-i64 acc (option/from 0 (arr-int a i)))
 
 -- | The sum of an integer array's non-null values, through `buf-sum-ints`.
 -- A non-integer array, or one whose buffers are too short, sums to 0.
@@ -842,4 +842,4 @@ column-sum-reader t col = sum-batches (\a -> with-int-array a (\r -> case r of
 
 sum-batches: (ArrowArray -> I64) -> Table -> Nat -> I64
 sum-batches f t col =
-  foldr (\b acc -> wrapping-add-i64 acc (from-option 0 (map-option f (nth col b.columns)))) 0 t.batches
+  foldr (\b acc -> wrapping-add-i64 acc (option/from 0 (option/map f (nth col b.columns)))) 0 t.batches

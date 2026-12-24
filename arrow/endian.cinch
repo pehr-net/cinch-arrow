@@ -41,13 +41,13 @@ byte-at b i = case rd-u8 b i of
 push-reversed: Buf -> I64 -> I64 -> BytesBuilder %1 -> BytesBuilder
 push-reversed b at n bb =
   if n <= 0 then bb
-    else push-reversed b at (wrapping-sub-i64 n 1) (bb-push-u8 bb (byte-at b (wrapping-add-i64 at (wrapping-sub-i64 n 1))))
+    else push-reversed b at (wrapping-sub-i64 n 1) (bytes-builder/push-u8 bb (byte-at b (wrapping-add-i64 at (wrapping-sub-i64 n 1))))
 
 -- | Bytes [at, at+n) of `b`, in order.
 push-copied: Buf -> I64 -> I64 -> BytesBuilder %1 -> BytesBuilder
 push-copied b at n bb =
   if n <= 0 then bb
-    else push-copied b (wrapping-add-i64 at 1) (wrapping-sub-i64 n 1) (bb-push-u8 bb (byte-at b at))
+    else push-copied b (wrapping-add-i64 at 1) (wrapping-sub-i64 n 1) (bytes-builder/push-u8 bb (byte-at b at))
 
 -- | From `at`, records of `width` bytes (`step` as a `Nat`), each laid out as
 -- `pattern`'s fields, every field reversed; `left` counts the bytes from `at`
@@ -75,7 +75,7 @@ swap-record b pattern at avail bb = case pattern of
 swap-pattern: List I64 -> Buf -> Buf
 swap-pattern pattern b =
   let width = foldr (\w n -> wrapping-add-i64 w n) 0 pattern in
-  buf-of (bb-finish (swap-records b pattern width (nat-of width) 0 (nat-of (buf-len b)) (bb-with-capacity (buf-len b))))
+  buf-of (bytes-builder/finish (swap-records b pattern width (nat-of width) 0 (nat-of (buf-len b)) (bytes-builder/with-capacity (buf-len b))))
 
 -- | A big-endian 32-bit value at `at`.
 be32: Buf -> I64 -> I64
@@ -100,7 +100,7 @@ swap-view-list b at left bb =
       swap-view-list b (wrapping-add-i64 at 16) (left - 16) bb2
 
 swap-views: Buf -> Buf
-swap-views b = buf-of (bb-finish (swap-view-list b 0 (nat-of (buf-len b)) (bb-with-capacity (buf-len b))))
+swap-views b = buf-of (bytes-builder/finish (swap-view-list b 0 (nat-of (buf-len b)) (bytes-builder/with-capacity (buf-len b))))
 
 -- | The values buffer of an array of layout type `t`, little-endian.
 values-to-little: ArrowType -> Buf -> Buf

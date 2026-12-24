@@ -41,26 +41,26 @@ import data/json
 import data/list
 import data/nat
 import data/option
-import data/path (path-from-string)
+import data/path
 import data/result
 import data/string
 import effect/fs
 import effect/process
 import text/json (parse-json)
-import text/parse (ParseOutcome, Parsed, Failed)
+import text/parse (Outcome, Parsed, Failed)
 
 data Args = { json: String, arrow: String, mode: String }
 
 say: String -> [IO] Unit
-say s = ioWrite (string-to-bytes (string-concat s "\n"))
+say s = ioWrite (string/to-bytes (string/concat s "\n"))
 
 -- | The text after `prefix` when `s` starts with it.
 after: String -> String -> Option String
 after prefix s =
-  let n = bytes-len (string-to-bytes prefix) in
-  let m = bytes-len (string-to-bytes s) in
-  case string-substring-index prefix s of
-    Some i -> if i == 0 then Some (string-slice-bytes s n m) else None
+  let n = bytes/len (string/to-bytes prefix) in
+  let m = bytes/len (string/to-bytes s) in
+  case string/substring-index prefix s of
+    Some i -> if i == 0 then Some (string/slice-bytes s n m) else None
     None -> None
 
 -- | Fold one word of the command line into `a`. `--integration` is the
@@ -76,12 +76,12 @@ take-arg a w = case after "--json=" w of
 
 error-text: ArrowError -> String
 error-text e = case e of
-  Truncated at -> string-concat "truncated at byte " (i64-text at)
+  Truncated at -> string/concat "truncated at byte " (i64-text at)
   BadMagic -> "not an Arrow file"
   BadUtf8 -> "invalid UTF-8"
-  Unsupported what -> string-concat "unsupported: " what
-  Malformed what -> string-concat "malformed: " what
-  OsError call errno -> string-concat call (string-concat " failed, errno " (i64-text errno))
+  Unsupported what -> string/concat "unsupported: " what
+  Malformed what -> string/concat "malformed: " what
+  OsError call errno -> string/concat call (string/concat " failed, errno " (i64-text errno))
 
 -- | Report `e` and choose its exit status.
 fail-with: ArrowError -> [IO] Int
@@ -93,11 +93,11 @@ fail-with e = do
 
 read-json: String -> [IO] Result ArrowError Table
 read-json path = do
-  raw <- fs-read (path-from-string path)
+  raw <- fs/read (from-string path)
   case raw of
-    Err _ -> Err (Malformed (string-concat "cannot read " path))
+    Err _ -> Err (Malformed (string/concat "cannot read " path))
     Ok src -> case parse-json path src of
-      Failed _ -> Err (Malformed (string-concat "invalid JSON in " path))
+      Failed _ -> Err (Malformed (string/concat "invalid JSON in " path))
       Parsed j _ -> json-table j
 
 json-to-arrow: Args -> [IO] Int
@@ -106,9 +106,9 @@ json-to-arrow a = do
   case read of
     Err e -> fail-with e
     Ok t -> do
-      written <- fs-write (path-from-string a.arrow) (ipc-write t)
+      written <- fs/write (from-string a.arrow) (ipc-write t)
       case written of
-        Err _ -> fail-with (Malformed (string-concat "cannot write " a.arrow))
+        Err _ -> fail-with (Malformed (string/concat "cannot write " a.arrow))
         Ok _ -> 0
 
 -- | Both tables are read before comparing; the one from the Arrow file reads
@@ -126,7 +126,7 @@ validate a = do
   case expected of
     Err e -> fail-with e
     Ok want -> do
-      mapped <- map-file (path-from-string a.arrow)
+      mapped <- map-file (from-string a.arrow)
       case mapped of
         Err e -> fail-with e
         Ok file -> do
@@ -218,22 +218,22 @@ sums-differ t k at =
 
 sums: Args -> [IO] Int
 sums a = do
-  mapped <- map-file (path-from-string a.arrow)
+  mapped <- map-file (from-string a.arrow)
   case mapped of
     Err e -> fail-with e
     Ok file -> do
       read <- ipc-read-buf-compressed file
       case read of
         Err e -> fail-with e
-        Ok t -> case sums-differ t (list-length t.schema) (count-i64 t.schema) of
+        Ok t -> case sums-differ t (list/length-nat t.schema) (count-i64 t.schema) of
           None -> if views-agree t then 0 else do
             _ <- say "a view reads differently from the checked accessors"
             1
           Some (k, at) -> do
-            _ <- say (string-concat "column " (string-concat (i64-text at)
-                       (string-concat ": kernel " (string-concat (i64-text (column-sum t k))
-                         (string-concat ", reader " (string-concat (i64-text (column-sum-reader t k))
-                           (string-concat ", slots " (i64-text (column-sum-slots t k)))))))))
+            _ <- say (string/concat "column " (string/concat (i64-text at)
+                       (string/concat ": kernel " (string/concat (i64-text (column-sum t k))
+                         (string/concat ", reader " (string/concat (i64-text (column-sum-reader t k))
+                           (string/concat ", slots " (i64-text (column-sum-slots t k)))))))))
             1
 
 run: Args -> [IO] Int
@@ -242,12 +242,12 @@ run a =
     else if a.mode == "VALIDATE" then validate a
     else if a.mode == "SUMS" then sums a
     else do
-      _ <- say (string-concat "unsupported mode: " a.mode)
+      _ <- say (string/concat "unsupported mode: " a.mode)
       64
 
 main: [IO] Int
 main = do
-  words <- process-args
+  words <- process/args
   case words of
     Err _ -> 64
     Ok ws ->

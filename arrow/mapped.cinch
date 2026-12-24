@@ -30,7 +30,7 @@ export map-file
 
 -- | munmap(addr, len): x86_64 = 11, aarch64 = 215. A `Managed` reclaimer has
 -- the empty effect row, so the syscall is issued here rather than through the
--- `[IO]` `sys-munmap`. Unmapping a mapping nothing can reach any more is
+-- `[IO]` `linux/munmap`. Unmapping a mapping nothing can reach any more is
 -- invisible to the program, as freeing a heap block is.
 prim unmap-now: I64 -> I64 -> I64
   unsafe llvm {
@@ -59,37 +59,37 @@ is-errno r = r < 0 && wrapping-sub-i64 0 4096 < r
 -- | `path` as the NUL-terminated bytes the kernel reads.
 c-path: Path -> Bytes
 c-path p =
-  let raw = string-to-bytes (path-to-string p)
-      n = bytes-len raw
-      out = bytes-new (n + 1)
-      _ = bytes-copy-range out raw 0 0 n
-      _ = bytes-set out n 0
+  let raw = string/to-bytes (path/to-string p)
+      n = bytes/len raw
+      out = bytes/new (n + 1)
+      _ = bytes/copy-range out raw 0 0 n
+      _ = bytes/set out n 0
   in out
 
 -- | Map `size` bytes of the open descriptor `fd`, then close it either way:
 -- the mapping holds its own reference to the file.
 map-fd: I64 -> I64 -> [IO] Result ArrowError Buf
 map-fd fd size = do
-  addr <- sys-mmap 0 size prot-read map-private fd 0
-  closed <- sys-close fd
+  addr <- linux/mmap 0 size prot-read map-private fd 0
+  closed <- linux/close fd
   if is-errno addr then Err (OsError "mmap" (wrapping-sub-i64 0 addr))
-    else Ok (buf-mapped (managed-new (Mapping { maddr = addr, msize = size }) release) size)
+    else Ok (buf-mapped (managed/new (Mapping { maddr = addr, msize = size }) release) size)
 
 close-with: I64 -> ArrowError -> [IO] Result ArrowError Buf
 close-with fd e = do
-  closed <- sys-close fd
+  closed <- linux/close fd
   Err e
 
 -- | The file's size, read from the descriptor itself, then the mapping. An
 -- empty file has nothing to map and is not an Arrow file.
 size-and-map: I64 -> [IO] Result ArrowError Buf
 size-and-map fd = do
-  size <- sys-lseek fd 0 seek-end
+  size <- linux/lseek fd 0 seek-end
   if is-errno size then close-with fd (OsError "lseek" (wrapping-sub-i64 0 size)) else if eq-i64 size 0 then close-with fd (Truncated 0) else map-fd fd size
 
 -- | The whole file at `path`, mapped, as one `Buf` that owns the mapping.
 map-file: Path -> [IO] Result ArrowError Buf
 map-file path = do
   let name = c-path path
-  fd <- sys-openat at-fdcwd (bytes-data name) (bit-or-i64 o-rdonly o-cloexec) 0
+  fd <- linux/openat at-fdcwd (bytes-data name) (bit-or-i64 o-rdonly o-cloexec) 0
   if is-errno fd then Err (OsError "open" (wrapping-sub-i64 0 fd)) else size-and-map fd

@@ -33,7 +33,7 @@ import data/core
 import data/list
 import data/machine
 import data/nat
-import data/path (path-from-string)
+import data/path
 import data/result
 import data/string
 import effect/process
@@ -70,7 +70,7 @@ rounds-default: I64
 rounds-default = 21
 
 say: String -> [IO] Unit
-say s = ioWrite (string-to-bytes (string-concat s "\n"))
+say s = ioWrite (string/to-bytes (string/concat s "\n"))
 
 -- | The sum of columns 0 .. k-1 by `f`, null slots counting as zero.
 sum-columns: (Table -> Nat -> I64) -> Table -> Nat -> I64 -> I64
@@ -80,12 +80,12 @@ sum-columns f t k acc =
 
 cinch-sum: String -> [IO] I64
 cinch-sum path = do
-  mapped <- map-file (path-from-string path)
+  mapped <- map-file (from-string path)
   case mapped of
     Err _ -> failed-i64
     Ok file -> case ipc-read-buf file of
       Err _ -> failed-i64
-      Ok t -> sum-columns column-sum t (list-length t.schema) 0
+      Ok t -> sum-columns column-sum t (list/length-nat t.schema) 0
 
 arrow-rs-sum: String -> [IO] I64
 arrow-rs-sum path = with-text path (\p -> route-arrow-rs-sum p)
@@ -123,15 +123,15 @@ pyarrow-sum path = do
 -- only where it is named, with every argument, never as a value passed along.
 arrow-rs-shim-sum: String -> [IO] I64
 arrow-rs-shim-sum path = do
-  let p = string-to-bytes path
-  r <- raw-arrow-rs-sum (bytes-data p) (bytes-len-i64 p)
-  if 0 <= bytes-len-i64 p then r else failed-i64
+  let p = string/to-bytes path
+  r <- raw-arrow-rs-sum (bytes-data p) (bytes/len-i64 p)
+  if 0 <= bytes/len-i64 p then r else failed-i64
 
 pyarrow-shim-sum: String -> [IO] I64
 pyarrow-shim-sum path = do
-  let p = string-to-bytes path
-  r <- raw-pyarrow-sum (bytes-data p) (bytes-len-i64 p)
-  if 0 <= bytes-len-i64 p then r else failed-i64
+  let p = string/to-bytes path
+  r <- raw-pyarrow-sum (bytes-data p) (bytes/len-i64 p)
+  if 0 <= bytes/len-i64 p then r else failed-i64
 
 one: String -> String -> [IO] I64
 one name path =
@@ -143,7 +143,7 @@ one name path =
 
 -- | `a b`: two words of an output line.
 sp: String -> String -> String
-sp a b = string-concat a (string-concat " " b)
+sp a b = string/concat a (string/concat " " b)
 
 -- | One timed call. The CPU clocks are read outside the wall clock, so their own cost
 -- stays out of the wall time.
@@ -173,10 +173,10 @@ rounds k path =
 
 main: [IO] Int
 main = do
-  words <- process-args
+  words <- process/args
   case words of
     Ok (Cons path Nil) -> do
       started <- python-start
       k <- rounds-from rounds-default
-      if eq-i64 started 0 then rounds (if 0 <= k then nat-from-i64 k else 0) path else 3
+      if eq-i64 started 0 then rounds (if 0 <= k then nat/from-i64 k else 0) path else 3
     _ -> 64

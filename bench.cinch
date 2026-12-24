@@ -26,13 +26,13 @@ import data/core
 import data/list
 import data/nat
 import data/option
-import data/path (path-from-string)
+import data/path
 import data/result
 import data/string
 import effect/process
 
 say: String -> [IO] Unit
-say s = ioWrite (string-to-bytes (string-concat s "\n"))
+say s = ioWrite (string/to-bytes (string/concat s "\n"))
 
 -- | The sum of columns 0 .. k-1 by `f`, null slots counting as zero.
 sum-columns: (Table -> Nat -> I64) -> Table -> Nat -> I64 -> I64
@@ -77,21 +77,21 @@ report mode mapped = case mapped of
   Ok file -> case ipc-read-buf file of
     Err _ -> 2
     Ok t -> do
-      let total = if mode == "sum" then sum-columns column-sum t (list-length t.schema) 0
-                  else if mode == "slots" then sum-columns column-sum-slots t (list-length t.schema) 0
-                  else if mode == "reader" then sum-columns column-sum-reader t (list-length t.schema) 0
+      let total = if mode == "sum" then sum-columns column-sum t (list/length-nat t.schema) 0
+                  else if mode == "slots" then sum-columns column-sum-slots t (list/length-nat t.schema) 0
+                  else if mode == "reader" then sum-columns column-sum-reader t (list/length-nat t.schema) 0
                   else if mode == "values" || mode == "bulk" || mode == "bulk64" || mode == "plain" || mode == "mask" || mode == "word" || mode == "std" then sum-buffers mode t.batches 0
                   else 0
-      _ <- say (string-concat (i64-text (table-rows t)) (string-concat " " (i64-text total)))
+      _ <- say (string/concat (i64-text (table-rows t)) (string/concat " " (i64-text total)))
       0
 
 main: [IO] Int
 main = do
-  words <- process-args
+  words <- process/args
   case words of
     Ok (Cons mode (Cons path Nil)) ->
       if mode == "start" then 0
         else do
-          mapped <- map-file (path-from-string path)
+          mapped <- map-file (from-string path)
           report mode mapped
     _ -> 64

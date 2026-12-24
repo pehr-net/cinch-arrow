@@ -26,6 +26,7 @@ import data/option
 import data/result
 import data/string
 import foreign/managed
+import data/int
 
 export ArrowError (..), count-i64, i64-text, nat-of, pair-one, pair-two, le32, le64, zeros
 export Mapping (..), Buf, buf-of, buf-mapped, buf-len, buf-slice, buf-bytes, buf-pinned, buf-equals
@@ -51,10 +52,10 @@ count-i64 xs = case xs of
 -- | `x` as a `Nat`; a negative `x` is 0. Every caller has already refused a
 -- negative length or index, so the clamp never changes a value it reads.
 nat-of: I64 -> Nat
-nat-of x = if 0 <= x then nat-from-i64 x else 0
+nat-of x = if 0 <= x then nat/from-i64 x else 0
 
 i64-text: I64 -> String
-i64-text x = int-to-string (int-from-i64 x)
+i64-text x = int-to-string (int/from-i64 x)
 
 pair-one: forall a b. (a, b) -> a
 pair-one p = case p of
@@ -66,13 +67,13 @@ pair-two p = case p of
 
 -- | `v`'s low 32 bits, little-endian, as Arrow's buffers and IPC framing hold them.
 le32: I64 -> Bytes
-le32 v = bb-finish (bb-push-u32-le (bb-with-capacity 4) (wrapping-i64-to-u32 v))
+le32 v = bytes-builder/finish (bytes-builder/push-u32-le (bytes-builder/with-capacity 4) (wrapping-i64-to-u32 v))
 
 le64: I64 -> Bytes
-le64 v = bb-finish (bb-push-u64-le (bb-with-capacity 8) (wrapping-i64-to-u64 v))
+le64 v = bytes-builder/finish (bytes-builder/push-u64-le (bytes-builder/with-capacity 8) (wrapping-i64-to-u64 v))
 
 zeros: I64 -> Bytes
-zeros n = bb-finish (bb-push-repeat (bb-with-capacity n) 0 n)
+zeros n = bytes-builder/finish (bytes-builder/push-repeat (bytes-builder/with-capacity n) 0 n)
 
 -- Trusted loads -------------------------------------------------------------
 
@@ -180,7 +181,7 @@ data Buf
   | Raw (Managed Mapping) I64 I64
 
 buf-of: Bytes -> Buf
-buf-of b = Heap b 0 (bytes-len-i64 b)
+buf-of b = Heap b 0 (bytes/len-i64 b)
 
 -- | The whole of a mapping, `len` bytes long.
 buf-mapped: Managed Mapping -> I64 -> Buf
@@ -212,7 +213,7 @@ buf-slice b pos len =
 push-raw: I64 -> Nat -> I64 -> BytesBuilder %1 -> BytesBuilder
 push-raw addr k i bb =
   if k == 0 then bb
-    else push-raw addr (k - 1) (wrapping-add-i64 i 1) (bb-push-u8 bb (raw-u8 addr i))
+    else push-raw addr (k - 1) (wrapping-add-i64 i 1) (bytes-builder/push-u8 bb (raw-u8 addr i))
 
 -- | The slice as an owned `Bytes`: a copy, for the writer and for strings.
 buf-bytes: Buf -> Bytes
@@ -221,14 +222,14 @@ buf-bytes b = case b of
     if 0 <= start && 0 <= len then
         let p = nat-of start in
         let n = nat-of len in
-        if p + n <= bytes-len bytes then
-            let out = bytes-new n in
-            let _ = bytes-copy-range out bytes 0 p n in
+        if p + n <= bytes/len bytes then
+            let out = bytes/new n in
+            let _ = bytes/copy-range out bytes 0 p n in
             out
-          else bytes-new 0
-      else bytes-new 0
+          else bytes/new 0
+      else bytes/new 0
   Raw m off len ->
-    at-mapped m off (\a -> bb-finish (push-raw a (nat-of len) 0 (bb-with-capacity len)))
+    at-mapped m off (\a -> bytes-builder/finish (push-raw a (nat-of len) 0 (bytes-builder/with-capacity len)))
 
 -- | The slice as the `Bytes` holding it and the offset of its first byte
 -- there, for handing an address (`bytes-data`) to foreign code. A heap slice
@@ -246,24 +247,24 @@ buf-equals b expected = buf-bytes b == expected
 
 heap-u8: Bytes -> I64 -> Result ArrowError U8
 heap-u8 b j =
-  if 0 <= j && j < bytes-len-i64 b then Ok (bytes-get-u8-at b j) else Err (Truncated j)
+  if 0 <= j && j < bytes/len-i64 b then Ok (bytes/get-u8-at b j) else Err (Truncated j)
 
 heap-u32: Bytes -> I64 -> Result ArrowError U32
 heap-u32 b j =
-  let n = bytes-len b in
+  let n = bytes/len b in
   if 0 <= j && 4 <= n then
       let lim-n = n - 4 in
-      let lim = nat-to-i64 lim-n in
-      if j <= lim then Ok (bytes-load-le32-at b j) else Err (Truncated j)
+      let lim = nat/to-i64 lim-n in
+      if j <= lim then Ok (bytes/load-le32-at b j) else Err (Truncated j)
     else Err (Truncated j)
 
 heap-u64: Bytes -> I64 -> Result ArrowError U64
 heap-u64 b j =
-  let n = bytes-len b in
+  let n = bytes/len b in
   if 0 <= j && 8 <= n then
       let lim-n = n - 8 in
-      let lim = nat-to-i64 lim-n in
-      if j <= lim then Ok (bytes-load-le64-at b j) else Err (Truncated j)
+      let lim = nat/to-i64 lim-n in
+      if j <= lim then Ok (bytes/load-le64-at b j) else Err (Truncated j)
     else Err (Truncated j)
 
 rd-u8: Buf -> I64 -> Result ArrowError U8
@@ -287,7 +288,7 @@ rd-u32 b i =
       Raw m off _ -> Ok (at-mapped m off (\a -> raw-le32 a i))
 
 rd-i32: Buf -> I64 -> Result ArrowError I64
-rd-i32 b i = map-result (\v -> i32-to-i64 (wrapping-u32-to-i32 v)) (rd-u32 b i)
+rd-i32 b i = result/map (\v -> i32-to-i64 (wrapping-u32-to-i32 v)) (rd-u32 b i)
 
 rd-u64: Buf -> I64 -> Result ArrowError U64
 rd-u64 b i =
@@ -297,7 +298,7 @@ rd-u64 b i =
       Raw m off _ -> Ok (at-mapped m off (\a -> raw-le64 a i))
 
 rd-i64: Buf -> I64 -> Result ArrowError I64
-rd-i64 b i = map-result wrapping-u64-to-i64 (rd-u64 b i)
+rd-i64 b i = result/map wrapping-u64-to-i64 (rd-u64 b i)
 
 -- | Sign-extend a `width`-bit value read as unsigned.
 sign-extend: Bool -> I64 -> I64 -> I64
@@ -863,9 +864,9 @@ with-int-loader b width is-signed k = case b of
 heap-int: Buf -> I64 -> Bool -> I64 -> Result ArrowError I64
 heap-int b width is-signed i =
   if eq-i64 width 64 then rd-i64 b (wrapping-shl-i64 i 3)
-    else if eq-i64 width 32 then map-result (\v -> sign-extend is-signed 32 (u32-to-i64 v)) (rd-u32 b (wrapping-shl-i64 i 2))
-    else if eq-i64 width 16 then map-result (\v -> sign-extend is-signed 16 v) (rd-u16 b (wrapping-shl-i64 i 1))
-    else map-result (\v -> sign-extend is-signed 8 (u8-to-i64 v)) (rd-u8 b i)
+    else if eq-i64 width 32 then result/map (\v -> sign-extend is-signed 32 (u32-to-i64 v)) (rd-u32 b (wrapping-shl-i64 i 2))
+    else if eq-i64 width 16 then result/map (\v -> sign-extend is-signed 16 v) (rd-u16 b (wrapping-shl-i64 i 1))
+    else result/map (\v -> sign-extend is-signed 8 (u8-to-i64 v)) (rd-u8 b i)
 
 -- | `k` given a loader of byte `j` of `b`, as `with-int-loader`.
 with-u8-loader: forall r. Buf -> ((I64 -> I64) -> r) -> r

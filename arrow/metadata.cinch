@@ -165,7 +165,7 @@ open-root: String -> Schema -> Buf -> Result ArrowError FbTable
 open-root what sc b =
   let copy = buf-bytes b in
   case verify copy sc of
-    Err e -> Err (Malformed (string-concat what (string-concat ": " (error-text e))))
+    Err e -> Err (Malformed (string/concat what (string/concat ": " (error-text e))))
     Ok _ -> Ok (FbTable { tbuf = copy, tpos = root-pos copy })
 
 -- | A file's footer, verified as a Footer.

@@ -78,11 +78,11 @@ jlist j = case j of
   _ -> Nil
 
 bad: forall a. String -> Result ArrowError a
-bad what = Err (Malformed (string-concat "JSON: " what))
+bad what = Err (Malformed (string/concat "JSON: " what))
 
 need: String -> Json -> Result ArrowError Json
 need did j = case jget did j of
-  None -> bad (string-concat "missing " did)
+  None -> bad (string/concat "missing " did)
   Some v -> Ok v
 
 -- | `f` applied to the value under `key`.
@@ -107,7 +107,7 @@ each f xs = case xs of
   Nil -> Ok Nil
   Cons x rest -> case f x of
     Err e -> Err e
-    Ok y -> map-result (\ys -> Cons y ys) (each f rest)
+    Ok y -> result/map (\ys -> Cons y ys) (each f rest)
 
 as-string: Json -> Result ArrowError String
 as-string j = case j of
@@ -126,12 +126,12 @@ text-i64 s = case atoi s of
   Ok v -> Ok v
   Err _ -> case parse-uint s 10 64 of
     Ok u -> Ok (wrapping-u64-to-i64 u)
-    Err _ -> bad (string-concat "not an integer: " s)
+    Err _ -> bad (string/concat "not an integer: " s)
 
 -- | An integer written as a number or, for 64-bit values, as a string.
 as-i64: Json -> Result ArrowError I64
 as-i64 j = case j of
-  JNum n -> case checked-int-to-i64 n of
+  JNum n -> case int/checked-to-i64 n of
     Some v -> Ok v
     None -> bad "integer out of range"
   JStr s -> text-i64 s
@@ -140,17 +140,17 @@ as-i64 j = case j of
 as-f64: Json -> Result ArrowError F64
 as-f64 j = case j of
   JFloat f -> Ok f
-  JNum n -> case checked-int-to-i64 n of
+  JNum n -> case int/checked-to-i64 n of
     Some v -> Ok (i64-to-f64 v)
     None -> bad "number out of range"
   _ -> bad "expected a number"
 
 -- | A VALIDITY entry: 1 valid, 0 null.
 as-valid: Json -> Result ArrowError Bool
-as-valid j = map-result (\v -> ne-i64 v 0) (as-i64 j)
+as-valid j = result/map (\v -> ne-i64 v 0) (as-i64 j)
 
 hex-bytes: String -> Result ArrowError Bytes
-hex-bytes s = case hex-decode s of
+hex-bytes s = case hex/decode s of
   Ok b -> Ok b
   Err _ -> bad "bad hex"
 
@@ -203,7 +203,7 @@ last-digit ds = case ds of
 -- two's-complement bytes. One spare byte catches a value out of range.
 decimal-bytes: I64 -> String -> Result ArrowError Bytes
 decimal-bytes width s = do
-  let raw = buf-of (string-to-bytes s)
+  let raw = buf-of (string/to-bytes s)
   first <-? rd-u8 raw 0
   let sign = u8-to-i64 first
   let negative = eq-i64 sign 45
@@ -215,8 +215,8 @@ decimal-bytes width s = do
   let top = last-digit (take (nat-of width) digits)
   let fits = if negative then (eq-i64 spare 255 && 128 <= top) || all (\d -> eq-i64 d 0) digits
              else eq-i64 spare 0 && top < 128
-  if fits then Ok (bytes-from-u8s (map wrapping-i64-to-u8 (take (nat-of width) digits)))
-    else bad (string-concat "decimal out of range: " s)
+  if fits then Ok (bytes/from-u8s (map wrapping-i64-to-u8 (take (nat-of width) digits)))
+    else bad (string/concat "decimal out of range: " s)
 
 decimal-json: I64 -> Json -> Result ArrowError Bytes
 decimal-json width v = case v of
@@ -238,7 +238,7 @@ float-of t = do
   if precision == "HALF" then Ok (TFloat 16)
     else if precision == "SINGLE" then Ok (TFloat 32)
     else if precision == "DOUBLE" then Ok (TFloat 64)
-    else bad (string-concat "floatingpoint " precision)
+    else bad (string/concat "floatingpoint " precision)
 
 fixed-of: Json -> Result ArrowError ArrowType
 fixed-of t = do
@@ -262,7 +262,7 @@ unit-of t = do
     else if u == "MILLISECOND" then Ok Milli
     else if u == "MICROSECOND" then Ok Micro
     else if u == "NANOSECOND" then Ok Nano
-    else bad (string-concat "time unit " u)
+    else bad (string/concat "time unit " u)
 
 date-of: Json -> Result ArrowError ArrowType
 date-of t = do
@@ -278,7 +278,7 @@ time-of t = do
 timestamp-of: Json -> Result ArrowError ArrowType
 timestamp-of t = do
   unit <-? unit-of t
-  zone <-? get-or None (\z -> map-result Some (as-string z)) "timezone" t
+  zone <-? get-or None (\z -> result/map Some (as-string z)) "timezone" t
   Ok (TTimestamp unit zone)
 
 interval-of: Json -> Result ArrowError ArrowType
@@ -287,7 +287,7 @@ interval-of t = do
   if u == "YEAR_MONTH" then Ok (TInterval YearMonth)
     else if u == "DAY_TIME" then Ok (TInterval DayTime)
     else if u == "MONTH_DAY_NANO" then Ok (TInterval MonthDayNano)
-    else bad (string-concat "interval unit " u)
+    else bad (string/concat "interval unit " u)
 
 union-of: List Field -> Json -> Result ArrowError ArrowType
 union-of kids t = do
@@ -304,7 +304,7 @@ run-end-of kids = case kids of
 one-kid: String -> List Field -> Result ArrowError Field
 one-kid what kids = case kids of
   Cons k Nil -> Ok k
-  _ -> bad (string-concat what " needs exactly one child")
+  _ -> bad (string/concat what " needs exactly one child")
 
 fixed-list-of: List Field -> Json -> Result ArrowError ArrowType
 fixed-list-of kids t = do
@@ -330,7 +330,7 @@ type-of kids t = do
     else if name == "date" then date-of t
     else if name == "time" then time-of t
     else if name == "timestamp" then timestamp-of t
-    else if name == "duration" then map-result TDuration (unit-of t)
+    else if name == "duration" then result/map TDuration (unit-of t)
     else if name == "interval" then interval-of t
     else if name == "utf8" then Ok TUtf8
     else if name == "binary" then Ok TBinary
@@ -339,16 +339,16 @@ type-of kids t = do
     else if name == "utf8view" then Ok TUtf8View
     else if name == "binaryview" then Ok TBinaryView
     else if name == "fixedsizebinary" then fixed-of t
-    else if name == "list" then map-result TList (one-kid "list" kids)
-    else if name == "largelist" then map-result TLargeList (one-kid "largelist" kids)
-    else if name == "listview" then map-result TListView (one-kid "listview" kids)
-    else if name == "largelistview" then map-result TLargeListView (one-kid "largelistview" kids)
+    else if name == "list" then result/map TList (one-kid "list" kids)
+    else if name == "largelist" then result/map TLargeList (one-kid "largelist" kids)
+    else if name == "listview" then result/map TListView (one-kid "listview" kids)
+    else if name == "largelistview" then result/map TLargeListView (one-kid "largelistview" kids)
     else if name == "fixedsizelist" then fixed-list-of kids t
     else if name == "struct" then Ok (TStruct (fields-of kids))
     else if name == "map" then map-of kids t
     else if name == "union" then union-of kids t
     else if name == "runendencoded" then run-end-of kids
-    else Err (Unsupported (string-concat "type " name))
+    else Err (Unsupported (string/concat "type " name))
 
 -- | A flat type must have no children.
 kids-fit: ArrowType -> List Field -> Result ArrowError Unit
@@ -398,16 +398,16 @@ field-of depth f = do
 
 push-int: I64 -> BytesBuilder %1 -> I64 -> BytesBuilder
 push-int width bb v =
-  if eq-i64 width 8 then bb-push-u8 bb (wrapping-i64-to-u8 v)
-    else if eq-i64 width 16 then bb-push-u16-le bb (wrapping-i64-to-u16 v)
-    else if eq-i64 width 32 then bb-push-u32-le bb (wrapping-i64-to-u32 v)
-    else bb-push-u64-le bb (wrapping-i64-to-u64 v)
+  if eq-i64 width 8 then bytes-builder/push-u8 bb (wrapping-i64-to-u8 v)
+    else if eq-i64 width 16 then bytes-builder/push-u16-le bb (wrapping-i64-to-u16 v)
+    else if eq-i64 width 32 then bytes-builder/push-u32-le bb (wrapping-i64-to-u32 v)
+    else bytes-builder/push-u64-le bb (wrapping-i64-to-u64 v)
 
 push-float: I64 -> BytesBuilder %1 -> F64 -> BytesBuilder
 push-float width bb f =
-  if eq-i64 width 16 then bb-push-u16-le bb (wrapping-i64-to-u16 (f64-to-half f))
-    else if eq-i64 width 32 then bb-push-u32-le bb (f32-bits (f64-to-f32 f))
-    else bb-push-u64-le bb (f64-bits f)
+  if eq-i64 width 16 then bytes-builder/push-u16-le bb (wrapping-i64-to-u16 (f64-to-half f))
+    else if eq-i64 width 32 then bytes-builder/push-u32-le bb (f32-bits (f64-to-f32 f))
+    else bytes-builder/push-u64-le bb (f64-bits f)
 
 -- | `xs` pushed onto `bb` by `push`, one slot after another. The builder is
 -- linear, so it is threaded by recursion rather than through a fold.
@@ -417,7 +417,7 @@ push-all push xs bb = case xs of
   Cons x rest -> push-all push rest (push bb x)
 
 packed: forall a. I64 -> (BytesBuilder %1 -> a -> BytesBuilder) -> List a -> Bytes
-packed size push xs = bb-finish (push-all push xs (bb-with-capacity size))
+packed size push xs = bytes-builder/finish (push-all push xs (bytes-builder/with-capacity size))
 
 -- | The running totals of the lengths of `raws`, from `at`, as `w`-byte
 -- offsets.
@@ -425,48 +425,48 @@ push-ends: I64 -> List Bytes -> I64 -> BytesBuilder %1 -> BytesBuilder
 push-ends w raws at bb = case raws of
   Nil -> bb
   Cons r rest ->
-    let next = wrapping-add-i64 at (bytes-len-i64 r) in
+    let next = wrapping-add-i64 at (bytes/len-i64 r) in
     push-ends w rest next (push-int (wrapping-mul-i64 8 w) bb next)
 
 -- | `w`-byte offsets for `raws`: 0, then each running total.
 offsets-of: I64 -> List Bytes -> Bytes
-offsets-of w raws = bb-finish (push-ends w raws 0 (push-int (wrapping-mul-i64 8 w) (bb-with-capacity 64) 0))
+offsets-of w raws = bytes-builder/finish (push-ends w raws 0 (push-int (wrapping-mul-i64 8 w) (bytes-builder/with-capacity 64) 0))
 
 all-width: I64 -> List Bytes -> Bool
-all-width w raws = all (\r -> eq-i64 (bytes-len-i64 r) w) raws
+all-width w raws = all (\r -> eq-i64 (bytes/len-i64 r) w) raws
 
 ints-of: I64 -> List Json -> Result ArrowError Bytes
-ints-of width vals = map-result (packed 64 (push-int width)) (each as-i64 vals)
+ints-of width vals = result/map (packed 64 (push-int width)) (each as-i64 vals)
 
 day-time: Json -> Result ArrowError Bytes
 day-time v = do
   days <-? get-with as-i64 "days" v
   ms <-? get-with as-i64 "milliseconds" v
-  Ok (bytes-concat [le32 days, le32 ms])
+  Ok (build/concat [le32 days, le32 ms])
 
 month-day-nano: Json -> Result ArrowError Bytes
 month-day-nano v = do
   months <-? get-with as-i64 "months" v
   days <-? get-with as-i64 "days" v
   ns <-? get-with as-i64 "nanoseconds" v
-  Ok (bytes-concat [le32 months, le32 days, le64 ns])
+  Ok (build/concat [le32 months, le32 days, le64 ns])
 
 -- | One entry per slot, each `width` bytes.
 fixed-of-each: I64 -> (Json -> Result ArrowError Bytes) -> List Json -> Result ArrowError Bytes
 fixed-of-each width f vals = case each f vals of
   Err e -> Err e
-  Ok raws -> if all-width width raws then Ok (bytes-concat raws) else bad "value of the wrong width"
+  Ok raws -> if all-width width raws then Ok (build/concat raws) else bad "value of the wrong width"
 
 text-buffers: I64 -> List String -> (Bytes, Bytes)
-text-buffers w ss = let raws = map string-to-bytes ss in (offsets-of w raws, bytes-concat raws)
+text-buffers w ss = let raws = map string/to-bytes ss in (offsets-of w raws, build/concat raws)
 
 -- | The values buffer of a fixed-width or boolean column from its `DATA`.
 fixed-data: ArrowType -> List Json -> Result ArrowError Bytes
 fixed-data t vals = case int-width t of
   Some (width, _) -> ints-of width vals
   None -> case t of
-    TFloat width -> map-result (packed 64 (push-float width)) (each as-f64 vals)
-    TBool -> map-result bitmap (each as-bool vals)
+    TFloat width -> result/map (packed 64 (push-float width)) (each as-f64 vals)
+    TBool -> result/map bitmap (each as-bool vals)
     TDecimal width _ _ -> fixed-of-each (wrapping-shr-i64 width 3) (decimal-json (wrapping-shr-i64 width 3)) vals
     TInterval DayTime -> fixed-of-each 8 day-time vals
     TInterval MonthDayNano -> fixed-of-each 16 month-day-nano vals
@@ -480,16 +480,16 @@ view-of textual v = do
   size <-? get-with as-i64 "SIZE" v
   case jget "INLINED" v of
     Some inl -> do
-      raw <-? (if textual then map-result string-to-bytes (as-string inl) else as-hex inl)
-      let n = bytes-len-i64 raw
+      raw <-? (if textual then result/map string/to-bytes (as-string inl) else as-hex inl)
+      let n = bytes/len-i64 raw
       fits <-? (if n <= 12 && eq-i64 n size then Ok () else bad "inline view size")
-      Ok (bytes-concat [le32 size, raw, zeros (wrapping-sub-i64 12 n)])
+      Ok (build/concat [le32 size, raw, zeros (wrapping-sub-i64 12 n)])
     None -> do
       prefix <-? get-with as-hex "PREFIX_HEX" v
       index <-? get-with as-i64 "BUFFER_INDEX" v
       offset <-? get-with as-i64 "OFFSET" v
-      four <-? (if eq-i64 (bytes-len-i64 prefix) 4 then Ok () else bad "view prefix is not 4 bytes")
-      Ok (bytes-concat [le32 size, prefix, le32 index, le32 offset])
+      four <-? (if eq-i64 (bytes/len-i64 prefix) 4 then Ok () else bad "view prefix is not 4 bytes")
+      Ok (build/concat [le32 size, prefix, le32 index, le32 offset])
 
 -- | A column's parts: offsets, values, sizes, variadic buffers.
 data Parts = { p-offsets: Bytes, p-values: Bytes, p-sizes: Bytes, p-variadic: List Bytes }
@@ -498,13 +498,13 @@ parts: Bytes -> Bytes -> Bytes -> List Bytes -> Parts
 parts o v s x = Parts { p-offsets = o, p-values = v, p-sizes = s, p-variadic = x }
 
 no-bytes: Unit -> Bytes
-no-bytes _ = bytes-new 0
+no-bytes _ = bytes/new 0
 
 -- | The list `key` of column `c`, which must hold `n` entries.
 counted: String -> I64 -> Json -> Result ArrowError (List Json)
 counted did n c = do
   vals <-? get-with (\v -> Ok (jlist v)) did c
-  if eq-i64 (count-i64 vals) n then Ok vals else bad (string-concat did " length differs from count")
+  if eq-i64 (count-i64 vals) n then Ok vals else bad (string/concat did " length differs from count")
 
 -- | The buffers of a column of layout type `t` and `n` slots.
 parts-of: ArrowType -> I64 -> Json -> Result ArrowError Parts
@@ -520,10 +520,10 @@ parts-of t n c =
       types <-? ints-of 8 ids
       offsets <-? dense-offsets mode n c
       Ok (parts offsets types (no-bytes ()) Nil)
-    TUtf8 -> map-result (\ss -> let b = text-buffers w ss in parts (pair-one b) (pair-two b) (no-bytes ()) Nil) (get-data n c as-string)
-    TLargeUtf8 -> map-result (\ss -> let b = text-buffers w ss in parts (pair-one b) (pair-two b) (no-bytes ()) Nil) (get-data n c as-string)
-    TBinary -> map-result (\raws -> parts (offsets-of w raws) (bytes-concat raws) (no-bytes ()) Nil) (get-data n c as-hex)
-    TLargeBinary -> map-result (\raws -> parts (offsets-of w raws) (bytes-concat raws) (no-bytes ()) Nil) (get-data n c as-hex)
+    TUtf8 -> result/map (\ss -> let b = text-buffers w ss in parts (pair-one b) (pair-two b) (no-bytes ()) Nil) (get-data n c as-string)
+    TLargeUtf8 -> result/map (\ss -> let b = text-buffers w ss in parts (pair-one b) (pair-two b) (no-bytes ()) Nil) (get-data n c as-string)
+    TBinary -> result/map (\raws -> parts (offsets-of w raws) (build/concat raws) (no-bytes ()) Nil) (get-data n c as-hex)
+    TLargeBinary -> result/map (\raws -> parts (offsets-of w raws) (build/concat raws) (no-bytes ()) Nil) (get-data n c as-hex)
     TUtf8View -> views-of True n c
     TBinaryView -> views-of False n c
     TListView _ -> do
@@ -565,7 +565,7 @@ views-of textual n c = do
   vs <-? counted "VIEWS" n c
   views <-? each (view-of textual) vs
   bufs <-? get-or Nil (\v -> each as-hex (jlist v)) "VARIADIC_DATA_BUFFERS" c
-  Ok (parts (no-bytes ()) (bytes-concat views) (no-bytes ()) bufs)
+  Ok (parts (no-bytes ()) (build/concat views) (no-bytes ()) bufs)
 
 -- Columns and tables --------------------------------------------------------
 
@@ -576,11 +576,11 @@ column-of: Bool -> Field -> Json -> List ArrowArray -> Result ArrowError ArrowAr
 column-of named f c kids = do
   name <-? get-with as-string "name" c
   n <-? get-with as-i64 "count" c
-  same-name <-? (if not named || name == f.name then Ok () else bad (string-concat "column out of schema order: " name))
+  same-name <-? (if not named || name == f.name then Ok () else bad (string/concat "column out of schema order: " name))
   let t = layout-type f
-  valid <-? (if has-validity t then map-result Some (get-with (\v -> each as-valid (jlist v)) "VALIDITY" c) else Ok None)
+  valid <-? (if has-validity t then result/map Some (get-with (\v -> each as-valid (jlist v)) "VALIDITY" c) else Ok None)
   sized <-? (case valid of
-               Some vs -> if eq-i64 (count-i64 vs) n then Ok () else bad (string-concat "VALIDITY length differs from count in " name)
+               Some vs -> if eq-i64 (count-i64 vs) n then Ok () else bad (string/concat "VALIDITY length differs from count in " name)
                None -> Ok ())
   ps <-? parts-of t n c
   Ok (arr-build t n valid ps.p-offsets ps.p-values ps.p-sizes ps.p-variadic kids NoDict)
@@ -620,7 +620,7 @@ dictionary-of dfs ds d = do
   delta <-? get-or False as-bool "isDelta" d
   vf <-? (case id-lookup did dfs of
             Some f -> Ok f
-            None -> bad (string-concat "dictionary for no field: " (i64-text did)))
+            None -> bad (string/concat "dictionary for no field: " (i64-text did)))
   body <-? need "data" d
   cols <-? get-with (\v -> Ok (jlist v)) "columns" body
   column <-? (case cols of
@@ -790,7 +790,7 @@ value-eq: ArrowArray -> I64 -> ArrowArray -> I64 -> Bool
 value-eq a i b j = case int-width a.kind of
   Some _ -> opt-eq (\x y -> eq-i64 x y) (arr-int a i) (arr-int b j)
   None -> case a.kind of
-    TFloat _ -> opt-eq (\x y -> eq-u64 x y) (map-option f64-bits (arr-float a i)) (map-option f64-bits (arr-float b j))
+    TFloat _ -> opt-eq (\x y -> eq-u64 x y) (option/map f64-bits (arr-float a i)) (option/map f64-bits (arr-float b j))
     TBool -> opt-eq (\p q -> p == q) (arr-bool a i) (arr-bool b j)
     TStruct _ -> kids-eq a.children i b.children j
     TList _ -> range-eq a i b j
@@ -854,14 +854,14 @@ first-diff a b k i =
     else Some i
 
 place: String -> I64 -> String -> String
-place what i rest = string-concat what (string-concat (i64-text i) rest)
+place what i rest = string/concat what (string/concat (i64-text i) rest)
 
 array-diff: String -> ArrowArray -> ArrowArray -> Option String
 array-diff name a b =
-  if not (eq-i64 a.len b.len) then Some (string-concat "length differs in column " name)
+  if not (eq-i64 a.len b.len) then Some (string/concat "length differs in column " name)
     else case first-diff a b (nat-of a.len) 0 of
       None -> None
-      Some i -> Some (place "slot " i (string-concat " differs in column " name))
+      Some i -> Some (place "slot " i (string/concat " differs in column " name))
 
 columns-diff: List Field -> List ArrowArray -> List ArrowArray -> Option String
 columns-diff fields xs ys = case (fields, xs, ys) of
@@ -877,7 +877,7 @@ batches-diff fields k xs ys = case (xs, ys) of
   (Cons a xa, Cons b xb) ->
     if not (eq-i64 a.rows b.rows) then Some (place "row count differs in batch " k "")
       else case columns-diff fields a.columns b.columns of
-        Some d -> Some (string-concat (place "batch " k ": ") d)
+        Some d -> Some (string/concat (place "batch " k ": ") d)
         None -> batches-diff fields (wrapping-add-i64 k 1) xa xb
   _ -> Some "batch count differs"
 

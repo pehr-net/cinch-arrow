@@ -24,11 +24,12 @@ import data/core
 import data/list
 import data/machine
 import data/option
-import data/path (path-from-string)
+import data/path
 import data/result
 import data/string
 import effect/file
 import flatbuffers/build (store-scalar, load-scalar, copy-bytes)
+import data/bytes
 
 sample: Unit -> Table
 sample _ =
@@ -46,9 +47,9 @@ names-code: Table -> Int
 names-code t = case table-column t 0 1 of
   None -> 3
   Some names ->
-    if from-option "" (arr-utf8 names 0) == "alpha"
+    if option/from "" (arr-utf8 names 0) == "alpha"
          && is-none (arr-utf8 names 1)
-         && from-option "" (arr-utf8 names 3) == "δelta"
+         && option/from "" (arr-utf8 names 3) == "δelta"
       then 0 else 3
 
 round-trip-code: Int
@@ -63,12 +64,12 @@ round-trip-code =
 
 save: Bytes -> [IO] Int
 save bytes = do
-  opened <- file-create (path-from-string "roundtrip.arrow")
+  opened <- file/create (from-string "roundtrip.arrow")
   case opened of
     Err _ -> 10
     Ok f -> do
-      written <- file-write f bytes
-      closed <- file-close f
+      written <- file/write f bytes
+      closed <- file/close f
       0
 
 -- | The checks `round-trip-code` makes, on a table read from a mapping.
@@ -84,7 +85,7 @@ check-mapped expected r = case r of
 -- mapping holds it open; it is unmapped when the table is dropped.
 mapped-code: Bytes -> [IO] Int
 mapped-code expected = do
-  mapped <- map-file (path-from-string "roundtrip.arrow")
+  mapped <- map-file (from-string "roundtrip.arrow")
   case mapped of
     Err _ -> 4
     Ok file -> check-mapped expected (ipc-read-buf file)
@@ -98,8 +99,8 @@ data Tally = { tread: I64, tmalformed: I64, tother: I64 }
 -- | `bytes` with byte `i` raised by `d`, wrapping.
 mutated: Bytes -> I64 -> I64 -> Bytes
 mutated bytes i d =
-  let n = bytes-len-i64 bytes in
-  let out = bytes-new (nat-of n) in
+  let n = bytes/len-i64 bytes in
+  let out = bytes/new (nat-of n) in
   let _ = copy-bytes out 0 bytes 0 n in
   let _ = store-scalar out i 1 (bit-and-i64 (wrapping-add-i64 (load-scalar out i 1) d) 255) in
   out
@@ -136,7 +137,7 @@ mutations bytes =
   let schema-len = len-at bytes 12 in
   let batch-at = wrapping-add-i64 16 schema-len in
   let batch-len = len-at bytes (wrapping-add-i64 batch-at 4) in
-  let n = bytes-len-i64 bytes in
+  let n = bytes/len-i64 bytes in
   let footer-len = len-at bytes (wrapping-sub-i64 n 10) in
   let zero = Tally { tread = 0, tmalformed = 0, tother = 0 } in
   let t1 = mutate-all bytes 16 batch-at 1 zero in
@@ -144,7 +145,7 @@ mutations bytes =
   mutate-all bytes (wrapping-sub-i64 (wrapping-sub-i64 n 10) footer-len) (wrapping-sub-i64 n 10) 1 t2
 
 say: String -> [IO] Unit
-say s = ioWrite (string-to-bytes (string-concat s "\n"))
+say s = ioWrite (string/to-bytes (string/concat s "\n"))
 
 main: [IO] Int
 main = do
@@ -153,8 +154,8 @@ main = do
   saved <- save bytes
   in-place <- mapped-code bytes
   let t = mutations bytes
-  _ <- say (string-concat "mutations: " (string-concat (i64-text t.tread) (string-concat " read, "
-         (string-concat (i64-text t.tmalformed) (string-concat " malformed, " (string-concat (i64-text t.tother) " other errors"))))))
+  _ <- say (string/concat "mutations: " (string/concat (i64-text t.tread) (string/concat " read, "
+         (string/concat (i64-text t.tmalformed) (string/concat " malformed, " (string/concat (i64-text t.tother) " other errors"))))))
   if not (code == 0) then code else if not (saved == 0) then saved
     else if not (in-place == 0) then in-place
     else if eq-i64 t.tmalformed 0 then 7 else 0

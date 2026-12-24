@@ -70,9 +70,9 @@ decompress: Codec -> Buf -> I64 -> [IO] Result ArrowError Buf
 decompress codec src n = do
   let held = buf-pinned src
   let (owner, start) = held
-  let out = bytes-new (nat-of n)
+  let out = bytes/new (nat-of n)
   r <- raw-decompress (codec-code codec) (wrapping-add-i64 (bytes-data owner) start) (buf-len src) (bytes-data out) n
-  if eq-i64 r 0 && 0 <= bytes-len-i64 owner then Ok (buf-of out) else Err (codec-error r)
+  if eq-i64 r 0 && 0 <= bytes/len-i64 owner then Ok (buf-of out) else Err (codec-error r)
 
 -- | One buffer as stored, decoded: empty stays empty; otherwise its 8-byte
 -- length, then its data.

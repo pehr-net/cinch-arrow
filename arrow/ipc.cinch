@@ -70,7 +70,7 @@ export ipc-read, ipc-read-buf, ipc-scan, ipc-scan-stream, ipc-scan-any, ipc-asse
 -- top-level constant: an optimised Cinch build (`--opt-level` 1 or more)
 -- returns a wrong value the second time such a constant is read.
 magic: Unit -> Bytes
-magic _ = string-to-bytes "ARROW1"
+magic _ = string/to-bytes "ARROW1"
 
 -- | Metadata versions as Schema.fbs numbers them: V4 3, V5 4.
 metadata-v4: I64
@@ -94,7 +94,7 @@ continuation = 4294967295
 
 need: forall x. String -> Option x -> Result ArrowError x
 need what o = case o of
-  None -> Err (Malformed (string-concat "missing " what))
+  None -> Err (Malformed (string/concat "missing " what))
   Some v -> Ok v
 
 refuse-if: Bool -> ArrowError -> Result ArrowError Unit
@@ -134,7 +134,7 @@ read-i64s t k = let v = fb-vector t k in each-of v (\i -> vec-i64 v 8 i 0)
 int-type: I64 -> Bool -> Result ArrowError ArrowType
 int-type width is-signed =
   if eq-i64 width 8 || eq-i64 width 16 || eq-i64 width 32 || eq-i64 width 64 then Ok (TInt width is-signed)
-    else Err (Malformed (string-concat "int width " (i64-text width)))
+    else Err (Malformed (string/concat "int width " (i64-text width)))
 
 -- | Int: bitWidth 0, is_signed 1.
 read-int-type: FbTable -> Result ArrowError ArrowType
@@ -151,7 +151,7 @@ read-float-type tb =
 
 with-table: forall a. String -> Option FbTable -> (FbTable -> Result ArrowError a) -> Result ArrowError a
 with-table what o f = case o of
-  None -> Err (Malformed (string-concat "missing " what))
+  None -> Err (Malformed (string/concat "missing " what))
   Some tb -> f tb
 
 -- | TimeUnit: SECOND 0, MILLISECOND 1, MICROSECOND 2, NANOSECOND 3.
@@ -190,7 +190,7 @@ read-time tb = do
 
 -- | Timestamp: unit 0 (default SECOND), timezone 1.
 read-timestamp: FbTable -> Result ArrowError ArrowType
-read-timestamp tb = map-result (\unit -> TTimestamp unit (fb-string tb 1)) (time-unit (fb-u16 tb 0 0))
+read-timestamp tb = result/map (\unit -> TTimestamp unit (fb-string tb 1)) (time-unit (fb-u16 tb 0 0))
 
 -- | Interval: unit 0, YEAR_MONTH 0 (the default), DAY_TIME 1, MONTH_DAY_NANO 2.
 read-interval: FbTable -> Result ArrowError ArrowType
@@ -203,7 +203,7 @@ read-interval tb =
 
 -- | Duration: unit 0 (default MILLISECOND).
 read-duration: FbTable -> Result ArrowError ArrowType
-read-duration tb = map-result TDuration (time-unit (fb-u16 tb 0 1))
+read-duration tb = result/map TDuration (time-unit (fb-u16 tb 0 1))
 
 -- | FixedSizeBinary: byteWidth 0. A width of 0 is legal and holds no bytes.
 read-fixed-type: FbTable -> Result ArrowError ArrowType
@@ -215,7 +215,7 @@ read-fixed-type tb =
 only-child: String -> List Field -> Result ArrowError Field
 only-child what kids = case kids of
   Cons c Nil -> Ok c
-  _ -> Err (Malformed (string-concat what " needs exactly one child"))
+  _ -> Err (Malformed (string/concat what " needs exactly one child"))
 
 -- | FixedSizeList: listSize 0.
 read-fixed-list: List Field -> FbTable -> Result ArrowError ArrowType
@@ -292,7 +292,7 @@ read-type tag t kids =
     else if eq-i64 tag 9 then with-table "Time type" t read-time
     else if eq-i64 tag 10 then with-table "Timestamp type" t read-timestamp
     else if eq-i64 tag 11 then with-table "Interval type" t read-interval
-    else if eq-i64 tag 12 then map-result TList (only-child "List" kids)
+    else if eq-i64 tag 12 then result/map TList (only-child "List" kids)
     else if eq-i64 tag 13 then Ok (TStruct (fields-of kids))
     else if eq-i64 tag 14 then with-table "Union type" t (read-union kids)
     else if eq-i64 tag 15 then with-table "FixedSizeBinary type" t read-fixed-type
@@ -301,13 +301,13 @@ read-type tag t kids =
     else if eq-i64 tag 18 then with-table "Duration type" t read-duration
     else if eq-i64 tag 19 then Ok TLargeBinary
     else if eq-i64 tag 20 then Ok TLargeUtf8
-    else if eq-i64 tag 21 then map-result TLargeList (only-child "LargeList" kids)
+    else if eq-i64 tag 21 then result/map TLargeList (only-child "LargeList" kids)
     else if eq-i64 tag 22 then read-run-end kids
     else if eq-i64 tag 23 then Ok TBinaryView
     else if eq-i64 tag 24 then Ok TUtf8View
-    else if eq-i64 tag 25 then map-result TListView (only-child "ListView" kids)
-    else if eq-i64 tag 26 then map-result TLargeListView (only-child "LargeListView" kids)
-    else Err (Unsupported (string-concat "type id " (i64-text tag)))
+    else if eq-i64 tag 25 then result/map TListView (only-child "ListView" kids)
+    else if eq-i64 tag 26 then result/map TLargeListView (only-child "LargeListView" kids)
+    else Err (Unsupported (string/concat "type id " (i64-text tag)))
 
 -- | A type without children must have none, so a file cannot hide arrays
 -- the reader would skip.
@@ -336,7 +336,7 @@ read-dict-encoding o = case o of
 
 -- | KeyValue: key 0, value 1.
 read-key-value: FbTable -> Meta
-read-key-value kv = Meta { key = from-option "" (fb-string kv 0), value = from-option "" (fb-string kv 1) }
+read-key-value kv = Meta { key = option/from "" (fb-string kv 0), value = option/from "" (fb-string kv 1) }
 
 -- | A vector of KeyValue tables at field `k`.
 read-meta: FbTable -> I64 -> List Meta
@@ -356,7 +356,7 @@ read-field depth f = do
   ty <-? read-type (fb-u8 f 2 0) (fb-table f 3) kids
   fit <-? kids-fit ty kids
   dict <-? read-dict-encoding (fb-table f 4)
-  Ok (Field { name = from-option "" (fb-string f 0), nullable = fb-bool f 1 False, atype = ty, dict = dict, metadata = read-meta f 6 })
+  Ok (Field { name = option/from "" (fb-string f 0), nullable = fb-bool f 1 False, atype = ty, dict = dict, metadata = read-meta f 6 })
 
 -- | Schema: endianness 0 (Little 0, Big 1), fields 1, custom_metadata 2.
 -- Also returns whether the data is big-endian.
@@ -401,7 +401,7 @@ aligned8: I64 -> Bool
 aligned8 x = eq-i64 (bit-and-i64 x 7) 0
 
 none: Unit -> Buf
-none _ = buf-of (bytes-new 0)
+none _ = buf-of (bytes/new 0)
 
 part-code: Part -> I64
 part-code p = case p of
@@ -431,7 +431,7 @@ take-own f r = case r.nodes of
     let t = layout-type f
     let parts = layout t
     let skip = if r.legacy && is-union t then 1 else 0
-    let n-own = list-length parts
+    let n-own = list/length-nat parts
     counted <-? (if is-view t then (case r.counts of
                                       Nil -> Err (Malformed "missing variadic buffer count")
                                       Cons c cs -> if c < 0 then Err (Malformed "negative variadic buffer count") else Ok (c, cs))
@@ -470,7 +470,7 @@ bad what = Err (Malformed what)
 
 at-least: String -> Buf -> I64 -> Result ArrowError Unit
 at-least what b n =
-  if n <= buf-len b then Ok () else bad (string-concat what " buffer too short")
+  if n <= buf-len b then Ok () else bad (string/concat what " buffer too short")
 
 bitmap-bytes: I64 -> I64
 bitmap-bytes n = wrapping-shr-i64 (wrapping-add-i64 n 7) 3
@@ -651,7 +651,7 @@ codec-of c = do
   method-ok <-? refuse-if (ne-i64 method 0) (Unsupported "body compression method other than BUFFER")
   if eq-i64 codec 0 then Ok Lz4Frame
     else if eq-i64 codec 1 then Ok Zstd
-    else Err (Unsupported (string-concat "compression codec " (i64-text codec)))
+    else Err (Unsupported (string/concat "compression codec " (i64-text codec)))
 
 -- | A record batch's metadata and its body's buffers as stored: the message's
 -- metadata version, its RecordBatch table, its codec, and its buffers in
@@ -830,7 +830,7 @@ ipc-scan-any b =
 -- | One dictionary batch applied to the dictionaries read before it.
 apply-dictionary: Bool -> List (I64, Field) -> Dicts -> DictBody -> Result ArrowError Dicts
 apply-dictionary big dfs ds d = do
-  vf <-? need (string-concat "schema field for dictionary " (i64-text d.dkey)) (id-lookup d.dkey dfs)
+  vf <-? need (string/concat "schema field for dictionary " (i64-text d.dkey)) (id-lookup d.dkey dfs)
   got <-? read-arrays big d.dbody [vf]
   column <-? (case pair-two got of
                 Cons c Nil -> Ok c
@@ -980,7 +980,7 @@ opt-at id o b = case o of
 finished: Builder -> I64 -> Bytes
 finished b root = case finished-data (finish b root None) of
   Ok x -> x
-  Err _ -> bytes-new 0
+  Err _ -> bytes/new 0
 
 -- | Int: is_signed, then bitWidth.
 int-table: Builder -> I64 -> Bool -> (Builder, I64)
@@ -1134,9 +1134,9 @@ message tag header body-len =
   let (b1, h) = header (builder-new ()) in
   let (b2, m) = table b1 [i16-at 0 metadata-v5 0, u8-at 1 tag 0, i64-at 3 body-len 0, ref-at 2 h] in
   let metadata = finished b2 m in
-  let len = bytes-len-i64 metadata in
+  let len = bytes/len-i64 metadata in
   let pad = bit-and-i64 (wrapping-sub-i64 0 len) 7 in
-  bytes-concat [le32 continuation, le32 (wrapping-add-i64 len pad), metadata, zeros pad]
+  build/concat [le32 continuation, le32 (wrapping-add-i64 len pad), metadata, zeros pad]
 
 -- | A body being laid out: its pieces, one Buffer struct per buffer, and its length.
 data Laid = { parts: List Bytes, specs: List Bytes, total: I64 }
@@ -1146,11 +1146,11 @@ lay-buffers: List Bytes -> I64 -> Laid
 lay-buffers bufs at = case bufs of
   Nil -> Laid { parts = Nil, specs = Nil, total = at }
   Cons b rest ->
-    let len = bytes-len-i64 b in
+    let len = bytes/len-i64 b in
     let pad = bit-and-i64 (wrapping-sub-i64 0 len) 7 in
     let laid = lay-buffers rest (wrapping-add-i64 at (wrapping-add-i64 len pad)) in
     Laid { parts = Cons b (Cons (zeros pad) laid.parts),
-           specs = Cons (bytes-concat [le64 at, le64 len]) laid.specs, total = laid.total }
+           specs = Cons (build/concat [le64 at, le64 len]) laid.specs, total = laid.total }
 
 -- | Every array of a body in IPC order: each column, then its children,
 -- depth first. A dictionary-encoded array has no children here; its
@@ -1179,7 +1179,7 @@ variadic-counts arrays = map (\a -> count-i64 a.variadic) (filter (\a -> is-view
 -- absent.
 build-record-batch: I64 -> List ArrowArray -> List Bytes -> Builder -> (Builder, I64)
 build-record-batch rows arrays specs b =
-  let nodes = map (\a -> bytes-concat [le64 a.len, le64 a.nulls]) (flat-arrays arrays) in
+  let nodes = map (\a -> build/concat [le64 a.len, le64 a.nulls]) (flat-arrays arrays) in
   let (b1, buffer-vec) = create-vector-structs b 16 8 specs in
   let (b2, node-vec) = create-vector-structs b1 16 8 nodes in
   let (b3, counts) = (case variadic-counts arrays of
@@ -1218,9 +1218,9 @@ write-msgs msgs pos pieces blocks = case msgs of
     let laid = lay-buffers (all-buffers (msg-arrays m)) 0 in
     let (tag, header) = msg-header m laid.specs in
     let metadata = message tag header laid.total in
-    let block = bytes-concat [le64 pos, le32 (bytes-len-i64 metadata), zeros 4, le64 laid.total] in
-    let whole = bytes-concat (Cons metadata laid.parts) in
-    write-msgs rest (wrapping-add-i64 pos (bytes-len-i64 whole)) (Cons whole pieces) (Cons block blocks)
+    let block = build/concat [le64 pos, le32 (bytes/len-i64 metadata), zeros 4, le64 laid.total] in
+    let whole = build/concat (Cons metadata laid.parts) in
+    write-msgs rest (wrapping-add-i64 pos (bytes/len-i64 whole)) (Cons whole pieces) (Cons block blocks)
 
 -- | The chunks of dictionary `id` held within arrays of `fields`, searching
 -- dictionary values too.
@@ -1289,11 +1289,11 @@ footer-bytes t dict-blocks batch-blocks =
 
 ipc-write: Table -> Bytes
 ipc-write t =
-  let opening = bytes-concat [magic (), zeros 2] in
+  let opening = build/concat [magic (), zeros 2] in
   let schema-msg = message header-schema (\b -> build-schema b t.schema t.metadata) 0 in
-  let dicts = write-msgs (dict-msgs t) (wrapping-add-i64 8 (bytes-len-i64 schema-msg)) Nil Nil in
+  let dicts = write-msgs (dict-msgs t) (wrapping-add-i64 8 (bytes/len-i64 schema-msg)) Nil Nil in
   let batches = write-msgs (map BatchMsg t.batches) dicts.pos Nil Nil in
-  let end-of-stream = bytes-concat [le32 continuation, le32 0] in
+  let end-of-stream = build/concat [le32 continuation, le32 0] in
   let footer = footer-bytes t dicts.blocks batches.blocks in
-  bytes-concat (Cons opening (Cons schema-msg
-    (append dicts.pieces (append batches.pieces [end-of-stream, footer, le32 (bytes-len-i64 footer), magic ()]))))
+  build/concat (Cons opening (Cons schema-msg
+    (append dicts.pieces (append batches.pieces [end-of-stream, footer, le32 (bytes/len-i64 footer), magic ()]))))
