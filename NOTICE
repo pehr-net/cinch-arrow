@@ -13,9 +13,11 @@ Written from Apache Arrow's format documents (apache/arrow 27.0.0, Apache-2.0, C
 format/*.fbs files as Cinch values, and the reader and writer follow docs/source/format/.
 
 arrow-rs (apache/arrow-rs 60.2.0, Apache-2.0, Copyright 2016-2026 The Apache Software
-Foundation) was read, not ported: the integration driver keeps the command line of its
-driver, arrow/ipc.cinch writes metadata fields in the order its writer does and
-arrow/metadata.cinch verifies at the limits it uses, and the docs cite its code by line.
+Foundation) was open while parts of this were written. The metadata writer in
+arrow/ipc.cinch makes the calls of its arrow-ipc/src/convert.rs and writer.rs in their
+order, so that part is derived from it. The integration driver keeps the command line of its
+driver, arrow/metadata.cinch verifies at the limits it uses, and the docs cite its code by
+line.
 
 Nothing is copied unchanged from either. Fetched when a step needs them and never copied
 here: the gold files of apache/arrow-testing (Apache-2.0), and the Rust crates each
