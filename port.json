@@ -10,6 +10,7 @@
   "bench.cinch",
   "compare.cinch",
   "cinch-arrow.cinch",
+  "embed.cinch",
   "arrow",
   "codecs/Cargo.toml",
   "codecs/Cargo.lock",

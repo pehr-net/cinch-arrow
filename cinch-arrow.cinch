@@ -1,13 +1,13 @@
 -- | cinch-arrow called from Rust and Python (cinch-ports' docs/callable.md): what a program
 -- wants of it beside its own Arrow library, through cinch-bindings' rust and python routes.
--- Each export is a thin wrapper over arrow/ipc or arrow/mapped.
+-- Each export is a thin wrapper over arrow/ipc, and opens no file: the caller lends the bytes,
+-- which are copied once. embed.cinch maps a file instead.
 --
 -- - `check`: whether bytes from elsewhere are an Arrow file or stream whose every offset,
 --   index and length lies inside it, before a reader that trusts them opens it.
 -- - `to-ipc-file`: a file or a stream, of either byte order, as the little-endian file every
 --   Arrow library reads.
--- - `sum`: every integer column of a file added up, the one call that reads a file in place.
---   It is the workload cinch-bindings' bench times against arrow-rs and pyarrow.
+-- - `sum`: every integer column added up, nulls as zero.
 --
 -- A table's columns do not cross: a caller reads them with its own Arrow library, from the
 -- bytes `check` passed or `to-ipc-file` gave.
@@ -26,13 +26,10 @@
 
 import arrow/array (column-sum, Table)
 import arrow/buf (ArrowError, BadMagic, Malformed, Truncated, Unsupported)
-import arrow/ipc (ipc-read, ipc-read-buf, ipc-write)
-import arrow/mapped (map-file)
-import data/core (Err, None, Ok, Some)
+import arrow/ipc (ipc-read, ipc-write)
+import data/core (Err, Ok)
 import data/list as list
 import data/machine (wrapping-add-i64, wrapping-sub-i64)
-import data/path as path
-import data/string as string
 import route/lent (lent-at, lent-bytes, lent-out)
 
 -- | The code for each refusal.
@@ -66,23 +63,14 @@ sum-columns t k acc =
   if k == 0 then acc
     else sum-columns t (k - 1) (wrapping-add-i64 acc (column-sum t (k - 1)))
 
--- | Map the file, read its table in place and add up its columns.
-sum-file: String -> [IO] I64
-sum-file name = do
-  mapped <- map-file (path/from-string name)
-  case mapped of
-    Err _ -> failed
-    Ok file -> case ipc-read-buf file of
-      Err _ -> failed
-      Ok t -> sum-columns t (list/length-nat t.schema) 0
-
--- | The sum of every integer column of the Arrow file whose path is the `len` bytes at
--- `path`, UTF-8, in wrapping 64-bit arithmetic, nulls as zero.
-sum: RawPtr U8 -> I64 -> [IO] I64
-sum path len = case string/from-bytes (lent-bytes path len) of
-  None -> failed
-  Some name -> sum-file name
+-- | The sum of every integer column of the Arrow file or stream in the `len` bytes at `input`,
+-- in wrapping 64-bit arithmetic, nulls as zero. Its failure is a number a sum can also be, so a
+-- caller who must tell them apart calls `check` first.
+sum: RawPtr U8 -> I64 -> I64
+sum input len = case ipc-read (lent-bytes input len) of
+  Err _ -> failed
+  Ok t -> sum-columns t (list/length-nat t.schema) 0
 
 foreign export ccall "ca_check" check: RawPtr U8 -> I64 -> I64
 foreign export ccall "ca_to_ipc_file" to-ipc-file: RawPtr U8 -> I64 -> RawPtr U8 -> I64 -> [IO] I64
-foreign export ccall "cmp_cinch_arrow_sum" sum: RawPtr U8 -> I64 -> [IO] I64
+foreign export ccall "ca_sum" sum: RawPtr U8 -> I64 -> I64

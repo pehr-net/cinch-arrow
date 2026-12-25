@@ -251,7 +251,7 @@ int64 lead the kernel has alone does not show; run as separate processes on the 
 in 9.9 ms against arrow-rs's 10.5. What decides that difference is not known.
 
 The other direction runs too, through the `rust` and `python` routes
-(cinch-bindings' docs/cross-language.md): the `embed` step builds `cinch-arrow.cinch`
+(cinch-bindings' docs/cross-language.md): the `embed` step builds `embed.cinch`
 at `--opt 2` as a wheel and installs it into a venv, and builds the Rust bench
 (`bench/embed-rust`) with cargo against the cinch-arrow crate, whose build script builds the
 static library; then it runs the Rust bench and the Python bench (`bench/embed-python.py`).
@@ -644,6 +644,7 @@ Cinch generally, and every port adds to them. The items this port met and cites:
 | `bench.cinch`, `bench/run-bench.py` | A timing probe over a mapped file, and the run that times it against pyarrow ([Speed](#speed)) |
 | `compare.cinch`, `competitors/`, `bench/compare.py` | A Cinch program timing cinch-arrow against arrow-rs and pyarrow, reached through the `crates` and `pypi` routes and through `competitors/`' hand-written C ABI ([Speed](#speed)) |
 | `cinch-arrow.cinch` | cinch-arrow called from Rust and Python: `check`, `to_ipc_file` and `sum` ([docs/package-readme.md](docs/package-readme.md)) |
+| `embed.cinch` | `sum` over a mapped file, read in place: what the `embed` step times from Rust and Python |
 | `conformance/routes/` | Calls to `cinch-arrow.cinch` with the answer each must give, for the `exports` step |
 | `Cargo.toml` | cinch-arrow as a Rust crate by path, for the `embed` step: configuration only, naming the driver's build script and crate root |
 | `package.toml`, `docs/package-readme.md` | cinch-arrow as a Cinch package (its version, licence and its one dependency, cinch-flatbuffers, pinned to a release's commit) and what PyPI and crates.io show for it; the `package` step reads both |

@@ -16,7 +16,7 @@ if cinch_arrow.check(data) == 0:          # bytes of an Arrow stream; a file wor
     table = pyarrow.ipc.open_stream(data).read_all()
 
 fixed = cinch_arrow.to_ipc_file(data)     # the same table as a little-endian file, bytes
-total = cinch_arrow.sum("table.arrow")    # every integer column added up, read in place
+total = cinch_arrow.sum(data)             # every integer column added up
 ```
 
 ## Rust
@@ -24,21 +24,23 @@ total = cinch_arrow.sum("table.arrow")    # every integer column added up, read 
 ```rust
 if cinch_arrow::check(&data) == 0 { /* read it with arrow-rs */ }
 let fixed: Vec<u8> = cinch_arrow::to_ipc_file(&data)?;
-let total: i64 = cinch_arrow::sum("table.arrow");
+let total: i64 = cinch_arrow::sum(&data);
 ```
 
 ## The calls
 
+Each takes bytes, opens no file and keeps nothing between calls.
+
 - **`check`** gives 0 when the bytes are an Arrow file or stream that reads, and one of the
   codes below when they are not. It checks that every buffer is as long as its column needs,
   and that every offset, view, union slot, run end and dictionary index points at something
-  there. It opens no file and keeps nothing between calls.
+  there.
 - **`to_ipc_file`** reads a file or a stream, of either byte order and from metadata version 4
   on, and gives the same table as a little-endian file of version 5. Input it refuses raises
   `cinch_arrow.CinchError` in Python and gives `Err` in Rust, each with the same `code`.
-- **`sum`** maps the file at a path, reads it without copying and adds up every integer column,
-  nulls as zero, in wrapping 64-bit arithmetic. On any failure it gives the most negative
-  64-bit integer. It is there to compare speed with other libraries.
+- **`sum`** adds up every integer column, nulls as zero, in wrapping 64-bit arithmetic. On any
+  failure it gives the most negative 64-bit integer, which a sum can also be: call `check` first
+  to tell them apart.
 
 ## Codes
 
@@ -54,7 +56,7 @@ let total: i64 = cinch_arrow::sum("table.arrow");
 - Text is not checked to be UTF-8, and a column's stated count of nulls is not compared with
   its validity bits.
 - Compressed files and streams are refused, with code 4.
-- `check` and `to_ipc_file` copy the input once. `to_ipc_file` sets no limit on its output,
+- Each call copies its input once. `to_ipc_file` sets no limit on its output,
   which can be much larger than the input when columns share one buffer: check the size you
   can afford before giving it input you do not trust.
 - The built library is for Linux on x86-64, glibc.
