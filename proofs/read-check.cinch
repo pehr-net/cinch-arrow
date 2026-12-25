@@ -1,0 +1,28 @@
+-- | The check of cinch-arrow's reader claims (port.json "proofs", parser/bounds and
+-- parser/no-fault). Building it with Stage 3 checks arrow/ipc, arrow/metadata, arrow/array,
+-- arrow/endian, arrow/mapped and arrow/buf whole: every load's bound and every partial
+-- operation's evidence. Run, it reads an empty input and four bytes that claim a message
+-- past the end, and exits 0 when both are refused.
+
+import arrow/buf (buf-of)
+import arrow/ipc (ipc-read, ipc-read-buf)
+import arrow/mapped (map-file)
+import data/bytes as bytes
+import data/core (Err, Ok)
+import data/path as path
+
+refused: Bytes -> Int
+refused b = case ipc-read b of
+  Err _ -> 0
+  Ok _ -> 1
+
+main: [IO] Int
+main = do
+  let small = refused (bytes/new 0) + refused (bytes/from-list [255, 255, 255, 127])
+  missing <- map-file (path/from-string "no-such-file.arrow")
+  let mapped = (case missing of
+    Err _ -> 0
+    Ok b -> (case ipc-read-buf b of
+      Err _ -> 0
+      Ok _ -> 1))
+  small + mapped

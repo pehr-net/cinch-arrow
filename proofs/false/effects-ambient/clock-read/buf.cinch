@@ -1,0 +1,14 @@
+-- | arrow/buf's nat-of, reading the clock. No type shows it: the `uses` entry names no
+-- effect, and Cinch asks for none.
+import arrow/buf as real
+
+export nat-of
+
+prim wall: I64 -> I64
+  unsafe llvm {
+    %r = call i64 @time(i64 %0)
+    ret i64 %r
+  } uses (time: I64 -> I64)
+
+nat-of: I64 -> Nat
+nat-of x = if wall 0 == 0 then 0 else real/nat-of x

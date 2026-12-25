@@ -64,7 +64,8 @@ memory bandwidth. Cinch at `--opt-level 2`:
 | Slot by slot through `with-int-array`, a proved view, width chosen per array (`column-sum-reader`), patched | 0.7 to 0.9 |
 | The same, width chosen per read | 1.2 |
 
-The three lab loops are ordinary Cinch tail recursion. Compiled, `lab-word`'s inner loop
+The lab loops are not in the library, whose kernels hold what they showed; their source is
+`arrow/buf.cinch` at commit `e54baa8`. They are ordinary Cinch tail recursion. Compiled, `lab-word`'s inner loop
 is SSE2 `paddq`, `pand` and `pandn` on two lanes with two accumulators: LLVM vectorised it,
 masking included, with no hint. So against the table above:
 

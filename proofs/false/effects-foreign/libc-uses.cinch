@@ -1,0 +1,6 @@
+-- | A false foreign list: a nat-of that calls the C library from a prim.
+-- The effects keys are read from libc-uses/buf.cinch.
+import proofs/false/effects-foreign/libc-uses/buf as changed
+
+main: [IO] Int
+main = if changed/nat-of 3 == 0 then 0 else 1

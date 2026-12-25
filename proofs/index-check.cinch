@@ -1,0 +1,28 @@
+-- | The check of cinch-arrow's kernel/bounds claim (port.json "proofs"). Building it with
+-- Stage 3 checks arrow/array and arrow/buf whole, and nothing of cinch-flatbuffers. Run, it
+-- asks for the range of a list's slot, inside its child and one past it, and exits 0 when
+-- the first is given and the second refused, and every twin of a false program holds.
+
+import arrow/array (arr-build, arr-from-ints, arr-range, field, NoDict, TInt, TList)
+import arrow/buf (le32)
+import data/bytes as bytes
+import data/bytes/build as build
+import data/bool (not)
+import data/core (Cons, List, Nil, None, Option, Some)
+import proofs/twins (twins-hold)
+
+-- | Whether slot 0 of a list of 2 items has a range in a child of `items`.
+given: List (Option I64) -> Bool
+given items =
+  let t = TList (field "item" True (TInt 64 True)) in
+  let e = bytes/new 0 in
+  let a = arr-build t 1 None (build/concat [le32 0, le32 2]) e e Nil [arr-from-ints items] NoDict in
+  case arr-range a 0 of
+    Some _ -> True
+    None -> False
+
+main: Int
+main =
+  if not (twins-hold ()) then 3
+    else if given [Some 1, Some 2] then (if given [Some 1] then 1 else 0)
+    else 2

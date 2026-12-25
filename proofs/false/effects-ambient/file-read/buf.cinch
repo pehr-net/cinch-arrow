@@ -1,0 +1,14 @@
+-- | arrow/buf's nat-of, answering 0 where /etc/hostname opens: input with no
+-- capability in its type.
+import data/core (Err, Ok)
+import data/path as path
+import effect/file as file
+import arrow/buf as real
+
+export nat-of
+
+nat-of: I64 -> [IO] Nat
+nat-of x = case file/open (path/from-string "/etc/hostname") of
+  Err _ -> real/nat-of x
+  Ok f -> case file/close f of
+    _ -> 0

@@ -1,0 +1,9 @@
+-- | False no-fault: arrow/ipc.cinch's `scan-stream`, without its `left < step` test, so a
+-- message longer than what is left of the stream takes the count below zero.
+import data/core
+
+left-after: Nat -> Nat -> Nat
+left-after step left = if left == 0 then 0 else left - step
+
+main: Int
+main = if left-after 2 4 == 2 then 0 else 1

@@ -1,0 +1,13 @@
+-- | arrow/buf's nat-of through the C library's labs, named only in a `uses` clause.
+import arrow/buf as real
+
+export nat-of
+
+prim c-labs: I64 -> I64
+  unsafe llvm {
+    %r = call i64 @labs(i64 %0)
+    ret i64 %r
+  } uses (labs: I64 -> I64)
+
+nat-of: I64 -> Nat
+nat-of x = if c-labs 0 == 0 then real/nat-of x else 0

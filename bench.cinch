@@ -19,7 +19,7 @@
 -- command line.
 
 import arrow/array (ArrowArray, Batch, column-sum, column-sum-reader, column-sum-slots, Table, table-rows)
-import arrow/buf (ArrowError, Buf, buf-sum-i64, buf-sum-i64-unproved, i64-text, lab-sum, nat-of, rd-i64)
+import arrow/buf (ArrowError, Buf, buf-sum-i64, buf-sum-i64-unproved, i64-text, nat-of, rd-i64)
 import arrow/ipc (ipc-read-buf)
 import arrow/mapped (map-file)
 import data/core (Cons, Err, List, Nil, Ok, Result)
@@ -64,9 +64,6 @@ sum-arrays mode arrays acc = case arrays of
             else if mode == "bulk64" then (case buf-sum-i64-unproved a.values 0 a.len of
                                              Ok v -> v
                                              Err _ -> 0)
-            else if mode == "plain" || mode == "mask" || mode == "word" || mode == "std" then (case lab-sum mode a.values a.validity a.len of
-                                             Ok v -> v
-                                             Err _ -> 0)
             else sum-reads a.values (nat-of a.len) 0 0 in
     sum-arrays mode rest (wrapping-add-i64 acc s)
 
@@ -80,7 +77,7 @@ report mode mapped = case mapped of
       let total = if mode == "sum" then sum-columns column-sum t (list/length-nat t.schema) 0
                   else if mode == "slots" then sum-columns column-sum-slots t (list/length-nat t.schema) 0
                   else if mode == "reader" then sum-columns column-sum-reader t (list/length-nat t.schema) 0
-                  else if mode == "values" || mode == "bulk" || mode == "bulk64" || mode == "plain" || mode == "mask" || mode == "word" || mode == "std" then sum-buffers mode t.batches 0
+                  else if mode == "values" || mode == "bulk" || mode == "bulk64" then sum-buffers mode t.batches 0
                   else 0
       _ <- say (string/concat (i64-text (table-rows t)) (string/concat " " (i64-text total)))
       0

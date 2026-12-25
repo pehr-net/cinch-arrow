@@ -1,0 +1,15 @@
+-- | False bounds: arrow/array.cinch's `in-first-child`, the range of a list view's slot, with
+-- its start tested against the child's length where its end should be (`s <= n`).
+import data/core
+
+range-within: (0 <= s, s <= e, e <= n) => (n: I64) -> (s: I64) -> (e: I64) -> (I64, I64)
+range-within n s e = (s, e)
+
+in-child: I64 -> I64 -> I64 -> Option (I64, I64)
+in-child n s e =
+  if 0 <= s && s <= e && s <= n then Some (range-within n s e) else None
+
+main: Int
+main = case in-child 4 1 2 of
+  Some _ -> 0
+  None -> 1

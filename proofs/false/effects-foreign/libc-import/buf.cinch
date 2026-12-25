@@ -1,0 +1,11 @@
+-- | arrow/buf's nat-of through the C library's labs, which the claim's `foreign` list,
+-- empty, does not name.
+import arrow/buf as real
+
+export nat-of
+
+foreign import ccall "labs" c-labs: I64 -> [IO] I64
+
+nat-of: I64 -> [IO] Nat
+nat-of x = case c-labs 0 of
+  _ -> real/nat-of x

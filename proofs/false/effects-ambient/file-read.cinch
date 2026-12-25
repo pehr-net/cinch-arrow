@@ -1,0 +1,6 @@
+-- | False purity and false capability use: a nat-of that opens a file.
+-- The effects keys are read from file-read/buf.cinch.
+import proofs/false/effects-ambient/file-read/buf as changed
+
+main: [IO] Int
+main = if changed/nat-of 3 == 0 then 0 else 1

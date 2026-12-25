@@ -1,0 +1,14 @@
+-- | False bounds: arrow/array.cinch's `chunk-slot`, an index into a dictionary's chunk, one
+-- past its end (`k <= n`).
+import data/core
+
+slot-within: (0 <= j, j < n) => (n: I64) -> (j: I64) -> I64
+slot-within n j = j
+
+entry: I64 -> I64 -> Option I64
+entry n k = if 0 <= k && k <= n then Some (slot-within n k) else None
+
+main: Int
+main = case entry 4 1 of
+  Some _ -> 0
+  None -> 1

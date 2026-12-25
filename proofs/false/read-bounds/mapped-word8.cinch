@@ -1,0 +1,18 @@
+-- | False bounds: arrow/buf.cinch's `rd-u64` over a mapping, its guard one byte too loose
+-- (`i <= len - 7`), so the 8-byte load may pass the window's end.
+import data/core
+import data/nat as nat
+
+-- | A window and its loads as arrow/buf.cinch declares them, the load itself left out.
+data Window = { waddr: I64, wlen: I64 }
+
+window-le64: (0 <= i, i + 8 <= n) => (n: I64) -> (a: I64) -> (i: I64) -> I64
+window-le64 n a i = wrapping-add-i64 a i
+
+rd: Window -> I64 -> I64
+rd w i =
+  let n = w.wlen in
+  if 0 <= i && 8 <= n && nat/from-i64 i <= nat/from-i64 n - 7 then window-le64 n w.waddr i else 0
+
+main: Int
+main = if eq-i64 (rd (Window { waddr = 0, wlen = 16 }) 1) 1 then 0 else 1

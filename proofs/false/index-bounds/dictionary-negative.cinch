@@ -1,0 +1,14 @@
+-- | False bounds: arrow/array.cinch's `chunk-slot` without its `0 <= k` test, so a negative
+-- index reaches the chunk.
+import data/core
+
+slot-within: (0 <= j, j < n) => (n: I64) -> (j: I64) -> I64
+slot-within n j = j
+
+entry: I64 -> I64 -> Option I64
+entry n k = if k < n then Some (slot-within n k) else None
+
+main: Int
+main = case entry 4 1 of
+  Some _ -> 0
+  None -> 1

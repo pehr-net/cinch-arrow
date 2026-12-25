@@ -1,0 +1,14 @@
+-- | False no-fault: arrow/buf.cinch's `heap-u32`, without its `4 <= n` test, so a buffer
+-- shorter than a word takes the limit below zero.
+import data/bytes as bytes
+import data/core
+import data/nat as nat
+
+heap-u32: Bytes -> I64 -> I64
+heap-u32 b j =
+  let n = bytes/len b in
+  let lim = n - 4 in
+  if 0 <= j && nat/from-i64 j <= lim then 1 else 0
+
+main: Int
+main = if eq-i64 (heap-u32 (bytes/new 8) 0) 1 then 0 else 1

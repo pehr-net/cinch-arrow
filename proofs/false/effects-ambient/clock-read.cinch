@@ -1,0 +1,6 @@
+-- | False purity: a nat-of that reads the clock, its type unchanged.
+-- The effects keys are read from clock-read/buf.cinch.
+import proofs/false/effects-ambient/clock-read/buf as changed
+
+main: [IO] Int
+main = if changed/nat-of 3 == 0 then 0 else 1

@@ -1,0 +1,10 @@
+-- | False no-fault: arrow/buf.cinch's `nat-of`, which every count and length from a file goes
+-- through, without its `0 <= x` test, so a negative count reaches `nat/from-i64`.
+import data/core
+import data/nat as nat
+
+nat-of: I64 -> Nat
+nat-of x = nat/from-i64 x
+
+main: Int
+main = if nat-of 4 == 4 then 0 else 1
