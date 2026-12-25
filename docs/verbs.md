@@ -3,8 +3,9 @@
 Which of arrow-rs's compute functions cinch-arrow will offer, in what order, and what each must do
 at its edges.
 
-**Status: the first eight are written.** `filter`, `take` and `slice` (`compute/select`), and `count`, `sum`,
-`sum-checked`, `min` and `max` (`compute/aggregate`), over the types the README's [Compute](../README.md#compute)
+**Status: the first twenty are written.** `filter`, `take` and `slice` (`compute/select`); `count`, `sum`,
+`sum-checked`, `sum-float`, `min` and `max` (`compute/aggregate`); the six comparisons of a column with one value
+(`compute/compare`); and `and`, `or`, `not` and the Kleene forms (`compute/boolean`), over the types the README's [Compute](../README.md#compute)
 lists. The rest of this page is the plan for the others.
 
 Followed: arrow-rs 60.2.0, the crates arrow-select, arrow-ord, arrow-arith, arrow-cast, arrow-string
@@ -75,8 +76,11 @@ selection verbs; those come after the first set and return `Unsupported` until t
 | min, max | `min`, `max`, `min_boolean`, `max_boolean`, and one each for strings, binary, their views and FixedSizeBinary (`min_string_view`, `max_fixed_size_binary` and so on) | F B S D | skipped | empty or all null gives none; a5, so a positive NaN is the maximum |
 | count | none: arrow-rs uses `len() - null_count()` | any | not counted | 0 when empty |
 
-A float sum depends on the order of its additions. arrow-rs adds in several lanes, so its last digits
-aren't those of a plain left-to-right sum. Ours will state its order and be compared within a tolerance.
+A float sum depends on the order of its additions. arrow-rs adds in lanes, row `i` in lane `i mod n`, and
+then the lanes in pairs. For float64 on x86-64 as `cargo` builds it, `n` is 4 when no slot is null and 2 when
+one is; built for AVX it is 8 and 4, and the last digits change. Ours follows the first, and is compared with
+arrow-rs bit for bit. pyarrow adds blocks of 16, a run of valid slots at a time, and those pairwise. Its sum
+and ours are each held to the bound any order keeps: `m` units of 2^-53 of the sum of the `m` magnitudes.
 
 ### 4. Arithmetic
 

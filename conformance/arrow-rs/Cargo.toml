@@ -18,6 +18,7 @@ publish = false
 arrow-array = { version = "60.2.0", default-features = false }
 arrow-arith = { version = "60.2.0", default-features = false }
 arrow-ipc = { version = "60.2.0", default-features = false }
+arrow-ord = { version = "60.2.0", default-features = false }
 arrow-schema = { version = "60.2.0", default-features = false }
 arrow-select = { version = "60.2.0", default-features = false }
 

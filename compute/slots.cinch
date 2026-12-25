@@ -11,16 +11,17 @@
 
 #![deny(undeclared-diverges)]
 
-import arrow/array (ArrowArray)
+import arrow/array (ArrowArray, arrays-of, NoDict, TBool)
 import arrow/buf (ArrowError, bitmap-bytes, Buf, buf-len, buf-of, buf-slice, fits, Malformed, nat-of, Truncated, with-base)
 import arrow/view (raw-le32, raw-le64, raw-u8)
 import data/bytes as bytes
-import data/core (Err, Ok, Result)
-import data/machine (count-ones-u64, trailing-zeros-u64)
+import data/core (Err, Nil, Ok, Result)
+import data/machine (bit-and-i64, bit-xor-i64, bit-xor-u64, count-ones-u64, trailing-zeros-u64)
 import data/nat as nat
 
 export holds, bits-hold, with-bits, new-out, out-limit, put-word, out-buf, bits-buf
 export load-slot, load-int, bit-set, bits-word, rows-word, low-bits, ones, count-bits, words-of, first-one, drop-one, count-set
+export Order (..), key, booleans
 
 -- Buffers ---------------------------------------------------------------------
 
@@ -137,6 +138,22 @@ count-set n size a b k j acc =
       let acc2 = wrapping-add-i64 acc (count-bits (rows-word n size a b j)) in
       count-set n size a b (k - 1) (wrapping-add-i64 j 1) acc2
 
+-- Order -----------------------------------------------------------------------
+
+-- | How a slot's 64 bits become a number whose signed order is the column's: as they are, with
+-- the top bit flipped (uint64), or with the bits below the sign flipped when it is set
+-- (totalOrder of sign-extended floating-point bits). Each undoes itself.
+data Order
+  | Plain
+  | Flipped
+  | Total
+
+key: Order -> I64 -> I64
+key o x = case o of
+  Plain -> x
+  Flipped -> wrapping-u64-to-i64 (bit-xor-u64 (wrapping-i64-to-u64 x) 0x8000000000000000)
+  Total -> bit-xor-i64 x (bit-and-i64 (wrapping-shr-i64 x 63) 9223372036854775807)
+
 -- Results ---------------------------------------------------------------------
 
 -- | Room for `size` bytes of a result, and a word more: every store is of a whole word, so the
@@ -169,3 +186,11 @@ bits-buf b n =
   let size = bitmap-bytes n in
   let nulls = wrapping-sub-i64 n (with-bits b (\a -> count-set n size a 0 (words-of n) 0 0)) in
   if eq-i64 nulls 0 then (buf-of (bytes/new 0), 0) else (b, nulls)
+
+-- | `n` booleans from a bitmap of values and one of validity, whose clear bits are counted here.
+booleans: I64 -> Buf -> Buf -> ArrowArray
+booleans n validity values =
+  let (bits, nulls) = bits-buf validity n in
+  let e = buf-of (bytes/new 0) in
+  ArrowArray { kind = TBool, len = n, nulls = nulls, validity = bits, offsets = e, values = values, sizes = e,
+          variadic = Nil, children = arrays-of Nil, dict = NoDict }

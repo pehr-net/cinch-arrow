@@ -1,11 +1,13 @@
 -- | The check of the compute claims (port.json "proofs", compute:*). Building it with Stage 3 checks
--- compute/slots, select and aggregate whole. Run, it filters, takes, slices and sums a column of
--- five slots, one null, and exits 0 when each answer is right, a row outside the column is
+-- compute/slots, select, aggregate, compare and boolean whole. Run, it filters, takes, slices, sums and
+-- compares a column of five slots, one null, and exits 0 when each answer is right, a row outside the column is
 -- refused, and every twin of a false program holds.
 
 import arrow/array (arr-from-bools, arr-from-ints, arr-int, ArrowArray)
 import arrow/buf (ArrowError)
-import compute/aggregate (count, max, min, sum, sum-checked)
+import compute/aggregate (count, max, min, sum, sum-checked, sum-float)
+import compute/boolean as boolean
+import compute/compare (gt, lt-eq, scalar-float, scalar-int)
 import compute/select (filter, slice, take)
 import data/bool (not)
 import data/core (Cons, Err, List, Nil, None, Ok, Option, Result, Some)
@@ -30,6 +32,14 @@ gives r xs = case r of
   Ok a -> holds-only a 0 xs
   Err _ -> False
 
+-- | The rows of `a` above `low` and at most `high`.
+between: ArrowArray -> I64 -> I64 -> Result ArrowError ArrowArray
+between a low high = do
+  above <-? gt a (scalar-int low)
+  within <-? lt-eq a (scalar-int high)
+  both <-? boolean/and above within
+  filter a both
+
 refused: Result ArrowError ArrowArray -> Bool
 refused r = case r of
   Ok _ -> False
@@ -53,6 +63,10 @@ main =
     else if not (refused (slice a 4 2)) || not (refused (slice a (-1) 1)) || not (refused (slice a 0 (-1))) then 7
     else if not (answers (sum a) (Some 9)) || not (answers (sum-checked a) (Some 9)) || not (answers (sum none) None) then 8
     else if not (answers (min a) (Some (-7))) || not (answers (max a) (Some 9)) || not (answers (min none) None) then 9
+    else if not (gives (between a (-7) 5) [Some 5, Some 2]) || not (refused (gt a (scalar-float 2.0))) then 12
+    else if not (case sum-float (scalar-float 2.5) of
+        Ok (Some x) -> x == 2.5
+        _ -> False) then 13
     else (case count a of
       Ok n -> if eq-i64 n 4 then 0 else 10
       Err _ -> 11)

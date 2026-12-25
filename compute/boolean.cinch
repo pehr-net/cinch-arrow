@@ -1,0 +1,97 @@
+-- | Logic over boolean columns: `and`, `or`, `not`, `and-kleene` and `or-kleene`, as arrow-rs 60.2.0's
+-- arrow-arith has them (docs/verbs.md, "Comparison and logic"). A null on either side answers null, but
+-- in the Kleene forms false and null is false, and true or null is true.
+
+#![deny(undeclared-diverges)]
+
+import arrow/array (ArrowArray, NoDict, TBool)
+import arrow/buf (ArrowError, bitmap-bytes, Buf, buf-len, Malformed, Truncated, WrongType)
+import compute/slots (bits-hold, bits-word, booleans, low-bits, new-out, ones, out-buf, out-limit, put-word, with-bits, words-of)
+import data/bytes as bytes
+import data/core (Err, Ok, Result)
+import data/machine (bit-and-u64, bit-or-u64, bit-xor-u64)
+
+export and, or, not, and-kleene, or-kleene
+
+and: ArrowArray -> ArrowArray -> Result ArrowError ArrowArray
+and a b = joined Both Known a b
+
+or: ArrowArray -> ArrowArray -> Result ArrowError ArrowArray
+or a b = joined Either Known a b
+
+and-kleene: ArrowArray -> ArrowArray -> Result ArrowError ArrowArray
+and-kleene a b = joined Both Refuted a b
+
+or-kleene: ArrowArray -> ArrowArray -> Result ArrowError ArrowArray
+or-kleene a b = joined Either Affirmed a b
+
+not: ArrowArray -> Result ArrowError ArrowArray
+not a = do
+  _ <-? sound a
+  values <-? gated Neither a a
+  Ok (booleans a.len a.validity values)
+
+-- | Ok when an array is of booleans and its buffers hold its slots.
+sound: ArrowArray -> Result ArrowError I64
+sound a = case (a.kind, a.dict) of
+  (TBool, NoDict) ->
+    if 0 <= a.len && bitmap-bytes a.len <= buf-len a.values && bits-hold a.validity a.len then Ok a.len
+      else Err (Truncated a.len)
+  _ -> Err WrongType
+
+joined: Gate -> Gate -> ArrowArray -> ArrowArray -> Result ArrowError ArrowArray
+joined on known a b = do
+  n <-? sound a
+  m <-? sound b
+  if eq-i64 n m then do
+      values <-? gated on a b
+      validity <-? (if eq-i64 (buf-len a.validity) 0 && eq-i64 (buf-len b.validity) 0 then Ok a.validity
+                      else gated known a b)
+      Ok (booleans n validity values)
+    else Err (Malformed "two columns of different lengths")
+
+-- | What an answer's bit is made of. `Both` and `Either` and `Neither` read the values; `Known` the validity,
+-- set where both sides are; `Refuted` and `Affirmed` too, and where one side alone settles the answer.
+data Gate
+  | Both
+  | Either
+  | Neither
+  | Known
+  | Refuted
+  | Affirmed
+
+-- | 64 rows of an answer: `x` and `y` are the sides' values, `p` and `q` their validity.
+gate: Gate -> U64 -> U64 -> U64 -> U64 -> U64
+gate g x p y q = case g of
+  Both -> bit-and-u64 x y
+  Either -> bit-or-u64 x y
+  Neither -> bit-xor-u64 (bit-or-u64 x y) ones
+  Known -> bit-and-u64 p q
+  Refuted -> settled p q (bit-xor-u64 x ones) (bit-xor-u64 y ones)
+  Affirmed -> settled p q x y
+
+-- | Set where both sides are known, or where one is and its value `x` or `y` settles the answer.
+settled: U64 -> U64 -> U64 -> U64 -> U64
+settled p q x y = bit-and-u64 (bit-or-u64 p (bit-and-u64 q y)) (bit-or-u64 q (bit-and-u64 p x))
+
+gated: Gate -> ArrowArray -> ArrowArray -> Result ArrowError Buf
+gated g a b =
+  let n = a.len in
+  let size = bitmap-bytes n in
+  let out = new-out size in
+  let lim = out-limit out in
+  let done = with-bits a.values (\x -> with-bits a.validity (\p -> with-bits b.values (\y -> with-bits b.validity (\q ->
+        gate-words out lim g n size x p y q (words-of n) 0)))) in
+  out-buf out size (if size <= wrapping-shl-i64 done 3 then size else (-1))
+
+-- | Row words `j` onward, `k` words, each written whole; the words written in all.
+#[decreases(k)]
+gate-words: (out: Bytes) -> (lim: { l: I64 | l + 8 <= bytes/len-i64 out }) -> Gate -> I64 -> I64 -> I64 -> I64 -> I64 -> I64 -> (k: Nat) -> I64 -> I64
+gate-words out lim g n size x p y q k j =
+  if k == 0 then j
+    else
+      let m = gate g (bits-word size x j) (bits-word size p j) (bits-word size y j) (bits-word size q j) in
+      let bits = low-bits m (wrapping-sub-i64 n (wrapping-shl-i64 j 6)) in
+      let _ = put-word out lim (wrapping-shl-i64 j 3) (wrapping-u64-to-i64 bits) in
+      let next = wrapping-add-i64 j 1 in
+      gate-words out lim g n size x p y q (k - 1) next

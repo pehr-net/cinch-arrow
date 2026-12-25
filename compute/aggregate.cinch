@@ -1,4 +1,4 @@
--- | One value from a column: `count`, `sum`, `sum-checked`, `min` and `max`, as arrow-rs 60.2.0's
+-- | One value from a column: `count`, `sum`, `sum-checked`, `sum-float`, `min` and `max`, as arrow-rs 60.2.0's
 -- arrow-arith has them (docs/verbs.md, "Aggregates"). Nulls are skipped, and a column with no valid slot
 -- answers `None`.
 --
@@ -7,14 +7,14 @@
 
 #![deny(undeclared-diverges)]
 
-import arrow/array (ArrowArray, int-width, TFloat, TNull)
-import arrow/buf (ArrowError, bitmap-bytes, Buf, half-to-f64, Malformed, nat-of, Truncated, with-base, WrongType)
-import compute/slots (bit-set, bits-hold, count-bits, count-set, drop-one, first-one, holds, load-int, ones, rows-word, with-bits, words-of)
+import arrow/array (ArrowArray, int-width, NoDict, TFloat, TNull)
+import arrow/buf (ArrowError, bitmap-bytes, Buf, half-to-f64, Malformed, nat-of, Truncated, Unsupported, with-base, WrongType)
+import compute/slots (bit-set, bits-hold, count-bits, count-set, drop-one, first-one, Flipped, holds, key, load-int, load-slot, ones, Order, Plain, rows-word, Total, with-bits, words-of)
 import data/bool (not)
 import data/core (Err, None, Ok, Option, Result, Some)
-import data/machine (bit-and-i64, bit-xor-i64, bit-xor-u64, checked-add-i64, checked-add-u64, f32-from-bits, f64-from-bits)
+import data/machine (add-f64, bit-and-i64, bit-and-u64, checked-add-i64, checked-add-u64, f32-from-bits, f64-from-bits)
 
-export count, sum, sum-checked, min, max, min-float, max-float
+export count, sum, sum-checked, sum-float, min, max, min-float, max-float
 
 -- Columns ---------------------------------------------------------------------
 
@@ -22,11 +22,15 @@ export count, sum, sum-checked, min, max, min-float, max-float
 -- bits at `valid` (0 when it has none).
 data Column = { rows: I64, width: I64, signed: Bool, at: I64, valid: I64 }
 
--- | `k` given an array's column of `bits`-bit numbers, once its buffers are found to hold its slots.
+-- | `k` given an array's column of `bits`-bit numbers, once its buffers are found to hold its slots. A
+-- dictionary-encoded array is refused: its slots are places in the dictionary, not its values.
 with-column: forall r. ArrowArray -> I64 -> Bool -> (Column -> Result ArrowError r) -> Result ArrowError r
 with-column a bits is-signed k =
   let w = wrapping-shr-i64 bits 3 in
-  if not (holds a.values a.len w && bits-hold a.validity a.len) then Err (Truncated a.len)
+  if (case a.dict of
+      NoDict -> False
+      _ -> True) then Err WrongType
+    else if not (holds a.values a.len w && bits-hold a.validity a.len) then Err (Truncated a.len)
     else with-base a.values (\at -> with-bits a.validity (\v ->
       k (Column { rows = a.len, width = w, signed = is-signed, at = at, valid = v })))
 
@@ -127,6 +131,56 @@ add-within w is-signed x y =
       Some s -> Some (wrapping-u64-to-i64 s)
       None -> None)
 
+-- | The sum of a float64 column, its additions in the order arrow-rs makes them on x86-64 as
+-- `cargo` builds it: in lanes, row `i` in lane `i mod 4` when no slot is null and `i mod 2` when one is,
+-- the lanes added last. Addition of floats is not associative, so another order can differ in the
+-- last digits; pyarrow's, pairwise over blocks of 16, does.
+sum-float: ArrowArray -> Result ArrowError (Option F64)
+sum-float a = case a.kind of
+  TFloat bits ->
+    if eq-i64 bits 64 then with-column a 64 True (\c ->
+      let valid = valid-rows c in
+      if eq-i64 valid 0 then Ok None
+        else if eq-i64 valid c.rows then Ok (Some (sum-fours c.rows c.at (nat-of (groups c.rows 2)) 0 0.0 0.0 0.0 0.0))
+        else Ok (Some (sum-twos c.rows c.at (bitmap-bytes c.rows) c.valid (nat-of (groups c.rows 1)) 0 0 0.0 0.0)))
+      else Err (Unsupported "a sum of float16 or float32")
+  _ -> Err WrongType
+
+-- | How many groups of `2^up` rows cover `n`.
+groups: I64 -> U32 -> I64
+groups n up = wrapping-shr-i64 (wrapping-add-i64 n (wrapping-sub-i64 (wrapping-shl-i64 1 up) 1)) up
+
+-- | Slot `i` as a float64, 0 outside the `n`. A lane starts at 0 and so is never -0, and adding 0
+-- leaves it as it is.
+#[inline(always)]
+load-float: I64 -> I64 -> I64 -> F64
+load-float n a i = f64-from-bits (wrapping-i64-to-u64 (load-slot n 8 a i))
+
+-- | Rows `i` onward, four at a time, `k` times.
+#[decreases(k)]
+sum-fours: I64 -> I64 -> (k: Nat) -> I64 -> F64 -> F64 -> F64 -> F64 -> F64
+sum-fours n a k i s0 s1 s2 s3 =
+  if k == 0 then add-f64 (add-f64 s0 s2) (add-f64 s1 s3)
+    else
+      let t0 = add-f64 s0 (load-float n a i) in
+      let t1 = add-f64 s1 (load-float n a (wrapping-add-i64 i 1)) in
+      let t2 = add-f64 s2 (load-float n a (wrapping-add-i64 i 2)) in
+      let t3 = add-f64 s3 (load-float n a (wrapping-add-i64 i 3)) in
+      sum-fours n a (k - 1) (wrapping-add-i64 i 4) t0 t1 t2 t3
+
+-- | The valid rows of `i` onward, two at a time, `k` times. `m` holds the validity bits of the
+-- word `i` is in, from row `i` on; a new word is read when `i` starts one.
+#[decreases(k)]
+sum-twos: I64 -> I64 -> I64 -> I64 -> (k: Nat) -> I64 -> U64 -> F64 -> F64 -> F64
+sum-twos n a size v k i m s0 s1 =
+  if k == 0 then add-f64 s0 s1
+    else
+      let w = if eq-i64 (bit-and-i64 i 63) 0 then rows-word n size v 0 (wrapping-shr-i64 i 6) else m in
+      let t0 = if eq-u64 (bit-and-u64 w 1) 1 then add-f64 s0 (load-float n a i) else s0 in
+      let t1 = if eq-u64 (bit-and-u64 w 2) 2 then add-f64 s1 (load-float n a (wrapping-add-i64 i 1)) else s1 in
+      let rest = wrapping-shr-u64 w 2 in
+      sum-twos n a size v (k - 1) (wrapping-add-i64 i 2) rest t0 t1
+
 -- Least and greatest ----------------------------------------------------------
 
 -- | The least and the greatest value of an integer column.
@@ -157,20 +211,6 @@ float-of bits x =
   if eq-i64 bits 64 then f64-from-bits (wrapping-i64-to-u64 x)
     else if eq-i64 bits 32 then f32-to-f64 (f32-from-bits (wrapping-i64-to-u32 x))
     else half-to-f64 (bit-and-i64 x 65535)
-
--- | How a slot's 64 bits become a number whose signed order is the column's: as they are, with
--- the top bit flipped (uint64), or with the bits below the sign flipped when it is set
--- (totalOrder of sign-extended floating-point bits). Each undoes itself.
-data Order
-  | Plain
-  | Flipped
-  | Total
-
-key: Order -> I64 -> I64
-key o x = case o of
-  Plain -> x
-  Flipped -> wrapping-u64-to-i64 (bit-xor-u64 (wrapping-i64-to-u64 x) 0x8000000000000000)
-  Total -> bit-xor-i64 x (bit-and-i64 (wrapping-shr-i64 x 63) 9223372036854775807)
 
 best: Order -> Bool -> Column -> Result ArrowError (Option I64)
 best o least c =

@@ -3,22 +3,26 @@
 --   verbs mapped|memory VERB OUT DATA START LEN [OTHER START LEN]
 --
 -- DATA's one batch is first cut to LEN rows from START, and so is OTHER's, whose first column is the
--- mask or the row numbers. `filter`, `take` and `slice` write the columns they answer to OUT;
--- `aggregate` prints a line for each column. The files are read in place from a mapping or from bytes
+-- mask or the row numbers. `filter`, `take` and `slice` write the columns they answer to OUT, and so do
+-- the comparisons, of each column with the one row of OTHER's column beside it, and `and`, `or`, `not`
+-- and the Kleene forms; `aggregate` prints a line for each column. The files are read in place from a mapping or from bytes
 -- in memory.
 --
 -- Exit status: 0 answered; 1 the verb refused, and why; 2 a file can't be read or written; 64 a bad
 -- command line.
 
-import arrow/array (ArrowArray, Batch, Field, int-width, Table, TFloat)
+import arrow/array (ArrowArray, Batch, Field, field, int-width, NoDict, Table, TBool, TFloat)
 import arrow/buf (ArrowError, Buf, buf-of, i64-text, Malformed, OutOfRange, rd-u8, Truncated, Unsupported, WrongType)
 import arrow/ipc (ipc-read-buf, ipc-write)
 import arrow/mapped (map-file)
-import compute/aggregate (count, max, max-float, min, min-float, sum, sum-checked)
+import compute/aggregate (count, max, max-float, min, min-float, sum, sum-checked, sum-float)
+import compute/boolean as boolean
+import compute/compare as compare
 import compute/select (filter, slice, take)
 import data/bytes as bytes
 import data/core (Cons, Err, List, Nil, None, Ok, Option, Result, Some)
 import data/float (f64-bits)
+import data/list as list
 import data/path as path
 import data/string as string
 import effect/fs as fs
@@ -100,6 +104,7 @@ rows-of xs = case xs of
 -- | What a verb answered: columns to write, or lines to print.
 data Answer
   | Columns (List ArrowArray)
+  | Flags (List ArrowArray)
   | Lines (List String)
 
 run-verb: String -> List ArrowArray -> List ArrowArray -> Result ArrowError Answer
@@ -107,11 +112,42 @@ run-verb verb xs others = case others of
   Cons o _ ->
     if verb == "filter" then columns (each (\a -> filter a o) xs)
       else if verb == "take" then columns (each (\a -> take a o) xs)
-      else Err (Malformed "no such verb of two files")
+      else case two-sided verb of
+        Some f -> flags (beside f xs others)
+        None -> Err (Malformed "no such verb of two files")
   Nil ->
     if verb == "slice" then Ok (Columns xs)
+      else if verb == "not" then flags (each boolean/not xs)
       else if verb == "aggregate" then Ok (Lines (totals xs 0))
       else Err (Malformed "no such verb of one file")
+
+-- | A verb of two columns by its name in arrow-rs.
+two-sided: String -> Option (ArrowArray -> ArrowArray -> Result ArrowError ArrowArray)
+two-sided verb =
+  if verb == "eq" then Some (\a b -> compare/eq a b)
+    else if verb == "neq" then Some (\a b -> compare/neq a b)
+    else if verb == "lt" then Some (\a b -> compare/lt a b)
+    else if verb == "lt_eq" then Some (\a b -> compare/lt-eq a b)
+    else if verb == "gt" then Some (\a b -> compare/gt a b)
+    else if verb == "gt_eq" then Some (\a b -> compare/gt-eq a b)
+    else if verb == "and" then Some (\a b -> boolean/and a b)
+    else if verb == "or" then Some (\a b -> boolean/or a b)
+    else if verb == "and_kleene" then Some (\a b -> boolean/and-kleene a b)
+    else if verb == "or_kleene" then Some (\a b -> boolean/or-kleene a b)
+    else None
+
+beside: (ArrowArray -> ArrowArray -> Result ArrowError ArrowArray) -> List ArrowArray -> List ArrowArray -> Result ArrowError (List ArrowArray)
+beside f xs ys = case (xs, ys) of
+  (Cons x more, Cons y rest) -> do
+    z <-? f x y
+    zs <-? beside f more rest
+    Ok (Cons z zs)
+  _ -> Ok Nil
+
+flags: Result ArrowError (List ArrowArray) -> Result ArrowError Answer
+flags r = case r of
+  Ok xs -> Ok (Flags xs)
+  Err e -> Err e
 
 columns: Result ArrowError (List ArrowArray) -> Result ArrowError Answer
 columns r = case r of
@@ -142,18 +178,19 @@ joined xs = case xs of
   Cons x rest -> string/concat x (string/concat " " (joined rest))
 
 -- | A line for each column: its place, count, then sum, checked sum, min and max of integers, or
--- min and max of floating-point numbers as the bits of a double.
+-- sum, min and max of floating-point numbers as the bits of a double; nothing more for a dictionary's.
 totals: List ArrowArray -> I64 -> List String
 totals xs i = case xs of
   Nil -> Nil
   Cons a rest ->
     let more = totals rest (wrapping-add-i64 i 1) in
     let n = shown (counted (count a)) in
-    let numbers = case a.kind of
-          TFloat _ -> [shown-float (min-float a), shown-float (max-float a)]
-          _ -> (case int-width a.kind of
+    let numbers = case (a.dict, a.kind) of
+          (NoDict, TFloat _) -> [shown-float (sum-float a), shown-float (min-float a), shown-float (max-float a)]
+          (NoDict, _) -> (case int-width a.kind of
             Some _ -> [shown (sum a), shown (sum-checked a), shown (min a), shown (max a)]
-            None -> Nil) in
+            None -> Nil)
+          _ -> Nil in
     Cons (joined (Cons (i64-text i) (Cons n numbers))) more
 
 say-all: List String -> [IO] Unit
@@ -171,12 +208,16 @@ answer out schema r = case r of
   Ok (Lines xs) -> do
     _ <- say-all xs
     0
-  Ok (Columns xs) -> do
-    let t = Table { schema = schema, metadata = Nil, batches = [Batch { rows = rows-of xs, columns = xs }] }
-    wrote <- fs/write (path/from-string out) (ipc-write t)
-    case wrote of
-      Ok _ -> 0
-      Err _ -> 2
+  Ok (Columns xs) -> save out schema xs
+  Ok (Flags xs) -> save out (list/map (\f -> field f.name True TBool) schema) xs
+
+save: String -> List Field -> List ArrowArray -> [IO] Int
+save out schema xs = do
+  let t = Table { schema = schema, metadata = Nil, batches = [Batch { rows = rows-of xs, columns = xs }] }
+  wrote <- fs/write (path/from-string out) (ipc-write t)
+  case wrote of
+    Ok _ -> 0
+    Err _ -> 2
 
 run: Bool -> String -> String -> Cut -> Option Cut -> [IO] Int
 run mapped verb out data-cut other-cut = do

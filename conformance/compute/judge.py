@@ -12,12 +12,18 @@ Where the two references differ, arrow-rs is the one followed: a mask shorter th
 the rest (pyarrow refuses it), narrow sums wrap at their own width (pyarrow's widens), and least and
 greatest go by totalOrder (pyarrow passes over NaNs). There pyarrow is asked only what it agrees on.
 
+A comparison's floats have a judge here in place of pyarrow, which goes by IEEE 754's own rules: Python,
+over the numbers' bits in totalOrder. A float64 sum must be arrow-rs's to the bit. pyarrow adds in another
+order, so its sum and ours must each be within n units of 2^-53 of the sum of magnitudes from the exact
+sum of the n numbers, the bound any order of adding keeps.
+
 Exit status: 0 when every case agrees; 1 when one doesn't."""
 
 import argparse
 import datetime
 import json
 import math
+import operator
 import os
 import random
 import struct
@@ -38,6 +44,9 @@ TIMES = [pa.date32(), pa.date64(), pa.time32("ms"), pa.time64("us"), pa.timestam
 FLOATS = [pa.float16(), pa.float32(), pa.float64()]
 DAY_MS = 86_400_000
 LONG = 8_000_000
+COMPARE = {"eq": operator.eq, "neq": operator.ne, "lt": operator.lt, "lt_eq": operator.le, "gt": operator.gt, "gt_eq": operator.ge}
+PYARROW = {"eq": "equal", "neq": "not_equal", "lt": "less", "lt_eq": "less_equal", "gt": "greater", "gt_eq": "greater_equal"}
+LOGIC = {"and": pc.and_, "or": pc.or_, "and_kleene": pc.and_kleene, "or_kleene": pc.or_kleene}
 STACK = ["prlimit", f"--stack={2 << 20}"]
 
 
@@ -92,6 +101,8 @@ def column(t, n, pattern, small=False):
         return pa.DictionaryArray.from_arrays(rows, pa.array(["a", "bb", "", "dddd"]))
     if pa.types.is_boolean(t):
         data = bitmap([RNG.random() < 0.5 for _ in range(n)])
+    elif pa.types.is_floating(t) and small:
+        data = pa.py_buffer(b"".join(struct.pack("<d", RNG.uniform(-1, 1) * 10.0 ** RNG.randint(-6, 6)) for _ in range(n)))
     elif pa.types.is_floating(t):
         data = pa.py_buffer(b"".join(float_bits(t) for _ in range(n)))
     else:
@@ -143,6 +154,27 @@ def cuts(n):
     return sorted({(0, n), (min(3, n), n - min(3, n)), (min(8, n), n - min(8, n)), (min(67, n), max(0, n - 67) // 2)})
 
 
+def logic(folder, n, pattern, at):
+    """The comparisons, each of a column with one row beside it, and the boolean verbs."""
+    types = [*INTS, *TIMES, *FLOATS, pa.decimal32(9, 2), pa.decimal64(18, 2)]
+    few = [(t, True) for t in [*INTS, pa.float64()]]
+    made = lambda rows, nulls: pa.record_batch([column(t, rows, nulls, small) for t, small in [*((t, False) for t in types), *few]],
+                                               names=[str(i) for i in range(len(types) + len(few))])
+    data, one, left, right = (folder / f"{x}-{n}-{pattern}.arrow" for x in ("numbers", "one", "left", "right"))
+    save(data, made(n, pattern))
+    save(one, made(3, "some"))
+    flags = lambda rows: pa.record_batch([column(pa.bool_(), rows, p) for p in (pattern, "none", "some", pattern)], names=list("abcd"))
+    save(left, flags(n))
+    save(right, flags(n + 65))
+    out = []
+    for start, length in cuts(n):
+        name = f"{n} rows, {pattern} null, {length} from {start}"
+        out += [Case(f"{verb} {name}", verb, data, (start, length), one, (RNG.randrange(3), 1)) for verb in COMPARE]
+        out += [Case(f"{verb} {name}", verb, left, (start, length), right, (RNG.choice([0, 3, 8, 65]), length)) for verb in LOGIC]
+        out.append(Case(f"not {name}", "not", left, (start, length)))
+    return out
+
+
 def cases(folder):
     types = [*INTS, *TIMES, *FLOATS, pa.decimal32(9, 2), pa.decimal64(18, 2), pa.bool_(), pa.null(), pa.dictionary(pa.int8(), pa.string())]
     out = []
@@ -150,7 +182,7 @@ def cases(folder):
         for pattern in ["none", "all", "some", "most", "words"]:
             data = folder / f"data-{n}-{pattern}.arrow"
             # small values as well, whose checked sum fits
-            cols = [column(t, n, pattern) for t in types] + [column(t, n, pattern, small=True) for t in INTS]
+            cols = [column(t, n, pattern) for t in types] + [column(t, n, pattern, small=True) for t in [*INTS, pa.float64()]]
             save(data, pa.record_batch(cols, names=[f"{i} {c.type}" for i, c in enumerate(cols)]))
             for start, length in cuts(n):
                 name = f"{n} rows, {pattern} null, {length} from {start}"
@@ -167,6 +199,7 @@ def cases(folder):
                 off, count = RNG.choice([0, 3, 8]), RNG.choice([0, 1, 64, 65, 150])
                 save(other, pa.record_batch([places(t, count + off, length, RNG.random() < 0.6)], names=["rows"]))
                 out.append(Case(f"take {name}, {count} by {t}", "take", data, (start, length), other, (off, count)))
+            out += logic(folder, n, pattern, len(out))
     data = folder / "data-200-some.arrow"
     out += [Case(f"slice refused, {n} from {s}", "slice", data, (s, n)) for s, n in [(201, 0), (0, 201), (150, 51), (2**63 - 1, 1), (1, 2**63 - 1)]]
     out.append(Case("slice of nothing at the end", "slice", data, (200, 0)))
@@ -182,6 +215,12 @@ def cases(folder):
         other = folder / f"edge-{len(out)}.arrow"
         save(other, pa.record_batch([values], names=["x"]))
         out.append(Case(name, verb, data, (0, 200), other, (0, len(values))))
+    narrow, wide = folder / "narrow.arrow", folder / "wide.arrow"
+    save(narrow, pa.record_batch([pa.array([1, 2, 3], pa.int32())], names=["x"]))
+    save(wide, pa.record_batch([pa.array([1, 2, 3], pa.int64())], names=["x"]))
+    out.append(Case("eq refused, an int32 with an int64", "eq", narrow, (0, 3), wide, (0, 1)))
+    left, right = folder / "left-200-some.arrow", folder / "right-200-some.arrow"
+    out.append(Case("and refused, two lengths", "and", left, (0, 200), right, (0, 199)))
     return out
 
 
@@ -191,10 +230,15 @@ def long_cases(folder):
     made = lambda t, valid=None: pa.Array.from_buffers(t, LONG, [valid, bits() if t == pa.bool_() else pa.py_buffer(RNG.randbytes(LONG * t.bit_width // 8))])
     save(data, pa.record_batch([made(pa.int8()), made(pa.int32(), bits()), made(pa.bool_(), bits())], names=["a", "b", "c"]))
     save(on, pa.record_batch([made(pa.bool_(), bits())], names=["mask"]))
+    ints = made(pa.int32(), bits())
+    numbers, more = folder / "long-numbers.arrow", folder / "long-more.arrow"
+    save(numbers, pa.record_batch([made(pa.int8()), ints, made(pa.int32()).cast(pa.float64()), ints.cast(pa.float64())], names=list("abcd")))
+    save(more, pa.record_batch([made(pa.bool_(), bits())], names=["mask"]))
     # row numbers of 16 bits, each inside the column
     save(rows, pa.record_batch([made(pa.uint16(), bits())], names=["rows"]))
-    return [Case(f"{LONG} rows, {verb}", verb, data, (3, LONG - 3), *rest) for verb, rest in (
-        ("slice", ()), ("aggregate", ()), ("filter", (on, (0, LONG - 3))), ("take", (rows, (0, LONG))))]
+    return [Case(f"{LONG} rows, {verb}", verb, source, (3, LONG - 3), *rest) for verb, source, rest in (
+        ("aggregate", numbers, ()), ("gt", numbers, (numbers, (5, 1))), ("and_kleene", on, (more, (0, LONG - 3))), ("not", on, ()),
+        *((verb, data, rest) for verb, rest in (("slice", ()), ("aggregate", ()), ("filter", (on, (0, LONG - 3))), ("take", (rows, (0, LONG))))))]
 
 
 REFUSED = "refused"
@@ -219,6 +263,16 @@ def python(case):
         return batch
     if case.verb == "aggregate":
         return batch
+    if case.verb == "not":
+        return pa.record_batch([pc.invert(c) for c in batch.columns], names=batch.schema.names)
+    if case.verb in COMPARE or case.verb in LOGIC:
+        beside = load(case.other).slice(*case.other_cut)
+        if beside.num_rows != (1 if case.verb in COMPARE else batch.num_rows):
+            return REFUSED
+        if any(a.type != b.type for a, b in zip(batch.columns, beside.columns)):
+            return REFUSED
+        answer = compared if case.verb in COMPARE else lambda verb, a, b: LOGIC[verb](a, b)
+        return pa.record_batch([answer(case.verb, a, b) for a, b in zip(batch.columns, beside.columns)], names=batch.schema.names)
     other = load(case.other).column(0).slice(*case.other_cut)
     if case.verb == "filter" and len(other) != batch.num_rows:
         return None
@@ -227,6 +281,25 @@ def python(case):
         return pa.record_batch([call(c, other) for c in batch.columns], names=batch.schema.names)
     except (pa.ArrowInvalid, IndexError):
         return REFUSED
+
+
+def in_order(c):
+    """A float column's slots as integers in totalOrder, the order of its bits with those below the sign flipped
+    where it is set; a null as None."""
+    width, top = c.type.bit_width // 8, 1 << (c.type.bit_width - 1)
+    data = c.buffers()[1].to_pybytes()[c.offset * width:] if len(c) else b""
+    whole = [int.from_bytes(data[i * width:(i + 1) * width], "little") for i in range(len(c))]
+    return [None if not ok else x if x < top else top - 1 - x for x, ok in zip(whole, c.is_valid().to_pylist(), strict=True)]
+
+
+def compared(verb, a, b):
+    if pa.types.is_floating(a.type) and len(a) <= 100_000:
+        x = in_order(b)[0]
+        return pa.array([None if y is None or x is None else COMPARE[verb](y, x) for y in in_order(a)], pa.bool_())
+    if pa.types.is_decimal(a.type):
+        x = b[0].as_py()
+        return pa.array([None if y is None or x is None else COMPARE[verb](y, x) for y in a.to_pylist()], pa.bool_())
+    return getattr(pc, PYARROW[verb])(a, b[0])
 
 
 class Whole:
@@ -267,8 +340,12 @@ def differs(a, b):
     return None
 
 
+def double(word):
+    return struct.unpack("<d", struct.pack("<q", int(word)))[0]
+
+
 def same_double(x, y):
-    a, b = (struct.unpack("<d", struct.pack("<q", int(v)))[0] for v in (x, y))
+    a, b = double(x), double(y)
     return x == y or (math.isnan(a) and math.isnan(b) and math.copysign(1, a) == math.copysign(1, b))
 
 
@@ -278,11 +355,27 @@ def totals_differ(ours, theirs, batch):
     for mine, other in zip(ours, theirs, strict=True):
         a, b = mine.split(" "), other.split(" ")
         floating = pa.types.is_floating(batch.column(int(a[0])).type)
+        words = {"none", REFUSED}
+        nan_sum = floating and not words & {a[2], b[2]} and all(math.isnan(double(x)) for x in (a[2], b[2]))
         same = len(a) == len(b) and a[:2] == b[:2] and all(
-            x == y or (floating and "none" not in (x, y) and same_double(x, y)) for x, y in zip(a[2:], b[2:], strict=True))
+            x == y or (floating and not words & {x, y} and same_double(x, y)) or (i == 0 and nan_sum)
+            for i, (x, y) in enumerate(zip(a[2:], b[2:], strict=True)))
         if not same:
             return f"column {batch.schema.names[int(a[0])]}: {mine} against {other}"
     return None
+
+
+def float_sum_differs(word, c):
+    """What is wrong with our sum of a float64 column, given pyarrow's and the exact one, or None."""
+    theirs = pc.sum(c).as_py()
+    if theirs is None or word == "none":
+        return None if theirs is None and word == "none" else f"{word} against {theirs}"
+    mine = double(word)
+    if not math.isfinite(theirs):
+        return None if mine == theirs or (math.isnan(mine) and math.isnan(theirs)) else f"{mine} against {theirs}"
+    xs = [x for x in c.to_pylist() if x is not None]
+    exact, room = math.fsum(xs), len(xs) * 2.0**-53 * math.fsum(map(abs, xs)) * 1.01
+    return None if abs(mine - exact) <= room and abs(theirs - exact) <= room else f"{mine} and pyarrow's {theirs} against {exact}, {room} allowed"
 
 
 def python_totals_differ(ours, batch):
@@ -305,11 +398,16 @@ def python_totals_differ(ours, batch):
                 return f"checked sum of {t}: {got[1]} against {exact}"
             want += answers
         elif pa.types.is_floating(t):
+            wrong = float_sum_differs(got[0], c) if t == pa.float64() else None if got[0] == REFUSED else f"{got[0]}, not refused"
+            if wrong:
+                return f"sum of {t}: {wrong}"
+            want.append(got[0])
+            got_two = got[1:]
             if len(c) and pc.any(pc.is_nan(c)).as_py():
-                want += got
+                want += got_two
             else:
-                mine = [None if x == "none" else struct.unpack("<d", struct.pack("<q", int(x)))[0] for x in got]
-                want += got if mine == [pc.min(c).as_py(), pc.max(c).as_py()] else ["another", "another"]
+                mine = [None if x == "none" else double(x) for x in got_two]
+                want += got_two if mine == [pc.min(c).as_py(), pc.max(c).as_py()] else ["another", "another"]
         else:
             want += got
         if [words[1], *got] != want:

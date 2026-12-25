@@ -2,13 +2,140 @@
 
 # cinch-arrow: bench report
 
-**Preliminary.** 4 of these 5 records have not been reviewed for integrity: their figures are the wall-clock time of one call on a shared VM, each record's clock and load given with it.
+**Preliminary.** 5 of these 8 records have not been reviewed for integrity: their figures are the wall-clock time of one call on a shared VM, each record's clock and load given with it.
 
 Every bench record in [bench/results/](../results/), newest first, rendered by portbench render.py (its README says what a record holds and how these figures are computed). A figure is quoted with its machine and compiler, and between implementations only within one run.
+
+## cinch-arrow against arrow-rs: from 3.3x slower (skip-validation/sum-int8) to 6.2x slower (skip-validation/sum-int64) (time per call, lower is faster): read and sum an Arrow IPC file, 4 columns of 7,999,992 rows, a tenth null, no value checked · arrow/compare-skip-validation/2026-12-25T1517-chatg
+
+Reference: `arrow/compare-skip-validation/2026-12-25T1517-chatg`.
+
+- Machine: chatg, 12 cores (Intel(R) Core(TM) Ultra X7 358H, microcode 0x11a), a KVM guest on girdwood, kernel 7.0.0-56-generic, load 1.0, 1.0, 5.6 at the start
+- Compiler: Cinch Stage 3 at upstream `dd48b4847` (2026-12-24), unpatched; `--opt 2`, LTO thin
+- Implementations:
+  - cinch-arrow (Cinch): cinch-arrow at `51ccb7967`, ipc-read-buf, then column-sum, the bulk kernel
+  - arrow-rs (Rust crate): arrow-ipc 60.2.0, cinch-project's crates route: FileDecoder with with_skip_validation(true)
+  - pyarrow (Python package): pyarrow 23.0.1, cinch-project's pypi route: memory_map, ipc.open_file, read_all, compute.sum
+- Upstream: arrow-format apache-arrow-27.0.0 `90e35ebf8`, arrow-rs 60.2.0 `5d46410e4`, arrow-testing `5a26d3578`
+- Launches: 10, each 20 rounds measured after 1 warm-up, the implementations interleaved within each round; every interval is over the launches; clock: portbench's clocks (clocks.rs) around one call: CLOCK_MONOTONIC as real_time, the calling thread's CPU time as cpu_time, the process's as process_cpu_time
+- Run: steal 0.01% of the machine's CPU time; other work kept 0.01 CPUs busy on average; process CPU time over wall time cinch-arrow 1.00, arrow-rs 1.00, pyarrow 1.00
+- Notes: Each case maps an Arrow IPC file of 4 columns of 7,999,992 rows in batches of 999,999, a tenth null, reads its table in place and sums every column, nulls as zero. The answer is that sum. No library checks the values of the file.
+- Record: [2026-12-25T1517-chatg.json](../results/2026-12-25T1517-chatg.json)
+
+![cinch-arrow against arrow-rs: from 3.3x slower (skip-validation/sum-int8) to 6.2x slower (skip-validation/sum-int64) (time per call, lower is faster): read and sum an Arrow IPC file, 4 columns of 7,999,992 rows, a tenth null, no value checked · arrow/compare-skip-validation/2026-12-25T1517-chatg](./2026-12-25T1517-chatg.svg)
+
+Each round is a faint dot and each median a large one with its 95% interval; the axis is logarithmic.
+
+**read and sum an Arrow IPC file, 4 columns of 7,999,992 rows, a tenth null, no value checked, `arrow/compare-skip-validation/2026-12-25T1517-chatg`: time per call in milliseconds, and cinch-arrow's time over each other's.** cinch-arrow is faster than arrow-rs in 0 of 4 cases and slower in 4; faster than pyarrow in 0 of 4 cases and slower in 4. A time is the median of 10 launches' medians, each over 20 rounds; a ratio is each launch's median of its rounds paired, then the median over launches, and below 1 cinch-arrow is faster.
+
+| case: what it times | cinch-arrow, ms per call | arrow-rs, ms per call | cinch-arrow / arrow-rs, time ratio, below 1 = cinch-arrow faster | pyarrow, ms per call | cinch-arrow / pyarrow, time ratio, below 1 = cinch-arrow faster |
+|---|---|---|---|---|---|
+| sum every int64 column of the file, read in place (skip-validation/sum-int64) | 110 | 17.7 | 6.16 | 18.3 | 6.01 |
+| sum every int8 column of the file, read in place (skip-validation/sum-int8) | 55.2 | 16.9 | 3.29 | 19.6 | 2.84 |
+| sum every uint16 column of the file, read in place (skip-validation/sum-uint16) | 111 | 18.6 | 6.00 | 12.8 | 8.66 |
+| sum every int32 column of the file, read in place (skip-validation/sum-int32) | 109 | 21.5 | 5.09 | 16.0 | 6.84 |
+
+Every difference is significant at p < 0.05 (Wilcoxon's signed-rank test on the paired ratios, and the 95% interval lies beyond 1 by more than 5%, the spread between separate runs).
+
+Not like for like: Cinch checks lengths, which pyarrow does not.
+
+What each checks of its input:
+
+- every other case, cinch-arrow: lengths, offsets (read in the source, ipc-read-buf at 469dc13)
+- every other case, arrow-rs: lengths, offsets, null counts (read in the source, arrow 60.2.0, ArrayDataBuilder::build and its validate_data)
+- `checked/`, cinch-arrow: lengths, offsets, null counts (read in the source, arrow/validate.cinch, ipc-read-valid at 469dc13)
+- `checked/`, arrow-rs: lengths, offsets, null counts (read in the source, arrow 60.2.0, ArrayDataBuilder::build and its validate_data)
+- `checked/`, pyarrow: lengths, offsets, null counts (read in the source, Arrow C++ 23.0.1, reader.cc ArrayLoader::ReadBuffer, then validate.cc ValidateLayout and ValidateNulls through validate(full=True))
+- `skip-validation/`, cinch-arrow: lengths, offsets (read in the source, ipc-read-buf at 469dc13)
+- `skip-validation/`, arrow-rs: lengths, offsets (read in the source, arrow 60.2.0, FileDecoder with with_skip_validation(true): ScalarBuffer::new and Buffer::slice_with_length)
+- `skip-validation/`, pyarrow: offsets (read in the source, Arrow C++ 23.0.1, reader.cc ArrayLoader::ReadBuffer: an offset's sign and alignment and a length's sign; a buffer is not held to its column's rows)
+
+## cinch-arrow against arrow-rs: from 3.9x slower (checked/sum-int8) to 6.9x slower (checked/sum-int64) (time per call, lower is faster): read and sum an Arrow IPC file, 4 columns of 7,999,992 rows, a tenth null · arrow/compare/2026-12-25T1515-chatg
+
+Reference: `arrow/compare/2026-12-25T1515-chatg`.
+
+- Machine: chatg, 12 cores (Intel(R) Core(TM) Ultra X7 358H, microcode 0x11a), a KVM guest on girdwood, kernel 7.0.0-56-generic, load 0.3, 1.0, 6.4 at the start
+- Compiler: Cinch Stage 3 at upstream `dd48b4847` (2026-12-24), unpatched; `--opt 2`, LTO thin
+- Implementations:
+  - cinch-arrow (Cinch): cinch-arrow at `51ccb7967`, ipc-read-valid, then column-sum, the bulk kernel
+  - arrow-rs (Rust crate): arrow-ipc 60.2.0, cinch-project's crates route: FileDecoder, every value checked, its default
+  - pyarrow (Python package): pyarrow 23.0.1, cinch-project's pypi route: memory_map, ipc.open_file, read_all, validate(full=True), compute.sum
+- Upstream: arrow-format apache-arrow-27.0.0 `90e35ebf8`, arrow-rs 60.2.0 `5d46410e4`, arrow-testing `5a26d3578`
+- Launches: 10, each 20 rounds measured after 1 warm-up, the implementations interleaved within each round; every interval is over the launches; clock: portbench's clocks (clocks.rs) around one call: CLOCK_MONOTONIC as real_time, the calling thread's CPU time as cpu_time, the process's as process_cpu_time
+- Run: steal 0.00% of the machine's CPU time; other work kept 0.00 CPUs busy on average; process CPU time over wall time cinch-arrow 1.00, arrow-rs 1.00, pyarrow 1.00
+- Notes: Each case maps an Arrow IPC file of 4 columns of 7,999,992 rows in batches of 999,999, a tenth null, reads its table in place and sums every column, nulls as zero. The answer is that sum. Every library checks every value of the file first.
+- Record: [2026-12-25T1515-chatg.json](../results/2026-12-25T1515-chatg.json)
+
+![cinch-arrow against arrow-rs: from 3.9x slower (checked/sum-int8) to 6.9x slower (checked/sum-int64) (time per call, lower is faster): read and sum an Arrow IPC file, 4 columns of 7,999,992 rows, a tenth null · arrow/compare/2026-12-25T1515-chatg](./2026-12-25T1515-chatg.svg)
+
+Each round is a faint dot and each median a large one with its 95% interval; the axis is logarithmic.
+
+**read and sum an Arrow IPC file, 4 columns of 7,999,992 rows, a tenth null, `arrow/compare/2026-12-25T1515-chatg`: time per call in milliseconds, and Cinch's time over each other's.** Cinch is faster than arrow-rs in 0 of 4 cases and slower in 4; faster than pyarrow in 0 of 4 cases and slower in 4. A time is the median of 10 launches' medians, each over 20 rounds; a ratio is each launch's median of its rounds paired, then the median over launches, and below 1 Cinch is faster.
+
+| case: what it times | cinch-arrow, ms per call | arrow-rs, ms per call | Cinch / arrow-rs, time ratio, below 1 = Cinch faster | pyarrow, ms per call | Cinch / pyarrow, time ratio, below 1 = Cinch faster |
+|---|---|---|---|---|---|
+| sum every int64 column of the file, every value checked first (checked/sum-int64) | 123 | 17.8 | 6.90 | 19.0 | 6.43 |
+| sum every int8 column of the file, every value checked first (checked/sum-int8) | 68.8 | 17.5 | 3.91 | 20.4 | 3.37 |
+| sum every uint16 column of the file, every value checked first (checked/sum-uint16) | 124 | 18.2 | 6.83 | 13.4 | 9.26 |
+| sum every int32 column of the file, every value checked first (checked/sum-int32) | 122 | 21.9 | 5.58 | 16.5 | 7.38 |
+
+Every difference is significant at p < 0.05 (Wilcoxon's signed-rank test on the paired ratios, and the 95% interval lies beyond 1 by more than 5%, the spread between separate runs).
+
+What each checks of its input:
+
+- every other case, cinch-arrow: lengths, offsets (read in the source, ipc-read-buf at 469dc13)
+- every other case, arrow-rs: lengths, offsets, null counts (read in the source, arrow 60.2.0, ArrayDataBuilder::build and its validate_data)
+- `checked/`, cinch-arrow: lengths, offsets, null counts (read in the source, arrow/validate.cinch, ipc-read-valid at 469dc13)
+- `checked/`, arrow-rs: lengths, offsets, null counts (read in the source, arrow 60.2.0, ArrayDataBuilder::build and its validate_data)
+- `checked/`, pyarrow: lengths, offsets, null counts (read in the source, Arrow C++ 23.0.1, reader.cc ArrayLoader::ReadBuffer, then validate.cc ValidateLayout and ValidateNulls through validate(full=True))
+- `skip-validation/`, cinch-arrow: lengths, offsets (read in the source, ipc-read-buf at 469dc13)
+- `skip-validation/`, arrow-rs: lengths, offsets (read in the source, arrow 60.2.0, FileDecoder with with_skip_validation(true): ScalarBuffer::new and Buffer::slice_with_length)
+- `skip-validation/`, pyarrow: offsets (read in the source, Arrow C++ 23.0.1, reader.cc ArrayLoader::ReadBuffer: an offset's sign and alignment and a length's sign; a buffer is not held to its column's rows)
+
+## cinch-arrow against arrow-rs: from 2.9x faster (sum/uint16) to 1.6x faster (sum/int64) (time per call, lower is faster): read and sum an Arrow IPC file, 4 columns of 7,999,992 rows, a tenth null · arrow/compare/2026-12-23T2014-chatg · Preliminary: not reviewed for integrity
+
+**Preliminary.** These figures are the wall-clock time of one call on a shared VM (chatg, load 2.5, 1.9, 1.8 at the start of the run; clock: portbench's clocks (clocks.rs) around one call: CLOCK_MONOTONIC as real_time, the calling thread's CPU time as cpu_time, the process's as process_cpu_time), and have not been reviewed for integrity.
+
+Cinch was built here with patches of ours that Cinch does not have yet, so a program you build with Cinch's own `cinch build` may be slower than these figures. Patch 0011 reaches a program only through our driver, `cinch-project`, whichever compiler has it.
+
+Reference: `arrow/compare/2026-12-23T2014-chatg`.
+
+- Machine: chatg, 12 cores (Intel(R) Core(TM) Ultra X7 358H, microcode 0x11a), a KVM guest on girdwood, kernel 7.0.0-56-generic, load 2.5, 1.9, 1.8 at the start
+- Compiler: Cinch Stage 3 at upstream `e5cec2255` (2026-12-22), with 13 patches of ours (0001 to 0004, 0006 to 0009, 0011 to 0013, 0015, 0036); `--opt 2`, LTO thin
+- Implementations:
+  - cinch-arrow (Cinch): cinch-arrow at `e84ba025a`, column-sum, the bulk kernel
+  - arrow-rs (Rust crate): arrow-ipc 60.2.0, cinch-project's crates route to competitors' arrow_rs_sum
+  - pyarrow (Python package): pyarrow 23.0.1, cinch-project's pypi route: memory_map, ipc.open_file, read_all, compute.sum
+  - arrow-rs-shim (Rust crate, C-ABI shim): arrow-ipc 60.2.0, competitors' hand-written cmp_arrow_rs_sum
+  - pyarrow-shim (Python package, C-ABI shim): pyarrow 23.0.1, competitors' cmp_pyarrow_sum, CPython embedded by pyo3
+- Upstream: arrow-format apache-arrow-27.0.0 `90e35ebf8`, arrow-rs 60.2.0 `5d46410e4`, arrow-testing `5a26d3578`
+- Launches: 10, each 20 rounds measured after 1 warm-up, the implementations interleaved within each round; every interval is over the launches; clock: portbench's clocks (clocks.rs) around one call: CLOCK_MONOTONIC as real_time, the calling thread's CPU time as cpu_time, the process's as process_cpu_time
+- Run: steal 0.01% of the machine's CPU time; other work kept 0.01 CPUs busy on average; process CPU time over wall time cinch-arrow 1.00, arrow-rs 1.00, pyarrow 1.00, arrow-rs-shim 1.00, pyarrow-shim 1.00
+- Notes: Each case maps an Arrow IPC file of 4 columns of 7,999,992 rows in batches of 999,999, a tenth null, reads its table in place and sums every column, nulls as zero. The answer is that sum.
+- Record: [2026-12-23T2014-chatg.json](../results/2026-12-23T2014-chatg.json)
+
+![cinch-arrow against arrow-rs: from 2.9x faster (sum/uint16) to 1.6x faster (sum/int64) (time per call, lower is faster): read and sum an Arrow IPC file, 4 columns of 7,999,992 rows, a tenth null · arrow/compare/2026-12-23T2014-chatg · Preliminary: not reviewed for integrity](./2026-12-23T2014-chatg.svg)
+
+Each round is a faint dot and each median a large one with its 95% interval; the axis is logarithmic.
+
+**read and sum an Arrow IPC file, 4 columns of 7,999,992 rows, a tenth null, `arrow/compare/2026-12-23T2014-chatg`: time per call in milliseconds, and Cinch's time over each other's.** Cinch is faster than arrow-rs in 4 of 4 cases; faster than pyarrow in 4 of 4 cases; faster than arrow-rs-shim in 4 of 4 cases; faster than pyarrow-shim in 4 of 4 cases. A time is the median of 10 launches' medians, each over 20 rounds; a ratio is each launch's median of its rounds paired, then the median over launches, and below 1 Cinch is faster.
+
+| case: what it times | cinch-arrow, ms per call | arrow-rs, ms per call | Cinch / arrow-rs, time ratio, below 1 = Cinch faster | pyarrow, ms per call | Cinch / pyarrow, time ratio, below 1 = Cinch faster | arrow-rs-shim, ms per call | Cinch / arrow-rs-shim, time ratio, below 1 = Cinch faster | pyarrow-shim, ms per call | Cinch / pyarrow-shim, time ratio, below 1 = Cinch faster |
+|---|---|---|---|---|---|---|---|---|---|
+| sum every int64 column of the file, read in place (sum/int64) | 10.9 | 17.2 | 0.636 | 18.2 | 0.600 | 16.9 | 0.644 | 18.2 | 0.599 |
+| sum every int8 column of the file, read in place (sum/int8) | 5.41 | 15.4 | 0.351 | 20.0 | 0.270 | 15.3 | 0.350 | 19.8 | 0.276 |
+| sum every uint16 column of the file, read in place (sum/uint16) | 5.66 | 16.7 | 0.340 | 13.4 | 0.423 | 16.4 | 0.346 | 13.4 | 0.424 |
+| sum every int32 column of the file, read in place (sum/int32) | 7.80 | 19.9 | 0.392 | 16.1 | 0.483 | 19.4 | 0.402 | 16.1 | 0.485 |
+
+Every difference is significant at p < 0.05 (Wilcoxon's signed-rank test on the paired ratios, and the 95% interval lies beyond 1 by more than 5%, the spread between separate runs).
+
+This record does not say, for every case, whether Cinch and arrow-rs or arrow-rs-shim or pyarrow or pyarrow-shim check the same things of their input, so part of a difference may be work one of them does not do.
 
 ## cinch-arrow against pyarrow: from 3.7x faster (sum/int8) to 1.5x faster (sum/int64) (time per call, lower is faster): read and sum an Arrow IPC file of 4 columns, 7,999,992 rows, built by Stage 3 with and without single patches · arrow/speed-patches/2026-12-23T1726-chatg · Preliminary: not reviewed for integrity
 
 **Preliminary.** These figures are the wall-clock time of one call on a shared VM (chatg, load 0.8, 1.2, 1.3 at the start of the run; clock: time.perf_counter_ns around each process (Cinch, less its start-up); pyarrow inside its process), and have not been reviewed for integrity.
+
+Cinch was built here with patches of ours that Cinch does not have yet, so a program you build with Cinch's own `cinch build` may be slower than these figures. Patch 0011 reaches a program only through our driver, `cinch-project`, whichever compiler has it.
 
 Reference: `arrow/speed-patches/2026-12-23T1726-chatg`.
 
@@ -44,6 +171,8 @@ Each round is a faint dot and each median a large one with its 95% interval; the
 | sum every int32 column with the bulk kernel, nulls as zero (sum/int32) | 191 | 0.0403 | 8.78 | 0.882 | 7.75 | 15.5 | 0.501 |
 
 Every difference is significant at p < 0.05 (Wilcoxon's signed-rank test on the paired ratios, and the 95% interval lies beyond 1 by more than 5%, the spread between separate runs) except those marked ≈.
+
+This record does not say, for every case, whether Cinch and "Stage 3, without 0011" or "Stage 3, without 0012" or pyarrow check the same things of their input, so part of a difference may be work one of them does not do.
 
 - Stage 3, without 0011: Cinch Stage 3 at upstream `e5cec2255` (2026-12-22), with 12 patches of ours (0001 to 0004, 0006 to 0009, 0012 to 0013, 0015, 0036); opt level 2, lto thin
 - Stage 3, without 0012: Cinch Stage 3 at upstream `e5cec2255` (2026-12-22), with 12 patches of ours (0001 to 0004, 0006 to 0009, 0011, 0013, 0015, 0036); opt level 2, lto thin
@@ -101,6 +230,8 @@ Appendix: the patches each column was built with.
 
 **Preliminary.** These figures are the wall-clock time of one call on a shared VM (chatg, load 1.5, 2.1, 1.6 at the start of the run; clock: time.perf_counter_ns around each process (Cinch, less its start-up); pyarrow inside its process), and have not been reviewed for integrity.
 
+Cinch was built here with patches of ours that Cinch does not have yet, so a program you build with Cinch's own `cinch build` may be slower than these figures. Patch 0011 reaches a program only through our driver, `cinch-project`, whichever compiler has it.
+
 Reference: `arrow/compilers/2026-12-23T1718-chatg`.
 
 - Machine: chatg, 12 cores (Intel(R) Core(TM) Ultra X7 358H, microcode 0x11a), a KVM guest on girdwood, kernel 7.0.0-56-generic, load 1.5, 2.1, 1.6 at the start
@@ -137,6 +268,8 @@ Each round is a faint dot and each median a large one with its 95% interval; the
 | sum every int32 column with the bulk kernel, nulls as zero (sum/int32) | 220 | 0.0369 | 10.7 | 0.754 | does not build | 189 | 0.0437 | 8.25 | 15.4 | 0.532 |
 
 Every difference is significant at p < 0.001 (Wilcoxon's signed-rank test on the paired ratios, and the 95% interval lies beyond 1 by more than 5%, the spread between separate runs) except those marked ≈.
+
+This record does not say, for every case, whether Cinch and "Stage 3, needed only" or pyarrow or "seed, patched" or "seed, pinned" check the same things of their input, so part of a difference may be work one of them does not do.
 
 - seed, pinned: Cinch Rust seed at upstream `e5cec2255` (2026-12-22), unpatched; opt level 2
 - seed, patched: Cinch Rust seed at upstream `e5cec2255` (2026-12-22), with 4 patches of ours (0003 to 0004, 0006 to 0007); opt level 2
@@ -178,6 +311,8 @@ Appendix: the patches each column was built with.
 
 ## cinch-arrow against arrow-rs: from 3.3x faster (sum/uint16) to 1.6x faster (sum/int64) (time per call, lower is faster): read and sum an Arrow IPC file, 4 columns of 7,999,992 rows, a tenth null · arrow/compare/2026-12-23T1640-chatg
 
+Cinch was built here with patches of ours that Cinch does not have yet, so a program you build with Cinch's own `cinch build` may be slower than these figures. Patch 0011 reaches a program only through our driver, `cinch-project`, whichever compiler has it.
+
 Reference: `arrow/compare/2026-12-23T1640-chatg`.
 
 - Machine: chatg, 12 cores (Intel(R) Core(TM) Ultra X7 358H, microcode 0x11a), a KVM guest on girdwood, kernel 7.0.0-56-generic, load 0.1, 0.2, 1.0 at the start
@@ -209,9 +344,13 @@ Each round is a faint dot and each median a large one with its 95% interval; the
 
 Every difference is significant at p < 0.05 (Wilcoxon's signed-rank test on the paired ratios, and the 95% interval lies beyond 1 by more than 5%, the spread between separate runs).
 
+This record does not say, for every case, whether Cinch and arrow-rs or arrow-rs-shim or pyarrow or pyarrow-shim check the same things of their input, so part of a difference may be work one of them does not do.
+
 ## cinch-arrow against arrow-rs: from 3.7x faster (sum/int8) to 1.5x faster (sum/int64) (time per call, lower is faster): read and sum an Arrow IPC file, 4 columns of 7,999,992 rows, a tenth null · arrow/compare/2026-12-23T1444-chatg · Preliminary: not reviewed for integrity
 
 **Preliminary.** These figures are the wall-clock time of one call on a shared VM (chatg, load 2.8, 2.5, 2.2 at the start of the run; clock: the Cinch runtime's monotonic clock (cinch_clock_monotonic_ns) around one call), and have not been reviewed for integrity.
+
+Cinch was built here with patches of ours that Cinch does not have yet, so a program you build with Cinch's own `cinch build` may be slower than these figures. Patch 0011 reaches a program only through our driver, `cinch-project`, whichever compiler has it.
 
 Reference: `arrow/compare/2026-12-23T1444-chatg`.
 
@@ -242,9 +381,13 @@ Each round is a faint dot and each median a large one with its 95% interval; the
 
 Every difference is significant at p < 0.001 (Wilcoxon's signed-rank test on the paired ratios, and the 95% interval lies beyond 1 by more than 5%, the spread between separate runs).
 
+This record does not say, for every case, whether Cinch and arrow-rs or arrow-rs-shim or pyarrow or pyarrow-shim check the same things of their input, so part of a difference may be work one of them does not do.
+
 ## cinch-arrow against arrow-rs: from 3.2x faster (sum/int8) to 1.6x faster (sum/int64) (time per call, lower is faster): read and sum an Arrow IPC file, 4 columns of 7,999,992 rows, a tenth null · arrow/compare/2026-12-23T1325-chatg · Preliminary: not reviewed for integrity
 
 **Preliminary.** These figures are the wall-clock time of one call on a shared VM (chatg, load 1.5, 2.4, 2.6 at the start of the run; clock: the Cinch runtime's monotonic clock (cinch_clock_monotonic_ns) around one call), and have not been reviewed for integrity.
+
+Cinch was built here with patches of ours that Cinch does not have yet, so a program you build with Cinch's own `cinch build` may be slower than these figures. Patch 0011 reaches a program only through our driver, `cinch-project`, whichever compiler has it.
 
 Reference: `arrow/compare/2026-12-23T1325-chatg`.
 
@@ -274,3 +417,5 @@ Each round is a faint dot and each median a large one with its 95% interval; the
 | sum every int32 column of the file, read in place (sum/int32) | 7.96 | 21.3 | 0.374 | 16.5 | 0.484 | 20.9 | 0.381 | 16.5 | 0.483 |
 
 Every difference is significant at p < 0.001 (Wilcoxon's signed-rank test on the paired ratios, and the 95% interval lies beyond 1 by more than 5%, the spread between separate runs).
+
+This record does not say, for every case, whether Cinch and arrow-rs or arrow-rs-shim or pyarrow or pyarrow-shim check the same things of their input, so part of a difference may be work one of them does not do.

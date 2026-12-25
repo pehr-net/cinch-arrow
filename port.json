@@ -26,6 +26,7 @@
   "bench/compilers.py",
   "bench/run-bench.py",
   "bench/record.py",
+  "bench/checks.json",
   "Cargo.toml",
   "package.toml",
   "upstream.json",
@@ -163,12 +164,14 @@
    "false": "proofs/false/index-bounds"
   },
   "compute:effects/pure-core": {
-   "claim": "no export of compute/slots, select or aggregate has an effect in its type, and the source of every module they reach, the standard library apart, holds no foreign import and no axiom, and no prim or raw-layer import beyond those `trusts` names: arrow/buf's 7 prims and arrow/view's 3, each a load from an address its callers bound, and foreign/managed, which keeps an array's bytes or its mapped file alive while a verb reads them by address. arrow/view's view-mapped, which none of the three calls, is [IO]. A store into a Bytes, the caller's included, shows in no type, so this says nothing of it",
+   "claim": "no export of compute/slots, select, aggregate, compare or boolean has an effect in its type, and the source of every module they reach, the standard library apart, holds no foreign import and no axiom, and no prim or raw-layer import beyond those `trusts` names: arrow/buf's 7 prims and arrow/view's 3, each a load from an address its callers bound, and foreign/managed, which keeps an array's bytes or its mapped file alive while a verb reads them by address. arrow/view's view-mapped, which none of the five calls, is [IO]. A store into a Bytes, the caller's included, shows in no type, so this says nothing of it",
    "entry": "proofs/compute-check.cinch",
    "surface": [
     "compute/slots.cinch",
     "compute/select.cinch",
-    "compute/aggregate.cinch"
+    "compute/aggregate.cinch",
+    "compute/compare.cinch",
+    "compute/boolean.cinch"
    ],
    "trusts": {
     "arrow/view.raw-u8": "loads from a mapped file by address, which no Bytes function can; the reader's loads carry a proved bound (mapped-*), a view proves its position below a count checked once by hand, and the column kernels check their range once by hand",
@@ -186,49 +189,57 @@
    "false": "proofs/false/effects-ambient"
   },
   "compute:effects/foreign-listed": {
-   "claim": "compute/slots, select and aggregate reach no C symbol, by a foreign import or from a prim; what the standard library calls is the compiler's",
+   "claim": "compute/slots, select, aggregate, compare and boolean reach no C symbol, by a foreign import or from a prim; what the standard library calls is the compiler's",
    "entry": "proofs/compute-check.cinch",
    "surface": [
     "compute/slots.cinch",
     "compute/select.cinch",
-    "compute/aggregate.cinch"
+    "compute/aggregate.cinch",
+    "compute/compare.cinch",
+    "compute/boolean.cinch"
    ],
    "foreign": [],
    "false": "proofs/false/effects-foreign"
   },
   "compute:kernel/bounds": {
-   "claim": "in filter, take, slice, count, sum, sum-checked, min and max (compute/slots, select and aggregate), every slot, byte and word is loaded inside the count or size its loop is given, whatever the mask, the row numbers or the stated lengths say, and every store is inside the result's own buffer, by the bound data/bytes asks for. Not proved, and in this key: that the count and size given are those of the address loaded from. By reading, they are: each verb tests once, by an exact product, that a buffer holds the slots its array states, takes the address from that buffer, and passes both on together. Outside the claim: whether an answer is right, which the step compute tests against arrow-rs and pyarrow",
+   "claim": "in the verbs of compute/select, aggregate, compare and boolean, and in compute/slots under them, every slot, byte and word is loaded inside the count or size its loop is given, whatever the mask, the row numbers or the stated lengths say, and every store is inside the result's own buffer, by the bound data/bytes asks for. Not proved, and in this key: that the count and size given are those of the address loaded from. By reading, they are: each verb tests once, by an exact product, that a buffer holds the slots its array states, takes the address from that buffer, and passes both on together. Outside the claim: whether an answer is right, which the step compute tests against arrow-rs and pyarrow",
    "status": "partial",
    "tested": "that a buffer's address and its size go together: by reading compute/slots' `holds`, `bits-hold` and their callers",
    "check": "proofs/compute-check.cinch",
    "proved": [
     "compute/slots.cinch",
     "compute/select.cinch",
-    "compute/aggregate.cinch"
+    "compute/aggregate.cinch",
+    "compute/compare.cinch",
+    "compute/boolean.cinch"
    ],
    "false": "proofs/false/compute-bounds"
   },
   "compute:kernel/no-overflow": {
-   "claim": "no trap is reachable from any array in compute/slots, select and aggregate: every nat/from-i64 carries its 0 <= x evidence, every Nat subtraction its bound, nothing divides, and every other machine operation is a total wrapping or checked form. Outside the claim: running out of memory, a take's result being as large as its row numbers ask, and the loads by address, as in compute:kernel/bounds",
+   "claim": "no trap is reachable from any array in compute/slots, select, aggregate, compare and boolean: every nat/from-i64 carries its 0 <= x evidence, every Nat subtraction its bound, nothing divides, and every other machine operation is a total wrapping or checked form. Outside the claim: running out of memory, a take's result being as large as its row numbers ask, and the loads by address, as in compute:kernel/bounds",
    "status": "partial",
    "tested": "that a load by address cannot fault, which rests on its address and size as in compute:kernel/bounds",
    "check": "proofs/compute-check.cinch",
    "proved": [
     "compute/slots.cinch",
     "compute/select.cinch",
-    "compute/aggregate.cinch"
+    "compute/aggregate.cinch",
+    "compute/compare.cinch",
+    "compute/boolean.cinch"
    ],
    "false": "proofs/false/compute-no-fault"
   },
   "compute:kernel/bounded-output": {
-   "claim": "every loop in compute/slots, select and aggregate ends on every input, by a count that falls at each turn: the words, rows or set bits left. Each of the three carries `deny(undeclared-diverges)`, so a call that can reach a definition marked as possibly endless is refused; nothing checks that a module keeps the line. Termination is the proved half of this key; the size of a result is not proved",
+   "claim": "every loop in compute/slots, select, aggregate, compare and boolean ends on every input, by a count that falls at each turn: the words, rows, groups of rows or set bits left. Each of the five carries `deny(undeclared-diverges)`, so a call that can reach a definition marked as possibly endless is refused; nothing checks that a module keeps the line. Termination is the proved half of this key; the size of a result is not proved",
    "status": "partial",
    "tested": "that a result is as large as the rows kept or asked for and no larger: the step compute compares every result's length with arrow-rs and pyarrow",
    "check": "proofs/compute-check.cinch",
    "proved": [
     "compute/slots.cinch",
     "compute/select.cinch",
-    "compute/aggregate.cinch"
+    "compute/aggregate.cinch",
+    "compute/compare.cinch",
+    "compute/boolean.cinch"
    ],
    "false": "proofs/false/compute-terminates"
   }
@@ -315,7 +326,7 @@
    "timing": true
   },
   "compare": {
-   "help": "cinch-arrow against arrow-rs and pyarrow in one Stage 3 process; the record into bench/results/; arguments go to bench/compare.py (--launches N, --rounds N)",
+   "help": "cinch-arrow against arrow-rs and pyarrow in one Stage 3 process; the record into bench/results/; arguments go to bench/compare.py (--read skip-validation for the quick readers, --launches N, --rounds N)",
    "sandbox": "build",
    "script": "steps/compare.sh",
    "timing": true,
@@ -338,10 +349,23 @@
   "compare": {
    "subject": "read and sum an Arrow IPC file, 4 columns of 7,999,992 rows, a tenth null",
    "cases": {
+    "checked/sum-int64": "sum every int64 column of the file, every value checked first",
+    "checked/sum-int8": "sum every int8 column of the file, every value checked first",
+    "checked/sum-uint16": "sum every uint16 column of the file, every value checked first",
+    "checked/sum-int32": "sum every int32 column of the file, every value checked first",
     "sum/int64": "sum every int64 column of the file, read in place",
     "sum/int8": "sum every int8 column of the file, read in place",
     "sum/uint16": "sum every uint16 column of the file, read in place",
     "sum/int32": "sum every int32 column of the file, read in place"
+   }
+  },
+  "compare-skip-validation": {
+   "subject": "read and sum an Arrow IPC file, 4 columns of 7,999,992 rows, a tenth null, no value checked",
+   "cases": {
+    "skip-validation/sum-int64": "sum every int64 column of the file, read in place",
+    "skip-validation/sum-int8": "sum every int8 column of the file, read in place",
+    "skip-validation/sum-uint16": "sum every uint16 column of the file, read in place",
+    "skip-validation/sum-int32": "sum every int32 column of the file, read in place"
    }
   },
   "compilers": {

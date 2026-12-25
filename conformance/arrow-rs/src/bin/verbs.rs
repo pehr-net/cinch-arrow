@@ -1,17 +1,20 @@
 //! `verbs VERB OUT DATA START LEN [OTHER START LEN]`: arrow-rs's answer to a case of
 //! conformance/compute/judge.py, in the form verbs.cinch gives: `filter`, `take` and `slice` write
-//! the columns to OUT, `aggregate` prints a line for each. Exit 0 answered, 1 refused.
+//! the columns to OUT, and so do the comparisons, of each column with the one row of OTHER's column
+//! beside it, and the boolean verbs; `aggregate` prints a line for each. Exit 0 answered, 1 refused.
 
 use std::fs::File;
 use std::process::ExitCode;
 use std::sync::Arc;
 
 use arrow_arith::aggregate::{max, min, sum, sum_checked};
+use arrow_arith::boolean;
 use arrow_array::cast::AsArray;
 use arrow_array::types::*;
-use arrow_array::{downcast_integer_array, downcast_temporal_array, Array, ArrayRef, ArrowNativeTypeOp, ArrowNumericType, PrimitiveArray, RecordBatch};
+use arrow_array::{downcast_integer_array, downcast_temporal_array, Array, ArrayRef, ArrowNativeTypeOp, ArrowNumericType, PrimitiveArray, RecordBatch, Scalar};
 use arrow_ipc::{reader::FileReader, writer::FileWriter};
-use arrow_schema::{ArrowError, DataType, IntervalUnit, SchemaRef};
+use arrow_ord::cmp;
+use arrow_schema::{ArrowError, DataType, Field, IntervalUnit, Schema, SchemaRef};
 use arrow_select::take::TakeOptions;
 
 fn open(name: &str, start: &str, len: &str) -> Result<RecordBatch, ArrowError> {
@@ -50,12 +53,14 @@ macro_rules! wide {
 }
 wide!(i8, i16, i32, i64, u8, u16, u32, u64);
 
+/// The sum of a float64 alone, which is the one verbs.cinch has.
 fn floats<T: ArrowNumericType>(a: &PrimitiveArray<T>) -> String
 where
     T::Native: Into<f64>,
 {
     let bits = |x: Option<T::Native>| shown(x.map(|x| x.into().to_bits() as i64));
-    format!(" {} {}", bits(min(a)), bits(max(a)))
+    let total = if *a.data_type() == DataType::Float64 { bits(sum(a)) } else { "refused".into() };
+    format!(" {total} {} {}", bits(min(a)), bits(max(a)))
 }
 
 fn totals(a: &dyn Array) -> String {
@@ -82,6 +87,33 @@ fn run(words: &[&str]) -> Result<(), ArrowError> {
             println!("{i} {}{}", a.len() - a.logical_null_count(), totals(a));
         }
         return Ok(());
+    }
+    let flags = |columns: Vec<ArrayRef>| {
+        let fields: Vec<Field> = schema.fields().iter().map(|f| Field::new(f.name(), DataType::Boolean, true)).collect();
+        write(out, Arc::new(Schema::new(fields)), columns)
+    };
+    if verb == "not" {
+        return flags(batch.columns().iter().map(|a| Ok(Arc::new(boolean::not(a.as_boolean())?) as ArrayRef)).collect::<Result<_, ArrowError>>()?);
+    }
+    if !matches!(verb, "slice" | "filter" | "take") {
+        let other = open(words[5], words[6], words[7])?;
+        let answer = |(a, b): (&ArrayRef, &ArrayRef)| -> Result<ArrayRef, ArrowError> {
+            let one = || Scalar::new(b.clone());
+            Ok(Arc::new(match verb {
+                "eq" => cmp::eq(a, &one())?,
+                "neq" => cmp::neq(a, &one())?,
+                "lt" => cmp::lt(a, &one())?,
+                "lt_eq" => cmp::lt_eq(a, &one())?,
+                "gt" => cmp::gt(a, &one())?,
+                "gt_eq" => cmp::gt_eq(a, &one())?,
+                "and" => boolean::and(a.as_boolean(), b.as_boolean())?,
+                "or" => boolean::or(a.as_boolean(), b.as_boolean())?,
+                "and_kleene" => boolean::and_kleene(a.as_boolean(), b.as_boolean())?,
+                "or_kleene" => boolean::or_kleene(a.as_boolean(), b.as_boolean())?,
+                _ => return Err(ArrowError::InvalidArgumentError("no such verb".into())),
+            }))
+        };
+        return flags(batch.columns().iter().zip(other.columns()).map(answer).collect::<Result<_, _>>()?);
     }
     let columns = if verb == "slice" {
         batch.columns().to_vec()
