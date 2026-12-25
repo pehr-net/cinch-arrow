@@ -1,5 +1,6 @@
-# cinch run main.cinch on the seed: the round trip, exit 0 when it held (port.json, step "test").
-# Argument: the optimisation level (cinch's own default, 0, when absent).
+# main.cinch built by Stage 3 at --opt 2: the round trip, exit 0 when it held (port.json, step
+# "test"). Argument: another optimisation level.
 . steps/env.sh
-"$CINCH" run main.cinch ${1:+--opt-level "$1"} 2>&1
+stage3 --opt "${1:-2}" main.cinch 2>&1 | tail -n 5; [ "${PIPESTATUS[0]}" = 0 ] || exit 9
+"$PROGRAMS/main" 2>&1
 rc=$?; echo "exit $rc"; exit $rc

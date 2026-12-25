@@ -165,17 +165,17 @@
    "script": "steps/codecs.sh"
   },
   "check": {
-   "help": "cinch check on the programs that import every module, on the seed",
+   "help": "cinch check on the programs that import every module, on the Rust seed: a second opinion, not required to pass",
    "sandbox": "build",
    "script": "steps/check.sh"
   },
   "test": {
-   "help": "cinch run main.cinch on the seed, the round trip; argument: the optimisation level",
+   "help": "main.cinch built by Stage 3, the round trip; argument: the optimisation level (2)",
    "sandbox": "build",
    "script": "steps/test.sh"
   },
   "malformed": {
-   "help": "cinch run malformed.cinch on the seed: malformed files, each refused for its reason, one through a mapping (writes nothing back)",
+   "help": "malformed.cinch built by Stage 3: malformed files, each refused for its reason, one through a mapping (writes nothing back)",
    "sandbox": "build",
    "script": "steps/malformed.sh"
   },
@@ -185,20 +185,9 @@
    "script": "steps/malformed-compare.sh"
   },
   "gold": {
-   "help": "arrow-testing's gold files through the integration driver built on the seed; arguments: the optimisation level, then run-gold.py's (--arrow-rs, --writer PATH, --show)",
+   "help": "arrow-testing's gold files through the integration driver built by Stage 3; arguments: run-gold.py's (--arrow-rs, --writer PATH, --show)",
    "sandbox": "build",
-   "script": "steps/gold.sh",
-   "args": [
-    "seed"
-   ]
-  },
-  "gold-stage3": {
-   "help": "the gold files through the driver built by Stage 3 at --opt 2",
-   "sandbox": "build",
-   "script": "steps/gold.sh",
-   "args": [
-    "stage3"
-   ]
+   "script": "steps/gold.sh"
   },
   "callgrind": {
    "help": "instructions per slot of the column sum, int64 and each narrow width, under callgrind, each less a scan of the same file (reads)",
@@ -206,7 +195,7 @@
    "script": "steps/callgrind.sh"
   },
   "bench": {
-   "help": "the timing run against pyarrow on the seed, about two minutes; argument: the optimisation level (2)",
+   "help": "the timing run against pyarrow, built by Stage 3, about two minutes; argument: the optimisation level (2)",
    "sandbox": "build",
    "script": "steps/bench.sh",
    "timing": true

@@ -219,15 +219,14 @@ porting driver, `run.py`, runs in a sandbox there:
 run.py --list            # the steps
 run.py fetch             # arrow-testing at its pin and every lockfile's crates, once, for offline builds
 run.py codecs            # codecs/' tests and release build
-run.py check             # cinch check on every module, on the seed
+run.py check             # cinch check on every module, on the Rust seed: a second opinion
 run.py malformed         # malformed files, each refused for its reason
 run.py malformed-compare # those and more, beside arrow-rs and pyarrow
 run.py prove             # the claims in port.json: checks built, false programs refused
-run.py test -- 2         # the round trip, built optimised
-run.py gold              # the gold files through the driver the seed builds
-run.py gold -- 2 --arrow-rs --writer PATH   # the same, optimised, judged by arrow-rs too,
+run.py test              # the round trip
+run.py gold              # the gold files through the integration driver
+run.py gold -- --arrow-rs --writer PATH   # the same, judged by arrow-rs too,
                          # and the files an earlier driver at PATH writes read back
-run.py gold-stage3       # the same through patched Stage 3
 run.py bench             # the timing run against pyarrow (a timing step)
 run.py compare           # Speed: the record into bench/results/ (a timing step)
 run.py embed             # Rust and Python calling cinch-arrow (a timing step)
@@ -235,8 +234,9 @@ run.py package           # the PyPI project and the crate, installed and called
 run.py --sh '"$CINCH" check arrow/ipc.cinch'   # any command, in the shipped tree
 ```
 
-The runner's `CINCH` must be the seed with the Cinch Patch Series' compiler patches.
-cinch-arrow's own modules build on Stage 3 at Cinch `dd48b4847` with no patches.
+Every step but `check` builds with Stage 3, Cinch's own compiler. cinch-arrow's own modules
+build on it at Cinch `dd48b4847` with no patches. `check` asks the Rust seed for a second
+opinion; today it refuses `buf-slice`'s proof (friction item 119), which Stage 3 accepts.
 cinch-flatbuffers 0.1.1, the release pinned here, needs two of the series' patches:
 - 0013, so a wrapping step reads as exact in range: the bound of its `u32` load;
 - 0002, for its reader, whose proof names the builder's `abs-of`, a unit the library object
