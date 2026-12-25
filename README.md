@@ -20,6 +20,15 @@ here](#working-here)). Every recursion is proved to terminate but one, a sum loo
 `#[diverges]` that only the timing programs call, to price the counter a termination proof
 needs. How the library is made, and why, is [docs/design.md](docs/design.md).
 
+Not done or not covered: compressed bodies need the codecs of `codecs/`, which are Rust; text is
+not checked to be UTF-8, nor a stated null count against the validity bits; tensors, sparse
+tensors and Arrow's C data interface are not read or written. The proofs are about termination
+and staying inside a buffer, not that the values read are the right ones, which the gold files
+test. The Python and Rust packages ([docs/package-readme.md](docs/package-readme.md)) have not
+been built or tested yet. Two known faults: a small file whose buffers all name the same bytes
+can make the reader or the writer use memory without limit until the process ends, and a table
+of several hundred thousand buffers can overflow the stack when written.
+
 ## What works
 
 | Area | Covered | Refused or absent |
@@ -89,7 +98,7 @@ arrow-rs (60.2.0, `conformance/arrow-rs`, built on the VM) reads all 91 of our f
 verifying their FlatBuffers, and finds each equal to its gold file wherever it can read
 that gold file (this build reads neither big-endian nor compressed ones, so there pyarrow's
 judgement stands alone). Written by arrow-rs at our alignment, 8, the same data's metadata
-is byte-identical to ours in 77 of 91 cases, 475 of 513 pieces (2026-12-23, cincha). The
+is byte-identical to ours in 77 of 91 cases, 475 of 513 pieces (2026-12-23). The
 rest differ for four reasons, each a writer's free choice: arrow-rs writes an empty timezone
 string for a timestamp without a zone (datetime), orders metadata keys by a hash map
 (custom_metadata, extension), and numbers and emits dictionaries its own way
@@ -149,7 +158,7 @@ differently from a direct parse. The gold values have three decimals and stay be
 ## Speed
 
 **A port is measured against the libraries it competes with, Python's and Rust's, on Stage 3,
-and each side calls the others directly** (Pehr, 2026-12-22). Stage 3 is the compiler
+and each side calls the others directly.** Stage 3 is the compiler
 users install; the Python and Rust libraries are what a user would otherwise choose. The
 Cinch bench calls the Rust and Python libraries by declaring them, through cinch-project's
 `crates` and `pypi` routes (cinch-bindings' project/README.md, "Calling Rust and
@@ -200,7 +209,7 @@ every column, nulls as zero: arrow-rs through the `crates` route (competitors'
 `arrow_rs_sum`, declared by its path) and through its shim, pyarrow through the `pypi`
 route (`memory_map`, `ipc.open_file`, `read_all`, then `column`, `compute.sum` and `as_py`
 per column, each a declaration) and through its shim, which runs the same Python inside one
-call (main `e5cec2255`, branch `route-import/work` at `e4ef1c2`, 2026-12-22, cincha at 8
+call (Cinch at main `e5cec2255`, 2026-12-22, a shared VM with 8
 cores, load 1.2; median of 7 rounds after one warm-up, the libraries interleaved; 4 columns
 of 8 million rows, a tenth null; ms):
 
@@ -223,13 +232,13 @@ The figures before the routes (cinch-arrow 10.6, 9.3, 8.1, 9.6 ms; arrow-rs and 
 through the shims alone) were 5 to 10% lower on every library alike, cinch-arrow's code
 unchanged, so the difference is the machine's (other work held a load of 1.2 here).
 
-The table above has cinch-arrow's kernel as main had it at `e5cec2255`. With the kernel
-of branch `arrow-speed/work`, the same run on `arrow-speed/work` at `79ca255` (2026-12-22, cincha, load about 2 from
-other sessions), alternating with runs of the earlier kernel in the same build, two each,
+The table above has cinch-arrow's kernel as main had it at `e5cec2255`. With the later
+kernel, `79ca255`, the same run (2026-12-22, the same VM, load about 2 from
+other work), alternating with runs of the earlier kernel in the same build, two each,
 arrow-rs and pyarrow through the routes:
 
-**Sum of every column of a file, cinch-arrow's kernel against its earlier one, `arrow-speed/work`
-at `79ca255`, 2026-12-22 on cincha: ms per call, the lowest and highest of the runs.**
+**Sum of every column of a file, cinch-arrow's kernel against its earlier one, at
+`79ca255`, 2026-12-22: ms per call, the lowest and highest of the runs.**
 
 | file | cinch-arrow, low ms | cinch-arrow, high ms | earlier kernel, low ms | earlier kernel, high ms | arrow-rs, low ms | arrow-rs, high ms | pyarrow, low ms | pyarrow, high ms |
 |---|---|---|---|---|---|---|---|---|
@@ -258,11 +267,11 @@ static library; then it runs the Rust bench and the Python bench (`bench/embed-p
 A Rust caller writes `cinch_arrow::sum(path)` and a Python one `cinch_arrow.sum(path)`, with
 nothing typed by hand. Each times cinch-arrow against its own library in its own process, on
 its monotonic clock, with the same files, rounds and warm-up as above, and every caller must
-get the same sum (main `e5cec2255` patched, 2026-12-22, cincha shared with another session's
+get the same sum (main `e5cec2255` patched, 2026-12-22, a VM shared with other
 builds, load 3 to 4 on 8 cores):
 
 **Sum of every column of a file, called from Rust and from Python, main `e5cec2255` patched,
-2026-12-22 on cincha: ms per call, and cinch-arrow's time over the library's in the same
+2026-12-22: ms per call, and cinch-arrow's time over the library's in the same
 process.**
 
 | file | from Rust: cinch-arrow, ms per call | from Rust: arrow-rs, ms per call | Cinch / arrow-rs, time ratio, below 1 = Cinch faster | from Python: cinch-arrow, ms per call | from Python: pyarrow, ms per call | Cinch / pyarrow, time ratio, below 1 = Cinch faster |
@@ -279,10 +288,10 @@ cinch-arrow. So the library boundary costs nothing measurable on a 10 ms call, a
 does the copy of the standard library object a library links without tail-call twins
 (cinch-bindings' project/README.md, "Library mode"). All agree on every sum.
 
-With the kernel of `arrow-speed/work` (cincha, load about 2; one run):
+With the later kernel (the same VM, load about 2; one run):
 
-**Sum of every column of a file, called from Rust and from Python, `arrow-speed/work` at
-`79ca255`, 2026-12-22 on cincha: ms per call, and cinch-arrow's time over the library's in the
+**Sum of every column of a file, called from Rust and from Python, at
+`79ca255`, 2026-12-22: ms per call, and cinch-arrow's time over the library's in the
 same process.**
 
 | file | from Rust: cinch-arrow, ms per call | from Rust: arrow-rs, ms per call | Cinch / arrow-rs, time ratio, below 1 = Cinch faster | from Python: cinch-arrow, ms per call | from Python: pyarrow, ms per call | Cinch / pyarrow, time ratio, below 1 = Cinch faster |
@@ -296,7 +305,7 @@ Called from Rust, cinch-arrow is now ahead of arrow-rs on int64 too; all agree o
 
 Users install Stage 3, the compiler written in Cinch. The tables below build the same
 `bench.cinch` with five compilers at upstream `e5cec2255` (2026-12-22) and time each beside
-pyarrow in one run on chatg, the implementations interleaved round by round:
+pyarrow in one run on one VM, the implementations interleaved round by round:
 
 - the Rust seed, unpatched (seed, pinned);
 - the Rust seed with cinch-arrow's parked seed series, 0003, 0004, 0006 and 0007 (seed, patched);
@@ -309,12 +318,12 @@ pyarrow in one run on chatg, the implementations interleaved round by round:
 Stage 3 builds through `cinch-project` at `--opt 2`, which imports the library's scalars and
 links the program's modules with ThinLTO; the seed builds with `cinch build --opt-level 2`.
 In the maintainers' tooling, `python3 infra/stage3.py compilers --variant needed='Stage 3, needed only'
---stage3-lane main --stack girdwood` makes the first table, and `compilers --speed --variant
+--stage3-lane main` makes the first table, and `compilers --speed --variant
 no0011='Stage 3, without 0011' --variant no0012='Stage 3, without 0012'` the second.
 [docs/stage3-evaluation.md](docs/stage3-evaluation.md) is the full evaluation.
 
 Reconnaissance: nothing is chosen on these numbers. They say where a Cinch reader's time
-goes on one machine (chatg, a VM) and one shape of data, against Arrow's own C++ through
+goes on one machine (a VM) and one shape of data, against Arrow's own C++ through
 pyarrow. pyarrow writes 4 int64 columns of 7,999,992 rows in 8 batches of 999,999 (each
 ending in a partial validity word), every tenth slot null, 248 MiB uncompressed; each side
 maps it, reads it in place and adds up every column, and the sums must agree. The same sum
@@ -550,7 +559,7 @@ How the kernels and views get their speed, from the earlier runs:
 
 ## Working here
 
-Cinch runs only on the two VMs that the maintainers' tooling builds, cincha and chatg, never on the
+Cinch runs only on the VMs that the maintainers' tooling builds, never on the
 workstation; the maintainers' README, "Where Cinch runs", gives the rules and the deploy.
 `port.json` names the files that go there, with cinch-bindings' `project/`, `routes/` and its
 embed bench laid over them, and the steps, each a script in `steps/` that the
@@ -598,9 +607,8 @@ lockfile of `codecs/Cargo.toml` after it changes.
 - **A file reaches the VM only when `port.json` names it**, so a new file stays on the
   workstation until it is listed there.
 
-cinch-arrow is one of the Cinch Ports, one of our three Cinch projects. Each project has a page
-on the fork's [`pehr/projects` branch](https://github.com/pehr-net/cinch/tree/pehr/projects), its public face; the maintainers' README holds the
-table of all three. This repository holds the port alone: its build and test steps are its own (`port.json`,
+cinch-arrow is one of the Cinch Ports, one of three Cinch projects, which
+[cinch-ports](https://github.com/pehr-net/cinch-ports) describes. This repository holds the port alone: its build and test steps are its own (`port.json`,
 `steps/`), run by a porting driver, `run.py`, through the maintainers' tooling; the driver and routes that let Rust and Python call it are
 cinch-bindings, and the compiler patches its findings led to are the
 Cinch Patch Series.
