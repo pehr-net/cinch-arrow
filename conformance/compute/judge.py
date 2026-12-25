@@ -460,12 +460,23 @@ def python_totals_differ(ours, batch):
                 want += got_two
             else:
                 mine = [None if x == "none" else double(x) for x in got_two]
-                want += got_two if mine == [pc.min(c).as_py(), pc.max(c).as_py()] else ["another", "another"]
+                # pyarrow 23 has no least and greatest of half floats
+                xs = [x for x in c.to_pylist() if x is not None] if t == pa.float16() else None
+                ends = [pc.min(c).as_py(), pc.max(c).as_py()] if xs is None else [min(xs, default=None), max(xs, default=None)]
+                want += got_two if mine == ends else ["another", "another"]
         else:
             want += got
         if [words[1], *got] != want:
             return f"column {t}: {words[1:]} against {want}"
     return None
+
+
+def judged(case, i, args):
+    """`judge`, with an exception as the case's fault, so that one does not end the run."""
+    try:
+        return judge(case, i, args)
+    except Exception as e:
+        return {"judge": f"{type(e).__name__}: {str(e)[:200]}"}
 
 
 def judge(case, i, args):
@@ -500,7 +511,7 @@ def main():
     args = p.parse_args()
     todo = cases(args.folder) + long_cases(args.folder)
     with ThreadPoolExecutor(max_workers=2) as pool:
-        done = list(pool.map(lambda x: judge(x[1], x[0], args), enumerate(todo)))
+        done = list(pool.map(lambda x: judged(x[1], x[0], args), enumerate(todo)))
     passed, total, shown = Counter(), Counter(), 0
     for case, checks in zip(todo, done, strict=True):
         if args.show:
