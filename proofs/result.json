@@ -1,6 +1,6 @@
 {
- "date": "2026-12-25T14:41:01-0600",
- "port_commit": "0a3c7e96d",
+ "date": "2026-12-25T15:01:18-0600",
+ "port_commit": "f9c7fe01b",
  "machine": "cinchb",
  "opt": 2,
  "compiler": {
@@ -44,8 +44,8 @@
    "outcome": "proved",
    "reasons": [],
    "files": {
-    "arrow/array.cinch": "d865151d819de8ff5631cbd8660a2f03f4be8b73",
-    "arrow/buf.cinch": "38e7f8ec7825a1408d308d4434838e4f4f323746",
+    "arrow/array.cinch": "bd1d99cc38ef8eb893fae85f468878e1d42718b3",
+    "arrow/buf.cinch": "8a087c12ffd04cab6d931b9f4fa348ffb6d68a44",
     "arrow/endian.cinch": "fe0bd49453cf2354bec425e8b13c5bb20c5f80d2",
     "arrow/ipc.cinch": "94870cf317df426a4a61b5cf1a98e61cfdea1df0",
     "arrow/mapped.cinch": "e97a81bad3f2ec098c32173d7f4a87a7d7ff973e",
@@ -89,8 +89,8 @@
    "outcome": "proved",
    "reasons": [],
    "files": {
-    "arrow/array.cinch": "d865151d819de8ff5631cbd8660a2f03f4be8b73",
-    "arrow/buf.cinch": "38e7f8ec7825a1408d308d4434838e4f4f323746",
+    "arrow/array.cinch": "bd1d99cc38ef8eb893fae85f468878e1d42718b3",
+    "arrow/buf.cinch": "8a087c12ffd04cab6d931b9f4fa348ffb6d68a44",
     "arrow/endian.cinch": "fe0bd49453cf2354bec425e8b13c5bb20c5f80d2",
     "arrow/ipc.cinch": "94870cf317df426a4a61b5cf1a98e61cfdea1df0",
     "arrow/mapped.cinch": "e97a81bad3f2ec098c32173d7f4a87a7d7ff973e",
@@ -124,8 +124,8 @@
    "outcome": "proved",
    "reasons": [],
    "files": {
-    "arrow/array.cinch": "d865151d819de8ff5631cbd8660a2f03f4be8b73",
-    "arrow/buf.cinch": "38e7f8ec7825a1408d308d4434838e4f4f323746",
+    "arrow/array.cinch": "bd1d99cc38ef8eb893fae85f468878e1d42718b3",
+    "arrow/buf.cinch": "8a087c12ffd04cab6d931b9f4fa348ffb6d68a44",
     "arrow/endian.cinch": "fe0bd49453cf2354bec425e8b13c5bb20c5f80d2",
     "arrow/ipc.cinch": "94870cf317df426a4a61b5cf1a98e61cfdea1df0",
     "arrow/mapped.cinch": "e97a81bad3f2ec098c32173d7f4a87a7d7ff973e",
@@ -148,8 +148,8 @@
    "built": true,
    "obligations": null,
    "files": {
-    "arrow/array.cinch": "d865151d819de8ff5631cbd8660a2f03f4be8b73",
-    "arrow/buf.cinch": "38e7f8ec7825a1408d308d4434838e4f4f323746",
+    "arrow/array.cinch": "bd1d99cc38ef8eb893fae85f468878e1d42718b3",
+    "arrow/buf.cinch": "8a087c12ffd04cab6d931b9f4fa348ffb6d68a44",
     "arrow/endian.cinch": "fe0bd49453cf2354bec425e8b13c5bb20c5f80d2",
     "arrow/ipc.cinch": "94870cf317df426a4a61b5cf1a98e61cfdea1df0",
     "arrow/mapped.cinch": "e97a81bad3f2ec098c32173d7f4a87a7d7ff973e",
@@ -231,8 +231,8 @@
    "built": true,
    "obligations": null,
    "files": {
-    "arrow/array.cinch": "d865151d819de8ff5631cbd8660a2f03f4be8b73",
-    "arrow/buf.cinch": "38e7f8ec7825a1408d308d4434838e4f4f323746",
+    "arrow/array.cinch": "bd1d99cc38ef8eb893fae85f468878e1d42718b3",
+    "arrow/buf.cinch": "8a087c12ffd04cab6d931b9f4fa348ffb6d68a44",
     "arrow/endian.cinch": "fe0bd49453cf2354bec425e8b13c5bb20c5f80d2",
     "arrow/ipc.cinch": "94870cf317df426a4a61b5cf1a98e61cfdea1df0",
     "arrow/mapped.cinch": "e97a81bad3f2ec098c32173d7f4a87a7d7ff973e",
@@ -304,7 +304,7 @@
    "built": true,
    "obligations": null,
    "files": {
-    "arrow/array.cinch": "d865151d819de8ff5631cbd8660a2f03f4be8b73",
+    "arrow/array.cinch": "bd1d99cc38ef8eb893fae85f468878e1d42718b3",
     "proofs/false/index-bounds/dictionary-index.cinch": "23ff19ccc4d2ecdf1ab5c339bdfa7742bbb31bf9",
     "proofs/false/index-bounds/dictionary-negative.cinch": "692beead1a8585ed6161a8fc5720195eac2224a9",
     "proofs/false/index-bounds/list-view-order.cinch": "b2d2f2a9a8e6527036e92f41811067ca77ddc077",
