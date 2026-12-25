@@ -14,7 +14,8 @@
 -- truncates it faults the reader (SIGBUS), as for every reader of a mapped
 -- file, Arrow's own included.
 
-import arrow/buf (ArrowError, Buf, buf-mapped, Mapping, mapping-addr, mapping-size, OsError, Truncated)
+import arrow/buf (ArrowError, Buf, buf-mapped, OsError, Truncated)
+import arrow/view (Mapping, mapping-addr, mapping-size, view-mapped)
 import data/bool as bool
 import data/bytes (bytes-data)
 import data/bytes as bytes
@@ -75,7 +76,9 @@ map-fd fd size = do
   addr <- linux/mmap 0 size prot-read map-private fd 0
   closed <- linux/close fd
   if is-errno addr then Err (OsError "mmap" (wrapping-sub-i64 0 addr))
-    else Ok (buf-mapped addr size release)
+    else do
+      whole <- view-mapped addr size release
+      Ok (buf-mapped whole)
 
 close-with: I64 -> ArrowError -> [IO] Result ArrowError Buf
 close-with fd e = do

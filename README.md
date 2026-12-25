@@ -16,10 +16,13 @@ patches in the Cinch Patch Series are offered to them, theirs to take, change or
 run on the VM [Where Cinch runs](#where-cinch-runs) describes, with Cinch at commit
 `e5cec2255531` (2026-12-22) and Rust 1.100.1.** Both programs typecheck, the round trip in `main.cinch`
 runs clean, mapped reads included, and the driver validates all 91 gold files and their 91
-streams, built at the default level and at `--opt-level 2`. At Cinch `078988572`
-(2026-12-24), on Stage 3 with the whole Cinch Patch Series, the driver validates the same 91
-gold files; [Where Cinch runs](#where-cinch-runs) says which four patches it needs. Every recursion is proved
-to terminate; none is marked `#[diverges]`. Getting there
+streams, built at the default level and at `--opt-level 2`. At Cinch `dd48b4847`,
+on Stage 3 with no patches and built with cinch-flatbuffers' main branch at `e0f5814`, the
+round trip, the malformed files and the 91 gold files pass, and every claim of
+[proofs/result.json](proofs/result.json) was checked. The cinch-flatbuffers release pinned
+here needs two patches ([Where Cinch runs](#where-cinch-runs)). Every recursion is proved
+to terminate but one, a sum loop marked `#[diverges]` that only the timing programs call, to
+price the counter a termination proof needs. Getting there
 took a list of fixes the documentation did not prepare us for; the friction log
 gives each, with the change to Cinch or its docs that would have saved it.
 
@@ -48,6 +51,7 @@ Anything refused comes back as `Err (Unsupported ...)`, never as wrong data.
 | File | What it holds |
 | --- | --- |
 | `arrow/buf.cinch` | Error type and `Buf`: bounds-checked, read-only byte ranges over `Bytes` or mapped memory |
+| `arrow/view.cinch` | `View`, a slice of mapped memory: an abstract type only this module can make or cut, and its bounded loads |
 | `arrow/metadata.cinch` | Arrow's FlatBuffers tables (Schema.fbs, Message.fbs, File.fbs) as cinch-flatbuffers schema values; `footer-open` and `message-open` verify a private copy of a footer or message before anything reads it |
 | `arrow/mapped.cinch` | `map-file`: a file mapped read-only and private, through Linux syscalls, as a `Buf` that owns the mapping |
 | `arrow/array.cinch` | Types, each type's buffer layout, arrays, value accessors, dictionaries, builders, a column sum through `buf-sum-ints`, a kernel in `arrow/buf` that checks each buffer once and reads validity a byte at a time |
@@ -139,20 +143,25 @@ Anything refused comes back as `Err (Unsupported ...)`, never as wrong data.
   shares storage, so each array's buffers point into the file. Only a `String` copies
   (`arr-utf8`); `arr-utf8-raw` returns the bytes as a view.
 - **Mapped memory through three trusted loads.** Cinch's mmap call returns an address
-  that no `Bytes` can wrap, so `arrow/buf` reads mapped memory with three `unsafe` inline
+  that no `Bytes` can wrap, so `arrow/view` reads mapped memory with three `unsafe` inline
   LLVM prims (a byte, a 32-bit and a 64-bit little-endian load). They check nothing;
-  the reader reaches them through a `Window`, whose loads take their bound as a
+  the reader reaches them through `mapped-*`, which take the slice's bound as a
   precondition, and the column kernels check the whole range first. The compiler records each as a
   trust assumption in the build manifest, and `cinch verify-prims --audit-unsafe` audits
   them. The standard library's own `raw-load-*` prims do the same loads but carry the
   `[MVar]` effect, because they serve shared memory that changes; a private read-only
   mapping does not change while it is mapped, so these are pure and the reader stays
   free of effects.
-- **The mapping lives as long as its views.** A mapped `Buf` holds the mapping in a
+- **A mapped slice cannot be made up.** `arrow/view` exports the type `View` without its
+  constructor, so every slice's address and length come from what the kernel mapped or from
+  a cut proved inside another slice, and a read tests only its own position. The programs in
+  `proofs/hidden` try to forge one from outside: each is refused, and builds once the one rule it breaks is
+  lifted (`run.py hidden`).
+- **The mapping lives as long as its views.** A `View` holds the mapping in a
   `Managed` handle (Cinch's reference-counted finalizer), and every slice, array and
   table read from it shares the handle, as Arrow C++'s buffers hold their parent. The
-  last one dropped unmaps the file. A slice keeps an offset, not an address: the address
-  exists only inside `with-managed`, which keeps the handle alive across each load.
+  last one dropped unmaps the file. A slice's address is used only inside
+  `with-managed`, which keeps the handle alive across each load.
 - **Foreign code stays in one module.** Reading is a pure scan, which slices each
   message's buffers as stored, and a pure assembly, which builds the table from a scan
   whose buffers are plain. `ipc-read-buf` is the two together and refuses a compressed
@@ -219,15 +228,15 @@ porting driver, `run.py`, runs in a sandbox there:
 run.py --list            # the steps
 run.py fetch             # arrow-testing at its pin and every lockfile's crates, once, for offline builds
 run.py codecs            # codecs/' tests and release build
-run.py check             # cinch check on every module, on the seed
+run.py check             # cinch check on every module, on the Rust seed: a second opinion
 run.py malformed         # malformed files, each refused for its reason
+run.py hidden            # programs that forge a slice of mapped memory, each refused
 run.py malformed-compare # those and more, beside arrow-rs and pyarrow
 run.py prove             # the claims in port.json: checks built, false programs refused
-run.py test -- 2         # the round trip, built optimised
-run.py gold              # the gold files through the driver the seed builds
-run.py gold -- 2 --arrow-rs --writer PATH   # the same, optimised, judged by arrow-rs too,
+run.py test              # the round trip
+run.py gold              # the gold files through the integration driver
+run.py gold -- --arrow-rs --writer PATH   # the same, judged by arrow-rs too,
                          # and the files an earlier driver at PATH writes read back
-run.py gold-stage3       # the same through patched Stage 3
 run.py bench             # the timing run against pyarrow (a timing step)
 run.py compare           # Speed: the record into bench/results/ (a timing step)
 run.py embed             # Rust and Python calling cinch-arrow (a timing step)
@@ -235,8 +244,9 @@ run.py package           # the PyPI project and the crate, installed and called
 run.py --sh '"$CINCH" check arrow/ipc.cinch'   # any command, in the shipped tree
 ```
 
-The runner's `CINCH` must be the seed with the Cinch Patch Series' compiler patches.
-cinch-arrow's own modules build on Stage 3 at Cinch `dd48b4847` with no patches.
+Every step but `check` builds with Stage 3, Cinch's own compiler. cinch-arrow's own modules
+build on it at Cinch `dd48b4847` with no patches. `check` asks the Rust seed for a second
+opinion; today it refuses `buf-slice`'s and `view-cut`'s proofs (friction item 119), which Stage 3 accepts.
 cinch-flatbuffers 0.1.1, the release pinned here, needs two of the series' patches:
 - 0013, so a wrapping step reads as exact in range: the bound of its `u32` load;
 - 0002, for its reader, whose proof names the builder's `abs-of`, a unit the library object

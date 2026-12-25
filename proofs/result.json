@@ -1,6 +1,6 @@
 {
- "date": "2026-12-24T19:52:16-0600",
- "port_commit": "e2b1f7003",
+ "date": "2026-12-24T22:51:28-0600",
+ "port_commit": "d3e534609",
  "machine": "cincha",
  "opt": 2,
  "compiler": {
@@ -18,7 +18,7 @@
  },
  "claims": {
   "effects/pure-core": {
-   "claim": "no export of arrow/array, buf, endian, ipc or metadata has an effect in its type, and the source of every module they reach, the standard library apart, holds no foreign import and no axiom, and no prim or raw-layer import beyond those `trusts` names: arrow/buf's 10 prims, each a load from an address its callers bound, and foreign/managed, which keeps a mapped file alive. A store into a Bytes, the caller's included, shows in no type, so this says nothing of it",
+   "claim": "no export of arrow/array, buf, endian, ipc or metadata has an effect in its type, and the source of every module they reach, the standard library apart, holds no foreign import and no axiom, and no prim or raw-layer import beyond those `trusts` names: arrow/buf's 7 prims and arrow/view's 3, each a load from an address its callers bound, and foreign/managed, which keeps a mapped file alive. arrow/view, which these modules reach, is outside the claim as a module of its own: its view-mapped is [IO], so that no pure function can call it. A store into a Bytes, the caller's included, shows in no type, so this says nothing of it",
    "entry": "main.cinch",
    "surface": [
     "arrow/array.cinch",
@@ -29,9 +29,9 @@
    ],
    "foreign": null,
    "trusts": {
-    "arrow/buf.raw-u8": "loads from a mapped file by address, which no Bytes function can; the reader's loads carry a proved bound (Window), a view proves its position below a count checked once by hand, and the column kernels check their range once by hand",
-    "arrow/buf.raw-le32": "loads from a mapped file by address, which no Bytes function can; the reader's loads carry a proved bound (Window), a view proves its position below a count checked once by hand, and the column kernels check their range once by hand",
-    "arrow/buf.raw-le64": "loads from a mapped file by address, which no Bytes function can; the reader's loads carry a proved bound (Window), a view proves its position below a count checked once by hand, and the column kernels check their range once by hand",
+    "arrow/view.raw-u8": "loads from a mapped file by address, which no Bytes function can; the reader's loads carry a proved bound (mapped-*), a view proves its position below a count checked once by hand, and the column kernels check their range once by hand",
+    "arrow/view.raw-le32": "loads from a mapped file by address, which no Bytes function can; the reader's loads carry a proved bound (mapped-*), a view proves its position below a count checked once by hand, and the column kernels check their range once by hand",
+    "arrow/view.raw-le64": "loads from a mapped file by address, which no Bytes function can; the reader's loads carry a proved bound (mapped-*), a view proves its position below a count checked once by hand, and the column kernels check their range once by hand",
     "arrow/buf.slot-s8": "loads one slot of a mapped column by address, for speed; the whole range is checked once, by hand, and a view also proves the slot below its count",
     "arrow/buf.slot-u8": "loads one slot of a mapped column by address, for speed; the whole range is checked once, by hand, and a view also proves the slot below its count",
     "arrow/buf.slot-s16": "loads one slot of a mapped column by address, for speed; the whole range is checked once, by hand, and a view also proves the slot below its count",
@@ -45,11 +45,12 @@
    "reasons": [],
    "files": {
     "arrow/array.cinch": "3ad641fa200313eaf105cf07bcce0632496446cc",
-    "arrow/buf.cinch": "27b6fb56ff8387e238064201ac99bdf9b3184a71",
+    "arrow/buf.cinch": "d5278107912d690fb96f612bd96ed4b94291dceb",
     "arrow/endian.cinch": "fe0bd49453cf2354bec425e8b13c5bb20c5f80d2",
     "arrow/ipc.cinch": "e270feb2553231a3be1bab1012b9bb916ea112ff",
-    "arrow/mapped.cinch": "ef7f264b4b783639b7779ab89eb608482cc96427",
+    "arrow/mapped.cinch": "21a124a8ef71f70f6c5274f1b951d8281f62d969",
     "arrow/metadata.cinch": "db5ffd457fba0a493b1a5650035715d92982aeb0",
+    "arrow/view.cinch": "8b73c131718e594a75dd8be97e5c66d32c3e307f",
     "main.cinch": "787bb37acd98bf243bb5a713c0448437c55a9979",
     "proofs/false/effects-ambient/clock-read.cinch": "9912d88d4963c17892b84a335564dbdf6dcbd98f",
     "proofs/false/effects-ambient/clock-read/buf.cinch": "add1e496bff06f939dbceaa049abcc3124bee0bb",
@@ -62,7 +63,7 @@
    }
   },
   "effects/capability-only": {
-   "claim": "no export of arrow/array, buf, endian, ipc or metadata does input or output, so none reaches a network, file, clock, environment or random source without a capability: the source of every module they reach, the standard library apart, holds no foreign import and no axiom, and no prim or raw-layer import beyond those `trusts` names: arrow/buf's 10 prims, each a load from an address its callers bound, and foreign/managed, which keeps a mapped file alive. arrow/mapped and arrow/compress are outside the claim: their exports are [IO] and take no capability",
+   "claim": "no export of arrow/array, buf, endian, ipc or metadata does input or output, so none reaches a network, file, clock, environment or random source without a capability: the source of every module they reach, the standard library apart, holds no foreign import and no axiom, and no prim or raw-layer import beyond those `trusts` names: arrow/buf's 7 prims and arrow/view's 3, each a load from an address its callers bound, and foreign/managed, which keeps a mapped file alive. arrow/mapped, arrow/compress and arrow/view's view-mapped are outside the claim: they are [IO] and take no capability",
    "entry": "main.cinch",
    "surface": [
     "arrow/array.cinch",
@@ -73,9 +74,9 @@
    ],
    "foreign": null,
    "trusts": {
-    "arrow/buf.raw-u8": "loads from a mapped file by address, which no Bytes function can; the reader's loads carry a proved bound (Window), a view proves its position below a count checked once by hand, and the column kernels check their range once by hand",
-    "arrow/buf.raw-le32": "loads from a mapped file by address, which no Bytes function can; the reader's loads carry a proved bound (Window), a view proves its position below a count checked once by hand, and the column kernels check their range once by hand",
-    "arrow/buf.raw-le64": "loads from a mapped file by address, which no Bytes function can; the reader's loads carry a proved bound (Window), a view proves its position below a count checked once by hand, and the column kernels check their range once by hand",
+    "arrow/view.raw-u8": "loads from a mapped file by address, which no Bytes function can; the reader's loads carry a proved bound (mapped-*), a view proves its position below a count checked once by hand, and the column kernels check their range once by hand",
+    "arrow/view.raw-le32": "loads from a mapped file by address, which no Bytes function can; the reader's loads carry a proved bound (mapped-*), a view proves its position below a count checked once by hand, and the column kernels check their range once by hand",
+    "arrow/view.raw-le64": "loads from a mapped file by address, which no Bytes function can; the reader's loads carry a proved bound (mapped-*), a view proves its position below a count checked once by hand, and the column kernels check their range once by hand",
     "arrow/buf.slot-s8": "loads one slot of a mapped column by address, for speed; the whole range is checked once, by hand, and a view also proves the slot below its count",
     "arrow/buf.slot-u8": "loads one slot of a mapped column by address, for speed; the whole range is checked once, by hand, and a view also proves the slot below its count",
     "arrow/buf.slot-s16": "loads one slot of a mapped column by address, for speed; the whole range is checked once, by hand, and a view also proves the slot below its count",
@@ -89,11 +90,12 @@
    "reasons": [],
    "files": {
     "arrow/array.cinch": "3ad641fa200313eaf105cf07bcce0632496446cc",
-    "arrow/buf.cinch": "27b6fb56ff8387e238064201ac99bdf9b3184a71",
+    "arrow/buf.cinch": "d5278107912d690fb96f612bd96ed4b94291dceb",
     "arrow/endian.cinch": "fe0bd49453cf2354bec425e8b13c5bb20c5f80d2",
     "arrow/ipc.cinch": "e270feb2553231a3be1bab1012b9bb916ea112ff",
-    "arrow/mapped.cinch": "ef7f264b4b783639b7779ab89eb608482cc96427",
+    "arrow/mapped.cinch": "21a124a8ef71f70f6c5274f1b951d8281f62d969",
     "arrow/metadata.cinch": "db5ffd457fba0a493b1a5650035715d92982aeb0",
+    "arrow/view.cinch": "8b73c131718e594a75dd8be97e5c66d32c3e307f",
     "main.cinch": "787bb37acd98bf243bb5a713c0448437c55a9979",
     "proofs/false/effects-ambient/clock-read.cinch": "9912d88d4963c17892b84a335564dbdf6dcbd98f",
     "proofs/false/effects-ambient/clock-read/buf.cinch": "add1e496bff06f939dbceaa049abcc3124bee0bb",
@@ -106,11 +108,12 @@
    }
   },
   "effects/foreign-listed": {
-   "claim": "arrow/array, buf, endian, ipc, metadata and mapped reach no C symbol, by a foreign import or from a prim; what the standard library calls is the compiler's. arrow/mapped's munmap is a system call in a prim's assembly, which is no C symbol. arrow/compress, which calls cinch_arrow_decompress in this package's Rust codecs, is outside the claim, since the prove step does not link them",
+   "claim": "arrow/array, buf, endian, ipc, metadata, view and mapped reach no C symbol, by a foreign import or from a prim; what the standard library calls is the compiler's. arrow/mapped's munmap is a system call in a prim's assembly, which is no C symbol. arrow/compress, which calls cinch_arrow_decompress in this package's Rust codecs, is outside the claim, since the prove step does not link them",
    "entry": "main.cinch",
    "surface": [
     "arrow/array.cinch",
     "arrow/buf.cinch",
+    "arrow/view.cinch",
     "arrow/endian.cinch",
     "arrow/ipc.cinch",
     "arrow/metadata.cinch",
@@ -122,11 +125,12 @@
    "reasons": [],
    "files": {
     "arrow/array.cinch": "3ad641fa200313eaf105cf07bcce0632496446cc",
-    "arrow/buf.cinch": "27b6fb56ff8387e238064201ac99bdf9b3184a71",
+    "arrow/buf.cinch": "d5278107912d690fb96f612bd96ed4b94291dceb",
     "arrow/endian.cinch": "fe0bd49453cf2354bec425e8b13c5bb20c5f80d2",
     "arrow/ipc.cinch": "e270feb2553231a3be1bab1012b9bb916ea112ff",
-    "arrow/mapped.cinch": "ef7f264b4b783639b7779ab89eb608482cc96427",
+    "arrow/mapped.cinch": "21a124a8ef71f70f6c5274f1b951d8281f62d969",
     "arrow/metadata.cinch": "db5ffd457fba0a493b1a5650035715d92982aeb0",
+    "arrow/view.cinch": "8b73c131718e594a75dd8be97e5c66d32c3e307f",
     "main.cinch": "787bb37acd98bf243bb5a713c0448437c55a9979",
     "proofs/false/effects-foreign/libc-import.cinch": "cfea4bad349a6c195d5de556ff294a2005943807",
     "proofs/false/effects-foreign/libc-import/buf.cinch": "75ec528bfb2eadba331f6938a0984572f98ef9d5",
@@ -139,24 +143,24 @@
    }
   },
   "parser/bounds": {
-   "claim": "every byte the IPC reader loads, from a file in memory or mapped, is in bounds: arrow/ipc, metadata, array's slot accessors and endian read through arrow/buf's rd-* and buf-bytes, whose loads each carry their bound in the slice as a precondition the guard at the site discharges, as does a slice of a slice, and through cinch-flatbuffers' reads, checked in the same build. Trusted, not proved: that a mapping holds the bytes the kernel reported at the address it gave (buf-mapped, which only arrow/mapped calls; a file cut short while mapped included), and the three unsafe loads behind window-u8, window-le32 and window-le64. By reading, not proved: that the length a load's bound is proved against belongs to the address or bytes it loads from; every caller takes both from one record. Outside the claim: the column kernels and slot views (with-*-slots, buf-sum-*), which load mapped memory by address after one range check and answer to kernel/bounds, and arrow/compress's codecs, which are Rust. Checked with cinch-flatbuffers' branch proofs/parser-set, not a release",
+   "claim": "every byte the IPC reader loads, from a file in memory or mapped, is in bounds: arrow/ipc, metadata, array's slot accessors and endian read through arrow/buf's rd-* and buf-bytes, whose loads each carry their bound in the slice as a precondition the guard at the site discharges, as does a slice of a slice, and through cinch-flatbuffers' reads, checked in the same build. Trusted, not proved: that a mapping holds the bytes the kernel reported at the address it gave (arrow/view's view-mapped, which is [IO], so no pure function can call it, and which in this library arrow/mapped alone calls; a file cut short while mapped included), and the three unsafe loads behind mapped-u8, mapped-le32 and mapped-le64. By reading, not proved: that the length a load's bound is proved against belongs to the address or bytes it loads from; every caller takes both from one slice. Tested, not proved: nothing outside arrow/view can build a View, a mapped slice, widen one or take one apart, because its constructor is not exported and the compiler refuses the name (the step hidden). Inside its 150 lines, by reading, view-mapped makes one and view-cut cuts one, its range proved inside the slice it cuts. Outside the claim: the column kernels and slot views (with-*-slots, buf-sum-*), which load mapped memory by address after one range check and answer to kernel/bounds, and arrow/compress's codecs, which are Rust. Checked with cinch-flatbuffers' branch proofs/parser-set, not a release",
    "check": "proofs/read-check.cinch",
    "built": true,
    "obligations": null,
    "files": {
     "arrow/array.cinch": "3ad641fa200313eaf105cf07bcce0632496446cc",
-    "arrow/buf.cinch": "27b6fb56ff8387e238064201ac99bdf9b3184a71",
+    "arrow/buf.cinch": "d5278107912d690fb96f612bd96ed4b94291dceb",
     "arrow/endian.cinch": "fe0bd49453cf2354bec425e8b13c5bb20c5f80d2",
     "arrow/ipc.cinch": "e270feb2553231a3be1bab1012b9bb916ea112ff",
-    "arrow/mapped.cinch": "ef7f264b4b783639b7779ab89eb608482cc96427",
+    "arrow/mapped.cinch": "21a124a8ef71f70f6c5274f1b951d8281f62d969",
     "arrow/metadata.cinch": "db5ffd457fba0a493b1a5650035715d92982aeb0",
+    "arrow/view.cinch": "8b73c131718e594a75dd8be97e5c66d32c3e307f",
     "proofs/false/read-bounds/heap-slice.cinch": "61633ec9e6e07d2621ebde7539d87de602ee4c6e",
     "proofs/false/read-bounds/heap-word.cinch": "a77bd23320ffbd7924fa372a42685d9c49069896",
-    "proofs/false/read-bounds/mapped-byte.cinch": "6dc12951d4ab03fe119be00cd56fc7c074654ea0",
-    "proofs/false/read-bounds/mapped-copy.cinch": "dde2ed08b2f759dda3ea6954d8a80bc6273a4bbe",
-    "proofs/false/read-bounds/mapped-window.cinch": "7d667a1513ae9a1251963180a37f9fcfd91649b6",
-    "proofs/false/read-bounds/mapped-word4.cinch": "8353255ef84e801717b73dce2ba1412dc4015a6d",
-    "proofs/false/read-bounds/mapped-word8.cinch": "96b0a822c6a8e770c01e41be3702bf52fc646faa",
+    "proofs/false/read-bounds/mapped-byte.cinch": "075462a562e08d9451e780160c93e23c17b09a74",
+    "proofs/false/read-bounds/mapped-copy.cinch": "73d0837c10010cce3390f82f032195ee121f3edb",
+    "proofs/false/read-bounds/mapped-word4.cinch": "60006c885509dafc95d0678571ec060ada4a60ca",
+    "proofs/false/read-bounds/mapped-word8.cinch": "709be1f4d359d338988db7171971eb2c59289e3f",
     "proofs/false/read-bounds/slice-copy.cinch": "f308f1c49d0288e4f9a0babfb23af3dadd67dd20",
     "proofs/false/read-bounds/slice-of-slice.cinch": "19222398c15c1883e6192b964ec2f7c6bbd3452a",
     "proofs/read-check.cinch": "20afe5bb5d1b23049357692b9f002b25a4d61ac5"
@@ -166,16 +170,12 @@
     "proofs/false/read-bounds/heap-word.cinch": "refused",
     "proofs/false/read-bounds/mapped-byte.cinch": "refused",
     "proofs/false/read-bounds/mapped-copy.cinch": "refused",
-    "proofs/false/read-bounds/mapped-window.cinch": "refused",
     "proofs/false/read-bounds/mapped-word4.cinch": "refused",
     "proofs/false/read-bounds/mapped-word8.cinch": "refused",
     "proofs/false/read-bounds/slice-copy.cinch": "refused",
     "proofs/false/read-bounds/slice-of-slice.cinch": "refused"
    },
    "assumed": [
-    "arrow/buf.cinch:prim:raw-le32",
-    "arrow/buf.cinch:prim:raw-le64",
-    "arrow/buf.cinch:prim:raw-u8",
     "arrow/buf.cinch:prim:slot-i64",
     "arrow/buf.cinch:prim:slot-s16",
     "arrow/buf.cinch:prim:slot-s32",
@@ -184,6 +184,9 @@
     "arrow/buf.cinch:prim:slot-u32",
     "arrow/buf.cinch:prim:slot-u8",
     "arrow/mapped.cinch:prim:unmap-now",
+    "arrow/view.cinch:prim:raw-le32",
+    "arrow/view.cinch:prim:raw-le64",
+    "arrow/view.cinch:prim:raw-u8",
     "prim/sys/io/linux.cinch:prim:linux-accept4",
     "prim/sys/io/linux.cinch:prim:linux-bind",
     "prim/sys/io/linux.cinch:prim:linux-clock-gettime",
@@ -223,17 +226,18 @@
    ]
   },
   "parser/no-fault": {
-   "claim": "no trap is reachable from any input in the IPC reader (arrow/ipc, metadata, array, endian, mapped and buf): every nat/from-i64 carries its 0 <= x evidence, every Nat subtraction its bound, nothing divides, and every other machine operation is a total wrapping or checked form. Outside the claim: running out of memory or stack; arrow/compress, whose codecs are Rust and which allocates the length a compressed buffer states, up to 65,536 times the bytes stored; a mapped file cut short while it is read, and the column kernels and slot views' loads, as in parser/bounds. Checked with cinch-flatbuffers' branch proofs/parser-set, not a release",
+   "claim": "no trap is reachable from any input in the IPC reader (arrow/ipc, metadata, array, endian, mapped, buf and view): every nat/from-i64 carries its 0 <= x evidence, every Nat subtraction its bound, nothing divides, and every other machine operation is a total wrapping or checked form. Outside the claim: running out of memory or stack; arrow/compress, whose codecs are Rust and which allocates the length a compressed buffer states, up to 65,536 times the bytes stored; a mapped file cut short while it is read, and the column kernels and slot views' loads, as in parser/bounds. Checked with cinch-flatbuffers' branch proofs/parser-set, not a release",
    "check": "proofs/read-check.cinch",
    "built": true,
    "obligations": null,
    "files": {
     "arrow/array.cinch": "3ad641fa200313eaf105cf07bcce0632496446cc",
-    "arrow/buf.cinch": "27b6fb56ff8387e238064201ac99bdf9b3184a71",
+    "arrow/buf.cinch": "d5278107912d690fb96f612bd96ed4b94291dceb",
     "arrow/endian.cinch": "fe0bd49453cf2354bec425e8b13c5bb20c5f80d2",
     "arrow/ipc.cinch": "e270feb2553231a3be1bab1012b9bb916ea112ff",
-    "arrow/mapped.cinch": "ef7f264b4b783639b7779ab89eb608482cc96427",
+    "arrow/mapped.cinch": "21a124a8ef71f70f6c5274f1b951d8281f62d969",
     "arrow/metadata.cinch": "db5ffd457fba0a493b1a5650035715d92982aeb0",
+    "arrow/view.cinch": "8b73c131718e594a75dd8be97e5c66d32c3e307f",
     "proofs/false/read-no-fault/count-to-nat.cinch": "c3c5eafc7855b0ac8ff1f1b8cb37e77aee96a96d",
     "proofs/false/read-no-fault/stream-step.cinch": "38d5917bf5ee3c2313495526654b4ea7e8f87be0",
     "proofs/false/read-no-fault/word-limit.cinch": "b51ff193c7fb113f37eb8ed40ce5ed428b3d42c5",
@@ -245,9 +249,6 @@
     "proofs/false/read-no-fault/word-limit.cinch": "refused"
    },
    "assumed": [
-    "arrow/buf.cinch:prim:raw-le32",
-    "arrow/buf.cinch:prim:raw-le64",
-    "arrow/buf.cinch:prim:raw-u8",
     "arrow/buf.cinch:prim:slot-i64",
     "arrow/buf.cinch:prim:slot-s16",
     "arrow/buf.cinch:prim:slot-s32",
@@ -256,6 +257,9 @@
     "arrow/buf.cinch:prim:slot-u32",
     "arrow/buf.cinch:prim:slot-u8",
     "arrow/mapped.cinch:prim:unmap-now",
+    "arrow/view.cinch:prim:raw-le32",
+    "arrow/view.cinch:prim:raw-le64",
+    "arrow/view.cinch:prim:raw-u8",
     "prim/sys/io/linux.cinch:prim:linux-accept4",
     "prim/sys/io/linux.cinch:prim:linux-bind",
     "prim/sys/io/linux.cinch:prim:linux-clock-gettime",
@@ -316,16 +320,16 @@
     "proofs/false/index-bounds/run-value.cinch": "refused"
    },
    "assumed": [
-    "arrow/buf.cinch:prim:raw-le32",
-    "arrow/buf.cinch:prim:raw-le64",
-    "arrow/buf.cinch:prim:raw-u8",
     "arrow/buf.cinch:prim:slot-i64",
     "arrow/buf.cinch:prim:slot-s16",
     "arrow/buf.cinch:prim:slot-s32",
     "arrow/buf.cinch:prim:slot-s8",
     "arrow/buf.cinch:prim:slot-u16",
     "arrow/buf.cinch:prim:slot-u32",
-    "arrow/buf.cinch:prim:slot-u8"
+    "arrow/buf.cinch:prim:slot-u8",
+    "arrow/view.cinch:prim:raw-le32",
+    "arrow/view.cinch:prim:raw-le64",
+    "arrow/view.cinch:prim:raw-u8"
    ]
   }
  }

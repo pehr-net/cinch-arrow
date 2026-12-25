@@ -11,8 +11,7 @@ ARROW_TESTING="$PORT_SRC/arrow-testing"
 # define Rust's allocator. The driver finds it at run time through its rpath.
 CODECS_TARGET="$PORT_CACHE/codecs"
 CODECS_LIB="$CODECS_TARGET/release/libcinch_arrow_codecs.so"
-# Programs: the seed's under PORT_CACHE/seed, Stage 3's under PORT_CACHE/programs.
-SEED_OUT="$PORT_CACHE/seed"
+# Stage 3's programs.
 PROGRAMS="$PORT_CACHE/programs"
 # The programs that between them import every module: cinch finds a module's imports beside
 # its entry file, so a module is checked through a program that imports it.

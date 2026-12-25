@@ -8,10 +8,6 @@ import data/nat as nat
 
 export twins-hold
 
-data Window = { waddr: I64, wlen: I64 }
-
-data Mapping = { maddr: I64, msize: I64 }
-
 -- index-bounds --------------------------------------------------------------
 
 slot-within: (0 <= j, j < n) => (n: I64) -> (j: I64) -> I64
@@ -38,17 +34,14 @@ list-view-order n s e = if 0 <= s && s <= e && e <= n then Some (range-within n 
 
 -- read-bounds ---------------------------------------------------------------
 
-window-u8: (0 <= i, i < n) => (n: I64) -> (a: I64) -> (i: I64) -> I64
-window-u8 n a i = wrapping-add-i64 a i
+mapped-u8: (0 <= i, i < n) => (n: I64) -> (a: I64) -> (i: I64) -> I64
+mapped-u8 n a i = wrapping-add-i64 a i
 
-window-le32: (0 <= i, i + 4 <= n) => (n: I64) -> (a: I64) -> (i: I64) -> I64
-window-le32 n a i = wrapping-add-i64 a i
+mapped-le32: (0 <= i, i + 4 <= n) => (n: I64) -> (a: I64) -> (i: I64) -> I64
+mapped-le32 n a i = wrapping-add-i64 a i
 
-window-le64: (0 <= i, i + 8 <= n) => (n: I64) -> (a: I64) -> (i: I64) -> I64
-window-le64 n a i = wrapping-add-i64 a i
-
-window-of: (0 <= off, 0 <= len, off + len <= size) => (size: I64) -> (addr: I64) -> (off: I64) -> (len: I64) -> I64
-window-of size addr off len = wrapping-add-i64 addr off
+mapped-le64: (0 <= i, i + 8 <= n) => (n: I64) -> (a: I64) -> (i: I64) -> I64
+mapped-le64 n a i = wrapping-add-i64 a i
 
 slice-u8: (0 <= i, i < n) => (n: I64) -> (b: Bytes) -> (start: I64) -> (i: I64) -> I64
 slice-u8 n b start i = wrapping-add-i64 start i
@@ -56,33 +49,23 @@ slice-u8 n b start i = wrapping-add-i64 start i
 slice-within: (0 <= pos, 0 <= len, pos + len <= n) => (n: I64) -> (pos: I64) -> (len: I64) -> I64
 slice-within n pos len = pos
 
-mapped-byte: Window -> I64 -> I64
-mapped-byte w i =
-  let n = w.wlen in
-  if 0 <= i && i < n then window-u8 n w.waddr i else 0
+mapped-byte: I64 -> I64 -> I64 -> I64
+mapped-byte n a i =
+  if 0 <= i && i < n then mapped-u8 n a i else 0
 
-mapped-word4: Window -> I64 -> I64
-mapped-word4 w i =
-  let n = w.wlen in
-  if 0 <= i && 4 <= n && nat/from-i64 i <= nat/from-i64 n - 4 then window-le32 n w.waddr i else 0
+mapped-word4: I64 -> I64 -> I64 -> I64
+mapped-word4 n a i =
+  if 0 <= i && 4 <= n && nat/from-i64 i <= nat/from-i64 n - 4 then mapped-le32 n a i else 0
 
-mapped-word8: Window -> I64 -> I64
-mapped-word8 w i =
-  let n = w.wlen in
-  if 0 <= i && 8 <= n && nat/from-i64 i <= nat/from-i64 n - 8 then window-le64 n w.waddr i else 0
+mapped-word8: I64 -> I64 -> I64 -> I64
+mapped-word8 n a i =
+  if 0 <= i && 8 <= n && nat/from-i64 i <= nat/from-i64 n - 8 then mapped-le64 n a i else 0
 
-mapped-copy: Window -> Nat -> I64 -> I64 -> I64
-mapped-copy w k i acc =
-  let n = w.wlen in
+mapped-copy: I64 -> I64 -> Nat -> I64 -> I64 -> I64
+mapped-copy n a k i acc =
   if k == 0 then acc
-    else if 0 <= i && i < n then mapped-copy w (k - 1) (wrapping-add-i64 i 1) (wrapping-add-i64 acc (window-u8 n w.waddr i))
+    else if 0 <= i && i < n then mapped-copy n a (k - 1) (wrapping-add-i64 i 1) (wrapping-add-i64 acc (mapped-u8 n a i))
     else acc
-
-mapped-window: Mapping -> I64 -> I64 -> I64
-mapped-window mp off len =
-  let size = mp.msize in
-  if 0 <= off && 0 <= len && len <= size && nat/from-i64 off <= nat/from-i64 size - nat/from-i64 len
-    then window-of size mp.maddr off len else 0
 
 heap-slice: I64 -> Bytes -> I64 -> I64 -> I64
 heap-slice n b start i = if 0 <= i && i < n then slice-u8 n b start i else 0
@@ -128,11 +111,10 @@ count-to-nat x = if 0 <= x then nat/from-i64 x else 0
 -- | Every twin called once, with the arguments its false program's `main` gives it.
 twins-hold: Unit -> Bool
 twins-hold _ =
-  let w = Window { waddr = 0, wlen = 16 } in
   given (dictionary-index 4 1) && given (dictionary-negative 4 1) && given (run-value 4 4 1)
     && ranged (list-view-range 4 1 2) && ranged (list-view-order 4 1 2)
-    && eq-i64 (mapped-byte w 1) 1 && eq-i64 (mapped-word4 w 1) 1 && eq-i64 (mapped-word8 w 1) 1
-    && eq-i64 (mapped-copy w 2 0 0) 1 && eq-i64 (mapped-window (Mapping { maddr = 0, msize = 8 }) 2 4) 2
+    && eq-i64 (mapped-byte 16 0 1) 1 && eq-i64 (mapped-word4 16 0 1) 1 && eq-i64 (mapped-word8 16 0 1) 1
+    && eq-i64 (mapped-copy 16 0 2 0 0) 1
     && eq-i64 (heap-slice 4 (bytes/new 8) 0 1) 1 && eq-i64 (slice-of-slice 8 2 4) 2
     && eq-u64 (heap-word (bytes/new 16) 0) 0 && bytes/len (slice-copy (bytes/new 8) 2 4) == 4
     && eq-i64 (word-limit (bytes/new 8) 0) 1 && stream-step 2 4 == 2 && count-to-nat 4 == 4
