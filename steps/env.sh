@@ -16,7 +16,7 @@ SEED_OUT="$PORT_CACHE/seed"
 PROGRAMS="$PORT_CACHE/programs"
 # The programs that between them import every module: cinch finds a module's imports beside
 # its entry file, so a module is checked through a program that imports it.
-MODULES="main.cinch malformed.cinch json-integration-test.cinch bench.cinch"
+MODULES="main.cinch malformed.cinch read-file.cinch json-integration-test.cinch bench.cinch"
 
 # Build ENTRY with Stage 3 into PROGRAMS, cinch-project's arguments before it (--opt, --link,
 # --route, --crates, --run).

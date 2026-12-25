@@ -75,6 +75,14 @@ decompress codec src n = do
   r <- raw-decompress (codec-code codec) (wrapping-add-i64 (bytes-data owner) start) (buf-len src) (bytes-data out) n
   if eq-i64 r 0 && 0 <= bytes/len-i64 owner then Ok (buf-of out) else Err (codec-error r)
 
+-- | The most bytes one stored byte can decode to, rounded up to a power of two: LZ4 adds 255
+-- to a length by one, and a Zstandard block of 128 KiB takes at least three. A longer length
+-- is refused before it is allocated.
+expansion: Codec -> I64
+expansion codec = case codec of
+  Zstd -> 65536
+  _ -> 256
+
 -- | One buffer as stored, decoded: empty stays empty; otherwise its 8-byte
 -- length, then its data.
 decode-buf: Codec -> Buf -> [IO] Result ArrowError Buf
@@ -87,6 +95,7 @@ decode-buf codec b =
         Ok rest ->
           if eq-i64 n stored-as-is then Ok rest
             else if n < 0 then Err (Malformed "negative uncompressed buffer length")
+            else if wrapping-mul-i64 (expansion codec) (buf-len rest) < n then Err (Malformed "uncompressed buffer length past what its codec can reach")
             else decompress codec rest n
 
 decode-bufs: Codec -> List Buf -> List Buf -> [IO] Result ArrowError (List Buf)

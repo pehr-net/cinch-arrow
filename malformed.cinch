@@ -7,6 +7,8 @@
 -- `malformed.arrow`, mapped, and its column summed if it was read: a reader that takes the
 -- length at its word loads past the mapping there and the program is killed by a signal.
 --
+-- Given a directory it writes each case there instead, for another reader to try.
+--
 -- Exit status: 0 every case refused for its reason; 1 one was read, or refused for another;
 -- 2 the mapped file was read; 10 it could not be written or mapped.
 
@@ -19,7 +21,9 @@ import data/bytes/build as build
 import data/core (Cons, Err, List, Nil, None, Ok, Option, Result, Some)
 import data/path as path
 import data/string as string
+import data/machine (wrapping-add-i64)
 import effect/file as file
+import effect/process as process
 
 -- | One case: its name, the reason it must be refused for, and the file.
 data Case = { name: String, reason: String, table: Table }
@@ -78,6 +82,8 @@ cases _ = append (too-long ()) [
   dictionary-case (),
   run-end-case "run ends that fall" "run ends do not rise" 1 2 [le32 2, le32 1] [Some 1, Some 2],
   run-end-case "run ends short of the array" "runs end before the array" 3 2 [le32 1, le32 2] [Some 1, Some 2],
+  Case { name = "batch of 5 rows, column of 3", reason = "a column's length is not the batch's", table = one-column (field "x" True (int64 ())) 5 (arr-from-ints [Some 1, Some 2, Some 3]) },
+  Case { name = "batch of -1 rows", reason = "a column's length is not the batch's", table = one-column (field "x" True (int64 ())) -1 (arr-from-ints [Some 1]) },
   run-end-case "more runs than values" "fewer run values than runs" 2 2 [le32 1, le32 2] [Some 1] ]
 
 append: List Case -> List Case -> List Case
@@ -127,8 +133,28 @@ mapped-case _ = do
             _ <- say (string/concat "sum " (i64-text (column-sum t 0)))
             2)
 
+-- | Each case written to `dir` as K.arrow, its name and K printed: the files for another
+-- reader (conformance/malformed.py).
+save-cases: String -> List Case -> I64 -> [IO] Int
+save-cases dir cs k = case cs of
+  Nil -> 0
+  Cons c rest -> do
+    let name = string/concat (i64-text k) ".arrow"
+    opened <- file/create (path/from-string (string/concat dir (string/concat "/" name)))
+    case opened of
+      Err _ -> 10
+      Ok f -> do
+        written <- file/write f (ipc-write c.table)
+        closed <- file/close f
+        _ <- say (string/concat name (string/concat " " c.name))
+        save-cases dir rest (wrapping-add-i64 k 1)
+
 main: [IO] Int
 main = do
-  code <- run-cases (cases ()) 0
-  mapped <- mapped-case ()
-  if code == 0 then mapped else code
+  words <- process/args
+  case words of
+    Ok (Cons dir Nil) -> save-cases dir (cases ()) 0
+    _ -> do
+      code <- run-cases (cases ()) 0
+      mapped <- mapped-case ()
+      if code == 0 then mapped else code
