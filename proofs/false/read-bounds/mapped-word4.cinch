@@ -1,18 +1,15 @@
 -- | False bounds: arrow/buf.cinch's `rd-u32` over a mapping, its guard one byte too loose
--- (`i <= len - 3`), so the 4-byte load may pass the window's end.
+-- (`i <= len - 3`), so the 4-byte load may pass the slice's end.
 import data/core
 import data/nat as nat
 
--- | A window and its loads as arrow/buf.cinch declares them, the load itself left out.
-data Window = { waddr: I64, wlen: I64 }
+-- | The loads as arrow/buf.cinch declares them, the load itself left out.
+mapped-le32: (0 <= i, i + 4 <= n) => (n: I64) -> (a: I64) -> (i: I64) -> I64
+mapped-le32 n a i = wrapping-add-i64 a i
 
-window-le32: (0 <= i, i + 4 <= n) => (n: I64) -> (a: I64) -> (i: I64) -> I64
-window-le32 n a i = wrapping-add-i64 a i
-
-rd: Window -> I64 -> I64
-rd w i =
-  let n = w.wlen in
-  if 0 <= i && 4 <= n && nat/from-i64 i <= nat/from-i64 n - 3 then window-le32 n w.waddr i else 0
+rd: I64 -> I64 -> I64 -> I64
+rd n a i =
+  if 0 <= i && 4 <= n && nat/from-i64 i <= nat/from-i64 n - 3 then mapped-le32 n a i else 0
 
 main: Int
-main = if eq-i64 (rd (Window { waddr = 0, wlen = 16 }) 1) 1 then 0 else 1
+main = if eq-i64 (rd 16 0 1) 1 then 0 else 1

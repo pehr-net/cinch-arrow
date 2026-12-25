@@ -59,9 +59,9 @@
     "arrow/metadata.cinch"
    ],
    "trusts": {
-    "arrow/buf.raw-u8": "loads from a mapped file by address, which no Bytes function can; the reader's loads carry a proved bound (Window), a view proves its position below a count checked once by hand, and the column kernels check their range once by hand",
-    "arrow/buf.raw-le32": "loads from a mapped file by address, which no Bytes function can; the reader's loads carry a proved bound (Window), a view proves its position below a count checked once by hand, and the column kernels check their range once by hand",
-    "arrow/buf.raw-le64": "loads from a mapped file by address, which no Bytes function can; the reader's loads carry a proved bound (Window), a view proves its position below a count checked once by hand, and the column kernels check their range once by hand",
+    "arrow/buf.raw-u8": "loads from a mapped file by address, which no Bytes function can; the reader's loads carry a proved bound (mapped-*), a view proves its position below a count checked once by hand, and the column kernels check their range once by hand",
+    "arrow/buf.raw-le32": "loads from a mapped file by address, which no Bytes function can; the reader's loads carry a proved bound (mapped-*), a view proves its position below a count checked once by hand, and the column kernels check their range once by hand",
+    "arrow/buf.raw-le64": "loads from a mapped file by address, which no Bytes function can; the reader's loads carry a proved bound (mapped-*), a view proves its position below a count checked once by hand, and the column kernels check their range once by hand",
     "arrow/buf.slot-s8": "loads one slot of a mapped column by address, for speed; the whole range is checked once, by hand, and a view also proves the slot below its count",
     "arrow/buf.slot-u8": "loads one slot of a mapped column by address, for speed; the whole range is checked once, by hand, and a view also proves the slot below its count",
     "arrow/buf.slot-s16": "loads one slot of a mapped column by address, for speed; the whole range is checked once, by hand, and a view also proves the slot below its count",
@@ -84,9 +84,9 @@
     "arrow/metadata.cinch"
    ],
    "trusts": {
-    "arrow/buf.raw-u8": "loads from a mapped file by address, which no Bytes function can; the reader's loads carry a proved bound (Window), a view proves its position below a count checked once by hand, and the column kernels check their range once by hand",
-    "arrow/buf.raw-le32": "loads from a mapped file by address, which no Bytes function can; the reader's loads carry a proved bound (Window), a view proves its position below a count checked once by hand, and the column kernels check their range once by hand",
-    "arrow/buf.raw-le64": "loads from a mapped file by address, which no Bytes function can; the reader's loads carry a proved bound (Window), a view proves its position below a count checked once by hand, and the column kernels check their range once by hand",
+    "arrow/buf.raw-u8": "loads from a mapped file by address, which no Bytes function can; the reader's loads carry a proved bound (mapped-*), a view proves its position below a count checked once by hand, and the column kernels check their range once by hand",
+    "arrow/buf.raw-le32": "loads from a mapped file by address, which no Bytes function can; the reader's loads carry a proved bound (mapped-*), a view proves its position below a count checked once by hand, and the column kernels check their range once by hand",
+    "arrow/buf.raw-le64": "loads from a mapped file by address, which no Bytes function can; the reader's loads carry a proved bound (mapped-*), a view proves its position below a count checked once by hand, and the column kernels check their range once by hand",
     "arrow/buf.slot-s8": "loads one slot of a mapped column by address, for speed; the whole range is checked once, by hand, and a view also proves the slot below its count",
     "arrow/buf.slot-u8": "loads one slot of a mapped column by address, for speed; the whole range is checked once, by hand, and a view also proves the slot below its count",
     "arrow/buf.slot-s16": "loads one slot of a mapped column by address, for speed; the whole range is checked once, by hand, and a view also proves the slot below its count",
@@ -113,9 +113,9 @@
    "false": "proofs/false/effects-foreign"
   },
   "parser/bounds": {
-   "claim": "every byte the IPC reader loads, from a file in memory or mapped, is in bounds: arrow/ipc, metadata, array's slot accessors and endian read through arrow/buf's rd-* and buf-bytes, whose loads each carry their bound in the slice as a precondition the guard at the site discharges, as does a slice of a slice, and through cinch-flatbuffers' reads, checked in the same build. Trusted, not proved: that a mapping holds the bytes the kernel reported at the address it gave (buf-mapped, which only arrow/mapped calls; a file cut short while mapped included), and the three unsafe loads behind window-u8, window-le32 and window-le64. By reading, not proved: that the length a load's bound is proved against belongs to the address or bytes it loads from; every caller takes both from one record. Outside the claim: the column kernels and slot views (with-*-slots, buf-sum-*), which load mapped memory by address after one range check and answer to kernel/bounds, and arrow/compress's codecs, which are Rust. Checked with cinch-flatbuffers' branch proofs/parser-set, not a release",
+   "claim": "every byte the IPC reader loads, from a file in memory or mapped, is in bounds: arrow/ipc, metadata, array's slot accessors and endian read through arrow/buf's rd-* and buf-bytes, whose loads each carry their bound in the slice as a precondition the guard at the site discharges, as does a slice of a slice, and through cinch-flatbuffers' reads, checked in the same build. Trusted, not proved: that a mapping holds the bytes the kernel reported at the address it gave (buf-mapped, which only arrow/mapped calls; a file cut short while mapped included), and the three unsafe loads behind mapped-u8, mapped-le32 and mapped-le64. By reading, not proved: that the length a load's bound is proved against belongs to the address or bytes it loads from; every caller takes both from one slice, which only buf-mapped and slice-within make. Outside the claim: the column kernels and slot views (with-*-slots, buf-sum-*), which load mapped memory by address after one range check and answer to kernel/bounds, and arrow/compress's codecs, which are Rust. Checked with cinch-flatbuffers' branch proofs/parser-set, not a release",
    "status": "partial",
-   "tested": "that window-of alone makes a Window over a mapping, and that only arrow/mapped calls buf-mapped: review, and main.cinch's round trip through a mapped file",
+   "tested": "that buf-mapped and slice-within alone make a mapped slice, and that only arrow/mapped calls buf-mapped: review, and main.cinch's round trip through a mapped file",
    "check": "proofs/read-check.cinch",
    "proved": [
     "arrow/ipc.cinch",

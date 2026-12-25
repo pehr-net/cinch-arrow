@@ -141,7 +141,7 @@ Anything refused comes back as `Err (Unsupported ...)`, never as wrong data.
 - **Mapped memory through three trusted loads.** Cinch's mmap call returns an address
   that no `Bytes` can wrap, so `arrow/buf` reads mapped memory with three `unsafe` inline
   LLVM prims (a byte, a 32-bit and a 64-bit little-endian load). They check nothing;
-  the reader reaches them through a `Window`, whose loads take their bound as a
+  the reader reaches them through `mapped-*`, which take the slice's bound as a
   precondition, and the column kernels check the whole range first. The compiler records each as a
   trust assumption in the build manifest, and `cinch verify-prims --audit-unsafe` audits
   them. The standard library's own `raw-load-*` prims do the same loads but carry the
