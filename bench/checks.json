@@ -1,7 +1,4 @@
-{"*": {
-  "cinch-arrow": {"checks": ["lengths", "offsets"], "read": "ipc-read-buf at 469dc13"},
-  "arrow-rs": {"checks": ["lengths", "offsets", "null counts"], "read": "arrow 60.2.0, ArrayDataBuilder::build and its validate_data"}},
- "checked/": {
+{"checked/": {
   "cinch-arrow": {"checks": ["lengths", "offsets", "null counts"], "read": "arrow/validate.cinch, ipc-read-valid at 469dc13"},
   "arrow-rs": {"checks": ["lengths", "offsets", "null counts"], "read": "arrow 60.2.0, ArrayDataBuilder::build and its validate_data"},
   "pyarrow": {"checks": ["lengths", "offsets", "null counts"], "read": "Arrow C++ 23.0.1, reader.cc ArrayLoader::ReadBuffer, then validate.cc ValidateLayout and ValidateNulls through validate(full=True)"}},

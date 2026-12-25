@@ -253,12 +253,16 @@
  },
  "benches": {
   "compare": {
-   "subject": "read, check and sum an Arrow IPC file, 4 columns of 7,999,992 rows, a tenth null",
+   "subject": "read and sum an Arrow IPC file, 4 columns of 7,999,992 rows, a tenth null",
    "cases": {
     "checked/sum-int64": "sum every int64 column of the file, every value checked first",
     "checked/sum-int8": "sum every int8 column of the file, every value checked first",
     "checked/sum-uint16": "sum every uint16 column of the file, every value checked first",
-    "checked/sum-int32": "sum every int32 column of the file, every value checked first"
+    "checked/sum-int32": "sum every int32 column of the file, every value checked first",
+    "sum/int64": "sum every int64 column of the file, read in place",
+    "sum/int8": "sum every int8 column of the file, read in place",
+    "sum/uint16": "sum every uint16 column of the file, read in place",
+    "sum/int32": "sum every int32 column of the file, read in place"
    }
   },
   "compare-skip-validation": {
