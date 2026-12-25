@@ -852,8 +852,11 @@ apply-dictionaries big dfs dicts ds = case dicts of
 assemble-batch: Bool -> List Field -> Dicts -> Body -> Result ArrowError Batch
 assemble-batch big fields ds b = do
   got <-? read-arrays big b fields
+  let rows = pair-one got
+  same-length <-? refuse-if (rows < 0 || not (all (\c -> eq-i64 c.len rows) (pair-two got)))
+                    (Malformed "a column's length is not the batch's")
   columns <-? attach-all ds fields (pair-two got) Nil
-  Ok (Batch { rows = pair-one got, columns = columns })
+  Ok (Batch { rows = rows, columns = columns })
 
 assemble-batches: Bool -> List Field -> Dicts -> List Body -> List Batch -> Result ArrowError (List Batch)
 assemble-batches big fields ds bodies acc = case bodies of

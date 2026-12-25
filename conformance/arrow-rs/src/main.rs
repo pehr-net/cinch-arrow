@@ -4,6 +4,7 @@
 //! and the FlatBuffers metadata of the two files is compared piece by piece. Prints one line,
 //! `metadata: S of N pieces byte-identical (...)`, naming those that differ. Exit 0 when
 //! arrow-rs read OURS as equal to GOLD; the metadata comparison informs and never fails.
+//! `arrow-rs-check --read PATH` reads one file alone: exit 0 read, 1 refused.
 //! `--show` prints each differing piece of both files in hex, ours first.
 
 use std::io::Cursor;
@@ -59,6 +60,18 @@ fn hex(b: &[u8]) -> String {
 
 fn main() -> ExitCode {
     let args: Vec<String> = std::env::args().collect();
+    if args.len() == 3 && args[1] == "--read" {
+        return match read_all(&std::fs::read(&args[2]).expect("PATH")) {
+            Ok((_, batches)) => {
+                println!("read, {} rows", batches.iter().map(|b| b.num_rows()).sum::<usize>());
+                ExitCode::SUCCESS
+            }
+            Err(e) => {
+                println!("refused: {e}");
+                ExitCode::from(1)
+            }
+        };
+    }
     let show = args.len() == 4 && args[3] == "--show";
     if args.len() != 3 && !show {
         eprintln!("usage: arrow-rs-check OURS GOLD [--show]");

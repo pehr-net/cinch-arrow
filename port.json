@@ -5,6 +5,7 @@
   "steps",
   "main.cinch",
   "malformed.cinch",
+  "read-file.cinch",
   "json-integration-test.cinch",
   "bench.cinch",
   "compare.cinch",
@@ -127,7 +128,7 @@
    "false": "proofs/false/read-bounds"
   },
   "parser/no-fault": {
-   "claim": "no trap is reachable from any input in the IPC reader (arrow/ipc, metadata, array, endian, mapped and buf): every nat/from-i64 carries its 0 <= x evidence, every Nat subtraction its bound, nothing divides, and every other machine operation is a total wrapping or checked form. Outside the claim: running out of memory or stack; arrow/compress, whose codecs are Rust and which allocates the length a compressed buffer states, without a limit; a mapped file cut short while it is read, and the column kernels and slot views' loads, as in parser/bounds. Checked with cinch-flatbuffers' branch proofs/parser-set, not a release",
+   "claim": "no trap is reachable from any input in the IPC reader (arrow/ipc, metadata, array, endian, mapped and buf): every nat/from-i64 carries its 0 <= x evidence, every Nat subtraction its bound, nothing divides, and every other machine operation is a total wrapping or checked form. Outside the claim: running out of memory or stack; arrow/compress, whose codecs are Rust and which allocates the length a compressed buffer states, up to 65,536 times the bytes stored; a mapped file cut short while it is read, and the column kernels and slot views' loads, as in parser/bounds. Checked with cinch-flatbuffers' branch proofs/parser-set, not a release",
    "status": "partial",
    "tested": "that a load from a mapping cannot fault, which rests on the mapping's address and size as in parser/bounds",
    "check": "proofs/read-check.cinch",
@@ -177,6 +178,11 @@
    "help": "cinch run malformed.cinch on the seed: malformed files, each refused for its reason, one through a mapping (writes nothing back)",
    "sandbox": "build",
    "script": "steps/malformed.sh"
+  },
+  "malformed-compare": {
+   "help": "malformed files read by cinch-arrow (Stage 3), arrow-rs and pyarrow side by side (writes nothing back)",
+   "sandbox": "build",
+   "script": "steps/malformed-compare.sh"
   },
   "gold": {
    "help": "arrow-testing's gold files through the integration driver built on the seed; arguments: the optimisation level, then run-gold.py's (--arrow-rs, --writer PATH, --show)",
@@ -395,7 +401,7 @@
     "assumed": "memory and stack suffice: running out of either is outside every claim",
     "relied_on_by": "every claim",
     "tested": "nothing",
-    "note": "arrow/compress allocates the length a compressed buffer states, without a limit"
+    "note": "arrow/compress allocates the length a compressed buffer states, up to 65,536 times the bytes stored"
    },
    "platform": {
     "assumed": "64-bit little-endian Linux",
@@ -474,7 +480,7 @@
     "not_shown": "that values stay the same between two reads, or that the file is not cut short, which stops the program with a bus error"
    },
    "memory-exhaustion": {
-    "open": "the runtime stops the program. A plain file's arrays are views of it; a compressed buffer is given the length it states, without a limit",
+    "open": "the runtime stops the program. A plain file's arrays are views of it; a compressed buffer is given the length it states, up to 65,536 times the bytes stored",
     "not_shown": "how much memory a file needs"
    }
   }

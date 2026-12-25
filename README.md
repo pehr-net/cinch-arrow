@@ -57,6 +57,7 @@ Anything refused comes back as `Err (Unsupported ...)`, never as wrong data.
 | `codecs/` | The codecs library, Rust: one C-ABI function, `cinch_arrow_decompress`, over lz4_flex and ruzstd |
 | `arrow/integration.cinch` | Arrow's JSON integration format read into a `Table`, and `table-diff`, the comparison Arrow's validators make |
 | `malformed.cinch` | Malformed files, each refused when read for its own reason, one of them mapped |
+| `read-file.cinch`, `conformance/malformed.py` | One file read by path, and such files given to cinch-arrow, arrow-rs and pyarrow side by side |
 | `main.cinch` | Round trip: write, read, write again, compare bytes and values; then save `roundtrip.arrow`, map it and check it in place |
 | `json-integration-test.cinch` | The driver Arrow's integration runner calls: `--mode=JSON_TO_ARROW` and `--mode=VALIDATE` |
 | `conformance/run-gold.py` | Runs the driver over every gold file and stream in an arrow-testing checkout and reports pass, not covered or fail |
@@ -108,7 +109,9 @@ Anything refused comes back as `Err (Unsupported ...)`, never as wrong data.
   or overrun, a view outside its data buffer, a list view or union slot outside its
   child, run ends that do not rise or do not cover the array, and a dictionary index
   outside its dictionary, so a malformed file fails at read time rather than showing up
-  later as nulls. `malformed.cinch` holds a file for each. Accessors test an index or range
+  later as nulls. A batch's row count must be each of its columns' length, and a compressed
+  buffer's stated length at most what its codec can expand to. `malformed.cinch` holds a file
+  for each, and `conformance/malformed.py` changes one stated size at a time in others. Accessors test an index or range
   again where they use it, since a mapped file can change after it was read.
 - **FlatBuffers through cinch-flatbuffers, verified before use.** IPC metadata is read
   and written with [cinch-flatbuffers](https://github.com/pehr-net/cinch-flatbuffers),
@@ -218,6 +221,7 @@ run.py fetch             # arrow-testing at its pin and every lockfile's crates,
 run.py codecs            # codecs/' tests and release build
 run.py check             # cinch check on every module, on the seed
 run.py malformed         # malformed files, each refused for its reason
+run.py malformed-compare # those and more, beside arrow-rs and pyarrow
 run.py prove             # the claims in port.json: checks built, false programs refused
 run.py test -- 2         # the round trip, built optimised
 run.py gold              # the gold files through the driver the seed builds
