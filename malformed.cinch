@@ -13,8 +13,8 @@
 -- 2 the mapped file was read; 10 it could not be written or mapped.
 
 import arrow/array (arr-build, arr-from-ints, arrays-of, ArrowArray, ArrowType, Batch, column-sum, DictChunks, DictEncoding, Field, field, NoDict, Table, TBool, TDecimal, TFixedBinary, TFixedList, TFloat, TInt, TListView, TRunEnd, TUtf8)
-import arrow/buf (ArrowError, i64-text, le32, Malformed)
-import arrow/ipc (ipc-read, ipc-read-buf, ipc-write)
+import arrow/buf (ArrowError, buf-of, i64-text, le32, Malformed)
+import arrow/ipc (ipc-read-skip-validation, ipc-write)
 import arrow/mapped (map-file)
 import data/bytes as bytes
 import data/bytes/build as build
@@ -104,7 +104,7 @@ run-cases: List Case -> Int -> [IO] Int
 run-cases cs code = case cs of
   Nil -> code
   Cons c rest -> do
-    let got = outcome (ipc-read (ipc-write c.table))
+    let got = outcome (ipc-read-skip-validation (buf-of (ipc-write c.table)))
     let ok = got == c.reason
     _ <- say (string/concat (if ok then "refused  " else "WRONG    ") (string/concat c.name (string/concat ": " got)))
     run-cases rest (if ok then code else 1)
@@ -124,7 +124,7 @@ mapped-case _ = do
       mapped <- map-file (path/from-string name)
       case mapped of
         Err _ -> 10
-        Ok b -> (case ipc-read-buf b of
+        Ok b -> (case ipc-read-skip-validation b of
           Err _ -> do
             _ <- say "refused  2^61 int64 in a mapped file"
             0

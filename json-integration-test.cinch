@@ -34,7 +34,6 @@ import arrow/compress (default-max-out, ipc-read-buf-compressed, ipc-read-buf-co
 import arrow/integration (json-table, table-diff)
 import arrow/ipc (ipc-write)
 import arrow/mapped (map-file)
-import arrow/validate (validate-array)
 import data/bool as bool
 import data/bytes as bytes
 import data/core (Err, None, Ok, Option, Result, Some)
@@ -137,7 +136,7 @@ validate a = do
       case mapped of
         Err e -> fail-with e
         Ok file -> do
-          read <- ipc-read-buf-compressed file
+          read <- ipc-read-buf-compressed-with (\_ -> Ok ()) default-max-out file
           case read of
             Err e -> fail-with e
             Ok got -> compare-tables want got
@@ -246,7 +245,7 @@ sums a = do
   case mapped of
     Err e -> fail-with e
     Ok file -> do
-      read <- ipc-read-buf-compressed file
+      read <- ipc-read-buf-compressed-with (\_ -> Ok ()) default-max-out file
       case read of
         Err e -> fail-with e
         Ok t -> case sums-differ t (list/length-nat t.schema) (count-i64 t.schema) of
@@ -267,7 +266,7 @@ values a = do
   case mapped of
     Err e -> fail-with e
     Ok file -> do
-      read <- ipc-read-buf-compressed-with validate-array default-max-out file
+      read <- ipc-read-buf-compressed file
       case read of
         Err e -> fail-with e
         Ok _ -> 0

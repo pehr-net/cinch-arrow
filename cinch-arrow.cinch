@@ -33,7 +33,6 @@
 import arrow/array (array-sum, sum-columns)
 import arrow/buf (ArrowError, BadMagic, BadUtf8, buf-of, Malformed, Truncated, Unsupported)
 import arrow/ipc (ipc-write)
-import arrow/validate (ipc-read-valid)
 import data/core (Err, Ok)
 import data/machine (wrapping-sub-i64)
 import route/lent (lent-at, lent-bytes, lent-out)
@@ -50,13 +49,13 @@ code e = case e of
 
 -- | 0 when the `len` bytes at `input` are an Arrow file or stream whose every value holds, else the code.
 check: RawPtr U8 -> I64 -> I64
-check input len = case ipc-read-valid (buf-of (lent-bytes input len)) of
+check input len = case ipc-read (lent-bytes input len) of
   Ok _ -> 0
   Err e -> code e
 
 -- | The table in the `len` bytes at `input`, a file or a stream, as a little-endian file.
 to-ipc-file: RawPtr U8 -> I64 -> RawPtr U8 -> I64 -> [IO] I64
-to-ipc-file input len out cap = case ipc-read-valid (buf-of (lent-bytes input len)) of
+to-ipc-file input len out cap = case ipc-read (lent-bytes input len) of
   Ok t -> lent-out (ipc-write t) (lent-at out) cap
   Err e -> wrapping-sub-i64 0 (code e)
 
@@ -68,7 +67,7 @@ failed = wrapping-sub-i64 (wrapping-sub-i64 0 9223372036854775807) 1
 -- stream in the `len` bytes at `input`, in wrapping 64-bit arithmetic, nulls as zero. Its failure is a number a sum can also be, so a
 -- caller who must tell them apart calls `check` first.
 sum: RawPtr U8 -> I64 -> I64
-sum input len = case ipc-read-valid (buf-of (lent-bytes input len)) of
+sum input len = case ipc-read (lent-bytes input len) of
   Err _ -> failed
   Ok t -> case sum-columns array-sum t of
     Err _ -> failed

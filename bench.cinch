@@ -20,7 +20,7 @@
 
 import arrow/array (array-sum, array-sum-reader, array-sum-slots, ArrowArray, Batch, sum-columns, table-rows)
 import arrow/buf (ArrowError, Buf, buf-sum-i64, buf-sum-i64-unproved, i64-text, nat-of, rd-i64)
-import arrow/ipc (ipc-read-buf)
+import arrow/ipc (ipc-read-skip-validation)
 import arrow/mapped (map-file)
 import data/core (Cons, Err, List, Nil, Ok, Result)
 import data/nat as nat
@@ -64,7 +64,7 @@ sum-arrays mode arrays acc = case arrays of
 report: String -> Result ArrowError Buf -> [IO] Int
 report mode mapped = case mapped of
   Err _ -> 2
-  Ok file -> case ipc-read-buf file of
+  Ok file -> case ipc-read-skip-validation file of
     Err _ -> 2
     Ok t -> do
       let total = if mode == "sum" then sum-columns array-sum t
