@@ -12,13 +12,13 @@ code disagrees with it, the bug is ours, and an unclear point in the specificati
 question for the Arrow project, not ours to settle in code. Cinch is its authors'; the
 patches in the Cinch Patch Series are offered to them, theirs to take, change or refuse.
 
-**Status: conformant.** At Cinch `dd48b4847` (2026-12-24), on Stage 3 with no patches and built with
-cinch-flatbuffers' main branch at `e0f5814`, the round trip, the malformed files and all 91 of
-Arrow's gold files pass, and every claim of [proofs/result.json](proofs/result.json) was
-checked. The cinch-flatbuffers release pinned here needs two patches ([Working
-here](#working-here)). Every recursion is proved to terminate but one, a sum loop marked
-`#[diverges]` that only the timing programs call, to price the counter a termination proof
-needs. How the library is made, and why, is [docs/design.md](docs/design.md).
+**Status: conformant.** At Cinch `dd48b4847` (2026-12-24), on Stage 3 with no patches and
+built with the library files of cinch-flatbuffers 0.1.2, the release pinned here, the round
+trip, the malformed files and all 91 of Arrow's gold files pass, and every claim of
+[proofs/result.json](proofs/result.json) was checked. Every recursion is proved to terminate
+but one, a sum loop marked `#[diverges]` that only the timing programs call, to price the
+counter a termination proof needs. How the library is made, and why, is
+[docs/design.md](docs/design.md).
 
 Not done or not covered: compressed bodies need the codecs of `codecs/`, which are Rust; tensors, sparse
 tensors and Arrow's C data interface are not read or written. The proofs are about termination
@@ -48,12 +48,10 @@ twice, is refused: each is a way for a small file to ask for much more memory th
 nested deeper than 64 are refused too. Memory still grows with the file: writing the one of 300,000
 columns, 48 MB, took about 1 GB.
 
-**Writing needs a FlatBuffers fix that is not released yet.** These runs, and the proofs in
-`proofs/result.json`, used cinch-flatbuffers at commit 09f2d3f. `package.toml` still names 0.1.1, whose
-`count` keeps a stack frame an item. Built with that one, writing a file with 400,000 buffers in one
-column or 100,000 batches overflows a 2 MiB stack and ends the process. Reading them does not. The pin
-moves when a FlatBuffers release has the fix. The Rust and Python functions also need cinch-bindings at
-eff21d5 or later, whose copy of a caller's bytes takes the same stack whatever their length.
+**This needs cinch-flatbuffers 0.1.2 or later**, which `package.toml` pins. With 0.1.1, writing a file
+with 400,000 buffers in one column or 100,000 batches overflows a 2 MiB stack and ends the process. The
+Rust and Python functions also need cinch-bindings at eff21d5 or later, whose copy of a caller's bytes
+takes the same stack whatever their length.
 
 ## Reading a slot
 
@@ -635,10 +633,7 @@ run.py --sh '"$CINCH" check arrow/ipc.cinch'   # any command, in the shipped tre
 Every step but `check` builds with Stage 3, Cinch's own compiler. cinch-arrow's own modules
 build on it at Cinch `dd48b4847` with no patches. `check` asks the Rust seed for a second
 opinion; today it refuses `buf-slice`'s and `view-cut`'s proofs (friction item 119), which Stage 3 accepts.
-cinch-flatbuffers 0.1.1, the release pinned here, needs two of the series' patches:
-- 0013, so a wrapping step reads as exact in range: the bound of its `u32` load;
-- 0002, for its reader, whose proof names the builder's `abs-of`, a unit the library object
-  already provides.
+cinch-flatbuffers 0.1.2, the release pinned here, needs none either.
 
 A timing step's record is directional (Preliminary) unless it runs inside a timing window,
 when it may be reviewed. The compiler table in "Speed" is made by the maintainers' tooling,
