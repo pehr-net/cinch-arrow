@@ -5,6 +5,7 @@
   "steps",
   "main.cinch",
   "malformed.cinch",
+  "values.cinch",
   "read-file.cinch",
   "json-integration-test.cinch",
   "bench.cinch",
@@ -182,7 +183,7 @@
    "script": "steps/test.sh"
   },
   "stage3": {
-   "help": "the suite built by Stage 3 and run: the round trip, then the malformed files; argument: the optimisation level (2)",
+   "help": "the suite built by Stage 3 and run: the round trip, the malformed files, then what each accessor answers; argument: the optimisation level (2)",
    "sandbox": "build",
    "script": "steps/stage3.sh"
   },
@@ -190,6 +191,11 @@
    "help": "malformed.cinch built by Stage 3: malformed files, each refused for its reason, one through a mapping (writes nothing back)",
    "sandbox": "build",
    "script": "steps/malformed.sh"
+  },
+  "values": {
+   "help": "values.cinch built by Stage 3: what each accessor answers for a value, a null and a slot it cannot read",
+   "sandbox": "build",
+   "script": "steps/values.sh"
   },
   "hidden": {
    "help": "programs outside arrow/view that forge a slice of mapped memory, each refused by Stage 3 for its reason and built once the one thing it breaks is allowed",

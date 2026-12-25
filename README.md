@@ -28,20 +28,15 @@ been built or tested yet.
 
 ## Known faults
 
-Found on 2026-12-25 and not repaired yet. The first three give wrong data without an error, so do
-not use this library on files you did not make.
+Found on 2026-12-25 and not repaired yet. The first gives wrong data without an error, so do not
+use this library on files you did not make.
 
-- **A bad value reads as a null.** Opening a file checks its lengths, offsets and indexes, but
-  not that its text is UTF-8. `arr-utf8` returns `None` for a string that is not UTF-8, exactly as
-  it does for a null. The other accessors (`arr-int`, `arr-range` and the rest) turn every failed
-  read into `None` too: they meet one on an array you built yourself, or on a mapped file that
-  changed after it was opened. `None` is also the answer for a slot past the end and for a column
-  of another type.
 - **A null can read as a value.** A column's stated count of nulls is not compared with its
   validity bits. When a file states 0, the bits are never looked at, and a slot they mark as null
   comes back as whatever its bytes hold.
-- **A sum of 0 can mean there was no sum.** `column-sum` counts a column that is not of integers,
-  or cannot be read, as 0. Test the column's type first.
+- **Bad text is found when it is read, not when the file is opened.** Opening a file checks its
+  lengths, offsets and indexes, but not that its text is UTF-8. `arr-utf8` gives `Err BadUtf8` for
+  such a string.
 - **A small file can use up the memory.** Buffers that all name the same bytes, or a footer that
   lists one batch many times, are each copied where the file is byte-swapped or written again.
   The process ends when memory runs out.
@@ -53,6 +48,19 @@ not use this library on files you did not make.
   when written, and the process ends without an error. On a thread with a stack of 2 MiB, as Rust
   gives one, files with 300,000 columns, 400,000 buffers in one column (6.4 MB in all) and 100,000
   batches each did it on 2026-12-25; the smallest that does is not known.
+
+## Reading a slot
+
+Each accessor (`arr-int`, `arr-utf8`, `arr-range` and the rest) gives one of three answers:
+
+- `Ok (Some v)`: the value.
+- `Ok None`: a null.
+- `Err why`: the slot cannot be read. `OutOfRange` is a slot past the end, `WrongType` a column the
+  accessor does not read, `BadUtf8` text that is not UTF-8, `Truncated` a buffer too short.
+
+`column-sum` gives `Ok total` or `Err why`, and `WrongType` for a column that is not of integers or
+is dictionary-encoded. `sum-columns` adds up a table's integer columns and passes over the others.
+`values.cinch` tests each answer.
 
 ## What works
 

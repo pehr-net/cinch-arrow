@@ -130,7 +130,9 @@ mapped-case _ = do
             0
           Ok t -> do
             _ <- say "WRONG    2^61 int64 in a mapped file: READ, summing it"
-            _ <- say (string/concat "sum " (i64-text (column-sum t 0)))
+            _ <- say (case column-sum t 0 of
+              Ok total -> string/concat "sum " (i64-text total)
+              Err _ -> "no sum")
             2)
 
 -- | Each case written to `dir` as K.arrow, its name and K printed: the files for another
