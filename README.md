@@ -45,6 +45,10 @@ not use this library on files you did not make.
 - **A small file can use up the memory.** Buffers that all name the same bytes, or a footer that
   lists one batch many times, are each copied where the file is byte-swapped or written again.
   The process ends when memory runs out.
+- **The Rust and Python functions end the process on ordinary input.** The code that copies a
+  caller's bytes in takes 64 bytes of stack a byte: on a thread with a stack of 2 MiB an input of
+  about 32 KB overflows it, and with 8 MiB one of about 130 KB. That code is in the bindings, not
+  in this library, and a program written in Cinch does not use it.
 - **A file with very many columns, buffers or batches overflows the stack**, when read as well as
   when written, and the process ends without an error. On a thread with a stack of 2 MiB, as Rust
   gives one, files with 300,000 columns, 400,000 buffers in one column (6.4 MB in all) and 100,000
