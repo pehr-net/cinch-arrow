@@ -1,0 +1,36 @@
+{
+ "suite": "arrow-testing's gold integration files",
+ "passed": 91,
+ "total": 91,
+ "date": "2026-12-25",
+ "sections": {
+  "0.14.1": {
+   "cases": 9,
+   "failed": 0
+  },
+  "0.17.1": {
+   "cases": 1,
+   "failed": 0
+  },
+  "1.0.0-bigendian": {
+   "cases": 22,
+   "failed": 0
+  },
+  "1.0.0-littleendian": {
+   "cases": 22,
+   "failed": 0
+  },
+  "2.0.0-compression": {
+   "cases": 4,
+   "failed": 0
+  },
+  "4.0.0-shareddict": {
+   "cases": 1,
+   "failed": 0
+  },
+  "cpp-21.0.0": {
+   "cases": 32,
+   "failed": 0
+  }
+ }
+}
