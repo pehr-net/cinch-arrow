@@ -26,6 +26,7 @@ import data/path (Path)
 import data/path as path
 import data/result as result
 import data/string as string
+import foreign/managed (with-alive)
 import prim/sys/io/linux (at-fdcwd, map-private, o-cloexec, o-rdonly, prot-read)
 import prim/sys/io/linux as linux
 
@@ -96,5 +97,6 @@ size-and-map fd = do
 map-file: Path -> [IO] Result ArrowError Buf
 map-file path = do
   let name = c-path path
-  fd <- linux/openat at-fdcwd (bytes-data name) (bit-or-i64 o-rdonly o-cloexec) 0
+  -- `with-alive`: the kernel reads `name` by its address, which alone keeps nothing alive.
+  fd <- with-alive name (linux/openat at-fdcwd (bytes-data name) (bit-or-i64 o-rdonly o-cloexec) 0)
   if is-errno fd then Err (OsError "open" (wrapping-sub-i64 0 fd)) else size-and-map fd

@@ -384,15 +384,30 @@ is-union t = case t of
   TUnion _ _ _ -> True
   _ -> False
 
--- | The body's buffers as views, in order, each at its spec's offset and length.
-slice-buffers: Buf -> List (I64, I64) -> List Buf -> Result ArrowError (List Buf)
-slice-buffers body specs acc = case specs of
+-- | The body's buffers as views, in order, each at its spec's offset and length. `left` is what
+-- the buffers may still hold: together no more than the body, since the format lays them end
+-- to end. Buffers that name the same bytes again and again would otherwise make a small file
+-- ask for any amount of memory wherever they are copied.
+slice-buffers: Buf -> I64 -> List (I64, I64) -> List Buf -> Result ArrowError (List Buf)
+slice-buffers body left specs acc = case specs of
   Nil -> Ok (reverse acc)
   Cons one-spec rest ->
     if not (aligned8 (pair-one one-spec)) then Err (Malformed "buffer offset not a multiple of 8")
       else case buf-slice body (pair-one one-spec) (pair-two one-spec) of
         Err e -> Err e
-        Ok bytes -> slice-buffers body rest (Cons bytes acc)
+        Ok bytes ->
+          if left < buf-len bytes then Err (Malformed "buffers hold more than their body")
+            else slice-buffers body (wrapping-sub-i64 left (buf-len bytes)) rest (Cons bytes acc)
+
+-- | The blocks' bodies hold no more than the file: a block listed twice is refused, for the
+-- same reason.
+blocks-within: Buf -> FbTable -> Nat -> I64 -> I64 -> Result ArrowError I64
+blocks-within file blocks k i left =
+  if k == 0 then Ok left
+    else
+      let body-len = vec-i64 blocks 24 i 16 in
+      if body-len < 0 || left < body-len then Err (Malformed "blocks hold more than the file")
+        else blocks-within file blocks (k - 1) (wrapping-add-i64 i 1) (wrapping-sub-i64 left body-len)
 
 -- | The next `k` buffers; also returns the buffers left.
 take-bufs: Nat -> List Buf -> List Buf -> Result ArrowError (List Buf, List Buf)
@@ -683,7 +698,7 @@ read-body version rb body = do
                Some c -> codec-of c)
   let buffer-vec = fb-vector rb 2
   let specs = each-of buffer-vec (read-pair buffer-vec)
-  bufs <-? slice-buffers body specs Nil
+  bufs <-? slice-buffers body (buf-len body) specs Nil
   Ok (Body { bversion = version, btable = rb, bcodec = codec, bbufs = bufs })
 
 -- | A record batch's length and one array per field, from a body whose
@@ -756,8 +771,10 @@ ipc-scan file = do
   schema <-? read-schema st
   let (fields, metadata, big) = schema
   let dict-blocks = fb-vector root 2
-  dicts <-? read-n (to-nat (vec-count dict-blocks)) 0 (scan-dictionary file dict-blocks) Nil
   let blocks = fb-vector root 3
+  left <-? blocks-within file dict-blocks (to-nat (vec-count dict-blocks)) 0 n
+  within <-? blocks-within file blocks (to-nat (vec-count blocks)) 0 left
+  dicts <-? read-n (to-nat (vec-count dict-blocks)) 0 (scan-dictionary file dict-blocks) Nil
   batches <-? read-n (to-nat (vec-count blocks)) 0 (scan-batch file blocks) Nil
   Ok (Scan { sfields = fields, smeta = metadata, sbig = big, sdicts = dicts, sbatches = batches })
 
@@ -1152,33 +1169,37 @@ message tag header body-len =
 -- | A body being laid out: its pieces, one Buffer struct per buffer, and its length.
 data Laid = { parts: List Bytes, specs: List Bytes, total: I64 }
 
--- | Place buffers from offset `at`, each padded to a multiple of 8 bytes.
-lay-buffers: List Bytes -> I64 -> Laid
-lay-buffers bufs at = case bufs of
-  Nil -> Laid { parts = Nil, specs = Nil, total = at }
+-- What follows walks lists as long as a file's fields, buffers, chunks or batches, which the
+-- file chooses. Each walk is a loop with an accumulator, or puts its next element in a `Cons`
+-- directly, so none takes a stack frame an element: a library runs on its caller's stack.
+
+-- | Place buffers from offset `at`, each padded to a multiple of 8 bytes; `parts` and `specs`
+-- are those placed so far, last first.
+lay-buffers: List Bytes -> I64 -> List Bytes -> List Bytes -> Laid
+lay-buffers bufs at parts specs = case bufs of
+  Nil -> Laid { parts = reverse parts, specs = reverse specs, total = at }
   Cons b rest ->
     let len = bytes/len-i64 b in
     let pad = bit-and-i64 (wrapping-sub-i64 0 len) 7 in
-    let laid = lay-buffers rest (wrapping-add-i64 at (wrapping-add-i64 len pad)) in
-    Laid { parts = Cons b (Cons (zeros pad) laid.parts),
-           specs = Cons (build/concat [le64 at, le64 len]) laid.specs, total = laid.total }
+    lay-buffers rest (wrapping-add-i64 at (wrapping-add-i64 len pad))
+      (Cons (zeros pad) (Cons b parts)) (Cons (build/concat [le64 at, le64 len]) specs)
 
 -- | Every array of a body in IPC order: each column, then its children,
 -- depth first. A dictionary-encoded array has no children here; its
 -- dictionary is written in its own messages.
 flat-arrays: List ArrowArray -> List ArrowArray
-flat-arrays arrays = case arrays of
-  Nil -> Nil
-  Cons a rest -> Cons a (append (flat-kids a.children) (flat-arrays rest))
+flat-arrays arrays = reverse (list/foldl (\acc a -> flat-kids a.children (Cons a acc)) Nil arrays)
 
--- Descends `a.children` itself, which the termination checker follows.
-flat-kids: Arrays -> List ArrowArray
-flat-kids xs = case xs of
-  ArraysEnd -> Nil
-  ArraysCons a rest -> Cons a (append (flat-kids a.children) (flat-kids rest))
+-- The arrays of `xs` and below, put before `acc` last first. It recurses only as deep as the
+-- type nests. Descends `a.children` itself, which the termination checker follows.
+flat-kids: Arrays -> List ArrowArray -> List ArrowArray
+flat-kids xs acc = case xs of
+  ArraysEnd -> acc
+  ArraysCons a rest -> flat-kids rest (flat-kids a.children (Cons a acc))
 
 all-buffers: List ArrowArray -> List Bytes
-all-buffers arrays = foldr (\a acc -> append (map buf-bytes (array-buffers a)) acc) Nil (flat-arrays arrays)
+all-buffers arrays =
+  reverse (list/foldl (\acc a -> list/foldl (\bs b -> Cons (buf-bytes b) bs) acc (array-buffers a)) Nil (flat-arrays arrays))
 
 -- | One entry per view-typed array: how many data buffers it has.
 variadic-counts: List ArrowArray -> List I64
@@ -1226,7 +1247,7 @@ write-msgs: List Msg -> I64 -> List Bytes -> List Bytes -> Written
 write-msgs msgs pos pieces blocks = case msgs of
   Nil -> Written { pieces = reverse pieces, blocks = reverse blocks, pos = pos }
   Cons m rest ->
-    let laid = lay-buffers (all-buffers (msg-arrays m)) 0 in
+    let laid = lay-buffers (all-buffers (msg-arrays m)) 0 Nil Nil in
     let (tag, header) = msg-header m laid.specs in
     let metadata = message tag header laid.total in
     let block = build/concat [le64 pos, le32 (bytes/len-i64 metadata), zeros 4, le64 laid.total] in
@@ -1279,9 +1300,10 @@ dict-msgs: Table -> List Msg
 dict-msgs t =
   let later-first = reverse t.batches in
   let chunks-of = \did -> find-map (\b -> find-dict did t.schema b.columns) later-first in
-  foldr (\did acc -> case chunks-of did of
-           None -> acc
-           Some cs -> append (chunk-msgs did cs True) acc) Nil (unique-ids (dict-fields t.schema) Nil)
+  reverse (list/foldl (\acc did -> case chunks-of did of
+                         None -> acc
+                         Some cs -> list/foldl (\ms m -> Cons m ms) acc (chunk-msgs did cs True)) Nil
+            (unique-ids (dict-fields t.schema) Nil))
 
 chunk-msgs: I64 -> List ArrowArray -> Bool -> List Msg
 chunk-msgs did cs first = case cs of

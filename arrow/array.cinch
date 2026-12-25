@@ -623,36 +623,40 @@ plain-field f = Field { name = f.name, nullable = f.nullable, atype = f.atype, d
 -- field's after those within its values, so a dictionary comes after any it
 -- depends on.
 dict-fields: List Field -> List (I64, Field)
-dict-fields fs = case fs of
-  Nil -> Nil
-  Cons f rest -> append (field-dicts f) (dict-fields rest)
+dict-fields fs = reverse (list-dicts fs Nil)
+
+list-dicts: List Field -> List (I64, Field) -> List (I64, Field)
+list-dicts fs acc = case fs of
+  Nil -> acc
+  Cons f rest -> list-dicts rest (field-dicts f acc)
 
 -- The walk descends `Field`, `ArrowType` and `Fields` themselves, never a list
--- made from them, which is what the termination checker follows.
-field-dicts: Field -> List (I64, Field)
-field-dicts f =
-  let inner = type-dicts f.atype in
+-- made from them, which is what the termination checker follows. What it finds goes in front of
+-- `acc`, so it recurses as deep as a type's nesting and not once a column.
+field-dicts: Field -> List (I64, Field) -> List (I64, Field)
+field-dicts f acc =
+  let inner = type-dicts f.atype acc in
   case f.dict of
-    Some d -> append inner (Cons (d.dict-id, plain-field f) Nil)
+    Some d -> Cons (d.dict-id, plain-field f) inner
     None -> inner
 
-type-dicts: ArrowType -> List (I64, Field)
-type-dicts t = case t of
-  TList g -> field-dicts g
-  TLargeList g -> field-dicts g
-  TListView g -> field-dicts g
-  TLargeListView g -> field-dicts g
-  TFixedList g _ -> field-dicts g
-  TMap g _ -> field-dicts g
-  TStruct fs -> fields-dicts fs
-  TUnion _ _ fs -> fields-dicts fs
-  TRunEnd r v -> append (field-dicts r) (field-dicts v)
-  _ -> Nil
+type-dicts: ArrowType -> List (I64, Field) -> List (I64, Field)
+type-dicts t acc = case t of
+  TList g -> field-dicts g acc
+  TLargeList g -> field-dicts g acc
+  TListView g -> field-dicts g acc
+  TLargeListView g -> field-dicts g acc
+  TFixedList g _ -> field-dicts g acc
+  TMap g _ -> field-dicts g acc
+  TStruct fs -> fields-dicts fs acc
+  TUnion _ _ fs -> fields-dicts fs acc
+  TRunEnd r v -> field-dicts v (field-dicts r acc)
+  _ -> acc
 
-fields-dicts: Fields -> List (I64, Field)
-fields-dicts fs = case fs of
-  FieldsEnd -> Nil
-  FieldsCons f rest -> append (field-dicts f) (fields-dicts rest)
+fields-dicts: Fields -> List (I64, Field) -> List (I64, Field)
+fields-dicts fs acc = case fs of
+  FieldsEnd -> acc
+  FieldsCons f rest -> fields-dicts rest (field-dicts f acc)
 
 -- | Each dictionary read so far: its id and its chunks in order.
 data Dicts = { known: List (I64, List ArrowArray) }
@@ -680,7 +684,7 @@ attach ds f a = case f.dict of
   Some d -> case id-lookup d.dict-id ds.known of
     None -> Err (Malformed (string/concat "no dictionary with id " (i64-text d.dict-id)))
     Some chunks -> do
-      ok <-? check-indices a (foldr (\c n -> wrapping-add-i64 c.len n) 0 chunks)
+      ok <-? check-indices a (list/foldl (\n c -> wrapping-add-i64 c.len n) 0 chunks)
       Ok (with-dict a (DictChunks (arrays-of chunks)))
   None -> case child-fields f.atype of
     Nil -> Ok a
@@ -802,7 +806,7 @@ table-column t batch col = case nth batch t.batches of
   Some b -> nth col b.columns
 
 table-rows: Table -> I64
-table-rows t = foldr (\b acc -> wrapping-add-i64 b.rows acc) 0 t.batches
+table-rows t = list/foldl (\acc b -> wrapping-add-i64 b.rows acc) 0 t.batches
 
 -- | Add slots i, i+1, ... (k of them) to `acc`, counting a null as zero.
 sum-ints: ArrowArray -> Nat -> I64 -> I64 -> I64
@@ -875,4 +879,4 @@ column-sum-reader t col = sum-batches (\a -> with-int-array a (\r -> case r of
 
 sum-batches: (ArrowArray -> I64) -> Table -> Nat -> I64
 sum-batches f t col =
-  foldr (\b acc -> wrapping-add-i64 acc (option/from 0 (option/map f (nth col b.columns)))) 0 t.batches
+  list/foldl (\acc b -> wrapping-add-i64 acc (option/from 0 (option/map f (nth col b.columns)))) 0 t.batches
