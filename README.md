@@ -23,25 +23,27 @@ counter a termination proof needs. How the library is made, and why, is
 Not done or not covered: compressed bodies need the codecs of `codecs/`, which are Rust; tensors, sparse
 tensors and Arrow's C data interface are not read or written. The proofs are about termination
 and staying inside a buffer, not that the values read are the right ones, which the gold files
-test. The Python and Rust packages ([docs/package-readme.md](docs/package-readme.md)) build
-(2026-12-25), but nobody has installed or tested them yet.
+test. The Python and Rust packages ([docs/package-readme.md](docs/package-readme.md)) are built,
+installed and called: 41 calls each from Rust and from Python give the expected answers, with no memory
+leaked (2026-12-25). They are not published.
 
 ## Known faults
 
-**Read a file you did not make with `ipc-read-valid`** (`arrow/validate.cinch`), not with `ipc-read`. The
-plain reader leaves two things unchecked, and the first gives wrong data without an error.
+**`ipc-read-skip-validation` can give wrong data without an error.** `ipc-read` and `ipc-read-buf` check
+every value. This one, for files you trust, leaves two things unchecked, and so does
+`ipc-read-buf-compressed-with` when it is given a check that accepts everything:
 
-- **A null can read as a value.** `ipc-read` does not compare a column's stated count of nulls with its
+- **A null can read as a value.** It does not compare a column's stated count of nulls with its
   validity bits. When a file states 0, the bits are never looked at, and a slot they mark as null
   comes back as whatever its bytes hold.
-- **Bad text is found when it is read, not when the file is opened.** `ipc-read` checks a file's
+- **Bad text is found when it is read, not when the file is opened.** It checks a file's
   lengths, offsets and indexes, but not that its text is UTF-8. `arr-utf8` gives `Err BadUtf8` for
   such a string.
 
 ## Checking every value
 
-`ipc-read-valid` reads a file and refuses it unless every array's values keep Arrow's rules;
-`validate-array` checks one array. The rules are those of Arrow C++'s full validation:
+`ipc-read`, and `ipc-read-buf` for a file in memory or mapped, refuse a file unless every array's values
+keep Arrow's rules, and so do the readers of compressed files. `validate-array` checks one array. The rules are those of Arrow C++'s full validation:
 
 - the stated count of nulls is the number of nulls, and text is UTF-8;
 - a Date64 is a whole number of days, a time lies within its day, and a decimal fits its precision;
@@ -53,8 +55,11 @@ fault above; this check refuses it. C++ also accepts the lowest integer of a dec
 precision, which has more digits than the precision allows; this check refuses it. A field declared
 without nulls that holds one is not refused, as in C++.
 
-The check reads every value once, so opening a file takes time in proportion to its size, where `ipc-read`
-looks only at lengths, offsets and indexes. It is tested, not proved.
+The check reads every value once, so opening a file takes time in proportion to its size.
+`ipc-read-skip-validation` looks only at lengths, offsets and indexes. That the check finds every breach is tested, not proved.
+
+**Before 2026-12-25 `ipc-read` did not make this check**, and `ipc-read-valid` did. A program that called
+`ipc-read-valid` now calls `ipc-read-buf`.
 
 ## Large and hostile files
 
@@ -270,8 +275,8 @@ Each round is a faint dot and each median a large one with its 95% interval; the
 Every difference is significant at p < 0.05 (Wilcoxon's signed-rank test on the paired ratios, and the 95% interval lies beyond 1 by more than 5%, the spread between separate runs).
 <!-- portbench:end -->
 
-**The libraries do not check the same things in this comparison.** cinch-arrow opens the file with
-`ipc-read-buf`, which checks lengths and offsets but does not count the nulls. arrow-rs 60.2.0 counts
+**The libraries do not check the same things in this comparison.** cinch-arrow opened the file with
+what is now `ipc-read-skip-validation`, which checks lengths and offsets but does not count the nulls. arrow-rs 60.2.0 counts
 them by default, once per column and batch, and would check text too if the file held any
 (`ArrayDataBuilder::build` calls `validate_data`; only an `unsafe` setting turns it off). pyarrow's reader
 was called without its `validate(full=True)`. So part of the lead over arrow-rs is work cinch-arrow does
@@ -713,8 +718,8 @@ Cinch generally, and every port adds to them. The items this port met and cites:
 | `arrow/mapped.cinch` | `map-file`: a file mapped read-only and private, through Linux syscalls, as a `Buf` that owns the mapping |
 | `arrow/array.cinch` | Types, each type's buffer layout, arrays, value accessors, dictionaries, builders, a column sum through `buf-sum-ints`, a kernel in `arrow/buf` that checks each buffer once and reads validity a byte at a time |
 | `arrow/endian.cinch` | `to-little`: an array read from a big-endian file rewritten little-endian, buffer by buffer according to its role |
-| `arrow/ipc.cinch` | `ipc-read-buf: Buf -> Result ArrowError Table` (`ipc-scan-any`, a file's `ipc-scan` or a stream's `ipc-scan-stream`, then `ipc-assemble`), `ipc-read` for `Bytes`, and `ipc-write: Table -> Bytes` |
-| `arrow/validate.cinch` | `ipc-read-valid`, the reader that checks every value ([Checking every value](#checking-every-value)), and `validate-array` for one array |
+| `arrow/ipc.cinch` | `ipc-read-buf: Buf -> Result ArrowError Table` (`ipc-scan-any`, a file's `ipc-scan` or a stream's `ipc-scan-stream`, then `ipc-assemble-with` the check of `arrow/validate`), `ipc-read` for `Bytes`, `ipc-read-skip-validation` without the check ([Known faults](#known-faults)), and `ipc-write: Table -> Bytes` |
+| `arrow/validate.cinch` | `validate-array`, the check of an array's values that the readers make ([Checking every value](#checking-every-value)) |
 | `arrow/compress.cinch` | `ipc-read-buf-compressed`: a scan's LZ4 and Zstandard buffers decoded through the codecs library, the one module with foreign code. One file may decode to 1 GiB (`default-max-out`); past that it is refused with `TooLarge` before the memory is taken. `ipc-read-buf-compressed-within` takes a limit of the caller's |
 | `codecs/` | The codecs library, Rust: one C-ABI function, `cinch_arrow_decompress`, over lz4_flex and ruzstd |
 | `arrow/integration.cinch` | Arrow's JSON integration format read into a `Table`, and `table-diff`, the comparison Arrow's validators make |

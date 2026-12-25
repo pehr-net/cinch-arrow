@@ -119,13 +119,14 @@
    "false": "proofs/false/effects-foreign"
   },
   "parser/bounds": {
-   "claim": "every byte the IPC reader loads, from a file in memory or mapped, is in bounds: arrow/ipc, metadata, array's slot accessors and endian read through arrow/buf's rd-* and buf-bytes, whose loads each carry their bound in the slice as a precondition the guard at the site discharges, as does a slice of a slice, and through cinch-flatbuffers' reads, checked in the same build. Trusted, not proved: that a mapping holds the bytes the kernel reported at the address it gave (arrow/view's view-mapped, which is [IO], so no pure function can call it, and which in this library arrow/mapped alone calls; a file cut short while mapped included), and the three unsafe loads behind mapped-u8, mapped-le32 and mapped-le64. By reading, not proved: that the length a load's bound is proved against belongs to the address or bytes it loads from; every caller takes both from one slice. Tested, not proved: nothing outside arrow/view can build a View, a mapped slice, widen one or take one apart, because its constructor is not exported and the compiler refuses the name (the step hidden). Inside its 150 lines, by reading, view-mapped makes one and view-cut cuts one, its range proved inside the slice it cuts. Outside the claim: the column kernels and slot views (with-*-slots, buf-sum-*), which load mapped memory by address after one range check and answer to kernel/bounds, and arrow/compress's codecs, which are Rust. Checked with cinch-flatbuffers 0.1.2",
+   "claim": "every byte the IPC reader loads, from a file in memory or mapped, is in bounds: arrow/ipc, metadata, validate, array's slot accessors and endian read through arrow/buf's rd-* and buf-bytes, whose loads each carry their bound in the slice as a precondition the guard at the site discharges, as does a slice of a slice, and through cinch-flatbuffers' reads, checked in the same build. Trusted, not proved: that a mapping holds the bytes the kernel reported at the address it gave (arrow/view's view-mapped, which is [IO], so no pure function can call it, and which in this library arrow/mapped alone calls; a file cut short while mapped included), and the three unsafe loads behind mapped-u8, mapped-le32 and mapped-le64. By reading, not proved: that the length a load's bound is proved against belongs to the address or bytes it loads from; every caller takes both from one slice. Tested, not proved: nothing outside arrow/view can build a View, a mapped slice, widen one or take one apart, because its constructor is not exported and the compiler refuses the name (the step hidden). Inside its 150 lines, by reading, view-mapped makes one and view-cut cuts one, its range proved inside the slice it cuts. Outside the claim: the column kernels and slot views (with-*-slots, buf-sum-*), which load mapped memory by address after one range check and answer to kernel/bounds, and arrow/compress's codecs, which are Rust. Checked with cinch-flatbuffers 0.1.2",
    "status": "partial",
    "tested": "that inside arrow/view only view-mapped and view-cut make a View, and that only arrow/mapped calls view-mapped: review; that no other module can make one: the step `hidden`, whose programs name the constructor or call view-mapped from a pure function and are refused; and main.cinch's round trip through a mapped file",
    "check": "proofs/read-check.cinch",
    "proved": [
     "arrow/ipc.cinch",
     "arrow/metadata.cinch",
+    "arrow/validate.cinch",
     "arrow/array.cinch",
     "arrow/endian.cinch",
     "arrow/mapped.cinch",
@@ -135,13 +136,14 @@
    "false": "proofs/false/read-bounds"
   },
   "parser/no-fault": {
-   "claim": "no trap is reachable from any input in the IPC reader (arrow/ipc, metadata, array, endian, mapped, buf and view): every nat/from-i64 carries its 0 <= x evidence, every Nat subtraction its bound, nothing divides, and every other machine operation is a total wrapping or checked form. Outside the claim: running out of memory or stack; arrow/compress, whose codecs are Rust and which allocates the length a compressed buffer states, up to 65,536 times the bytes stored; a mapped file cut short while it is read, and the column kernels and slot views' loads, as in parser/bounds. Checked with cinch-flatbuffers 0.1.2",
+   "claim": "no trap is reachable from any input in the IPC reader (arrow/ipc, metadata, validate, array, endian, mapped, buf and view): every nat/from-i64 carries its 0 <= x evidence, every Nat subtraction its bound, the one remainder (arrow/validate, whole days) is the checked form, and every other machine operation is a total wrapping or checked form. Outside the claim: running out of memory or stack; arrow/compress, whose codecs are Rust and which allocates the length a compressed buffer states, up to 65,536 times the bytes stored; a mapped file cut short while it is read, and the column kernels and slot views' loads, as in parser/bounds. Checked with cinch-flatbuffers 0.1.2",
    "status": "partial",
    "tested": "that a load from a mapping cannot fault, which rests on the mapping's address and size as in parser/bounds",
    "check": "proofs/read-check.cinch",
    "proved": [
     "arrow/ipc.cinch",
     "arrow/metadata.cinch",
+    "arrow/validate.cinch",
     "arrow/array.cinch",
     "arrow/endian.cinch",
     "arrow/mapped.cinch",
