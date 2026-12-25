@@ -16,7 +16,7 @@ if cinch_arrow.check(data) == 0:          # bytes of an Arrow stream; a file wor
     table = pyarrow.ipc.open_stream(data).read_all()
 
 fixed = cinch_arrow.to_ipc_file(data)     # the same table as a little-endian file, bytes
-total = cinch_arrow.sum(data)             # every integer column added up
+total = cinch_arrow.sum(data)             # every integer column added up, dates and times included
 ```
 
 ## Rust
@@ -40,9 +40,10 @@ Each takes bytes, opens no file and keeps nothing between calls.
 - **`to_ipc_file`** reads a file or a stream, of either byte order and from metadata version 4
   on, and gives the same table as a little-endian file of version 5. Input it refuses raises
   `cinch_arrow.CinchError` in Python and gives `Err` in Rust, each with the same `code`.
-- **`sum`** adds up every integer column, nulls as zero, in wrapping 64-bit arithmetic. On any
-  failure it gives the most negative 64-bit integer, which a sum can also be: call `check` first
-  to tell them apart.
+- **`sum`** adds up every column stored as one integer a row, nulls as zero, in wrapping 64-bit
+  arithmetic: integers, and also dates, times, timestamps, durations and year-month intervals,
+  whose integers count units. On any failure it gives the most negative 64-bit integer, which a
+  sum can also be: call `check` first to tell them apart.
 
 ## Codes
 

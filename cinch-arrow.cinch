@@ -9,7 +9,8 @@
 --   true, before a reader that trusts them opens it.
 -- - `to-ipc-file`: a file or a stream, of either byte order, as the little-endian file every
 --   Arrow library reads.
--- - `sum`: every integer column added up, nulls as zero.
+-- - `sum`: every column stored as one integer a row added up, nulls as zero: integers, and dates,
+--   times, timestamps, durations and year-month intervals, whose integers count units.
 --
 -- A table's columns do not cross: a caller reads them with its own Arrow library, from the
 -- bytes `check` passed or `to-ipc-file` gave.
@@ -63,8 +64,8 @@ to-ipc-file input len out cap = case ipc-read-valid (buf-of (lent-bytes input le
 failed: I64
 failed = wrapping-sub-i64 (wrapping-sub-i64 0 9223372036854775807) 1
 
--- | The sum of every integer column of the Arrow file or stream in the `len` bytes at `input`,
--- in wrapping 64-bit arithmetic, nulls as zero. Its failure is a number a sum can also be, so a
+-- | The sum of every column stored as one integer a row (the head lists them) of the Arrow file or
+-- stream in the `len` bytes at `input`, in wrapping 64-bit arithmetic, nulls as zero. Its failure is a number a sum can also be, so a
 -- caller who must tell them apart calls `check` first.
 sum: RawPtr U8 -> I64 -> I64
 sum input len = case ipc-read-valid (buf-of (lent-bytes input len)) of

@@ -17,6 +17,9 @@
   {"name": "check/map-key-null", "export": "check", "args": [{"file": "map-key-null.bin"}], "returns": 3},
   {"name": "check/zstd", "export": "check", "args": [{"file": "zstd.bin"}], "returns": 4},
   {"name": "check/empty", "export": "check", "args": [{"hex": ""}], "returns": 1},
+  {"name": "check/long-rows", "export": "check", "args": [{"file": "long-rows.bin"}], "returns": 0},
+  {"name": "check/long-batches", "export": "check", "args": [{"file": "long-batches.bin"}], "returns": 0},
+  {"name": "check/long-columns", "export": "check", "args": [{"file": "long-columns.bin"}], "returns": 0},
   {"name": "to-ipc-file/stream-cut", "export": "to_ipc_file", "args": [{"file": "stream-cut.bin"}], "error": 1},
   {"name": "to-ipc-file/file-cut", "export": "to_ipc_file", "args": [{"file": "file-cut.bin"}], "error": 2},
   {"name": "to-ipc-file/rows-differ", "export": "to_ipc_file", "args": [{"file": "rows-differ.bin"}], "error": 3},
@@ -27,11 +30,17 @@
   {"name": "to-ipc-file/text-not-utf8", "export": "to_ipc_file", "args": [{"file": "text-not-utf8.bin"}], "error": 3},
   {"name": "to-ipc-file/map-key-null", "export": "to_ipc_file", "args": [{"file": "map-key-null.bin"}], "error": 3},
   {"name": "to-ipc-file/zstd", "export": "to_ipc_file", "args": [{"file": "zstd.bin"}], "error": 4},
+  {"name": "to-ipc-file/long-rows", "export": "to_ipc_file", "args": [{"file": "long-rows.bin"}], "output_len": 923146, "output_sha256": "6765b9a9546b725421ee7b8a19379996c275ff36c735d056538ef2bca2e2b41c"},
+  {"name": "to-ipc-file/long-batches", "export": "to_ipc_file", "args": [{"file": "long-batches.bin"}], "output_len": 528298, "output_sha256": "8465f17d389032aa301049db28c0f80d5b15d96d3bab50ea9109bd62aea246d9"},
+  {"name": "to-ipc-file/long-columns", "export": "to_ipc_file", "args": [{"file": "long-columns.bin"}], "output_len": 632322, "output_sha256": "b83e84d1bbaa3131081d4ad318aa227997fed0b8ff6dde327f559c284c0d80c1"},
   {"name": "sum/file", "export": "sum", "args": [{"file": "file.bin"}], "returns": 93},
   {"name": "sum/big-endian", "export": "sum", "args": [{"file": "big-endian.bin"}], "returns": 0},
   {"name": "sum/null-count-false", "export": "sum", "args": [{"file": "null-count-false.bin"}], "returns": -9223372036854775808},
   {"name": "sum/text-not-utf8", "export": "sum", "args": [{"file": "text-not-utf8.bin"}], "returns": -9223372036854775808},
   {"name": "sum/map-key-null", "export": "sum", "args": [{"file": "map-key-null.bin"}], "returns": -9223372036854775808},
-  {"name": "sum/file-cut", "export": "sum", "args": [{"file": "file-cut.bin"}], "returns": -9223372036854775808}
+  {"name": "sum/file-cut", "export": "sum", "args": [{"file": "file-cut.bin"}], "returns": -9223372036854775808},
+  {"name": "sum/long-rows", "export": "sum", "args": [{"file": "long-rows.bin"}], "returns": -6522},
+  {"name": "sum/long-batches", "export": "sum", "args": [{"file": "long-batches.bin"}], "returns": 148500},
+  {"name": "sum/long-columns", "export": "sum", "args": [{"file": "long-columns.bin"}], "returns": 198000}
  ]
 }
