@@ -28,7 +28,7 @@ gives each, with the change to Cinch or its docs that would have saved it.
 
 ## Known faults
 
-Found on 2026-12-25 and not repaired yet. The first two give wrong data without an error, so do
+Found on 2026-12-25 and not repaired yet. The first three give wrong data without an error, so do
 not use this library on files you did not make.
 
 - **A bad value reads as a null.** Opening a file checks its lengths, offsets and indexes, but
@@ -40,6 +40,8 @@ not use this library on files you did not make.
 - **A null can read as a value.** A column's stated count of nulls is not compared with its
   validity bits. When a file states 0, the bits are never looked at, and a slot they mark as null
   comes back as whatever its bytes hold.
+- **A sum of 0 can mean there was no sum.** `column-sum` counts a column that is not of integers,
+  or cannot be read, as 0. Test the column's type first.
 - **A small file can use up the memory.** Buffers that all name the same bytes, or a footer that
   lists one batch many times, are each copied where the file is byte-swapped or written again.
   The process ends when memory runs out.
