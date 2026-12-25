@@ -1,5 +1,6 @@
 -- | A forged slice of mapped memory: the constructor reached through the module's name.
 -- refused: unknown constructor view/Mapped: not exported into this scope
+-- allowed by: arrow/view.cinch s/^export View, /export View (..), /
 import arrow/view as view
 import data/core
 

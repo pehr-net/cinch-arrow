@@ -1,5 +1,6 @@
 -- | A forged slice of mapped memory: a mapping stated by a pure function, as every reader is.
 -- refused: performed effects exceed the declared row
+-- allowed by: proofs/hidden/pure.cinch s/^forged: I64 -> View$/forged: I64 -> [IO] View/
 import arrow/view (View, view-mapped)
 import data/core
 

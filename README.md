@@ -152,7 +152,8 @@ Anything refused comes back as `Err (Unsupported ...)`, never as wrong data.
 - **A mapped slice cannot be made up.** `arrow/view` exports the type `View` without its
   constructor, so every slice's address and length come from what the kernel mapped or from
   a cut proved inside another slice, and a read tests only its own position. The programs in
-  `proofs/hidden` try to forge one from outside and are refused (`run.py hidden`).
+  `proofs/hidden` try to forge one from outside: each is refused, and builds once the one rule it breaks is
+  lifted (`run.py hidden`).
 - **The mapping lives as long as its views.** A `View` holds the mapping in a
   `Managed` handle (Cinch's reference-counted finalizer), and every slice, array and
   table read from it shares the handle, as Arrow C++'s buffers hold their parent. The

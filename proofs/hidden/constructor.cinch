@@ -1,6 +1,7 @@
 -- | A forged slice of mapped memory: the constructor asked for by name. Refused, as arrow/view
 -- exports `View` without it.
 -- refused: `arrow/view` has no member `Mapped` to import
+-- allowed by: arrow/view.cinch s/^export View, /export View (..), /
 import arrow/view (Mapped, View)
 import data/core
 
