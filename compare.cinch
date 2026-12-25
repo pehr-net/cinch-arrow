@@ -3,16 +3,20 @@
 -- the `compare` step (steps/compare.sh), with cinch-project's `crates` and `pypi` routes and
 -- the crates manifest routes/crates (cinch-bindings' project/README.md, "Routes").
 --
---   compare PATH
+--   compare checked|skip-validation PATH
 --
 -- Each round maps the Arrow IPC file at PATH, reads its table in place and adds
 -- up every integer column, nulls counting as zero, once per library: cinch-arrow
 -- (`column-sum`, the bulk kernel), arrow-rs (its sum kernel) and pyarrow
--- (`pyarrow.compute.sum`). arrow-rs and pyarrow are each reached two ways: by the
--- routes, declared below and called as declared (`arrow-rs`, `pyarrow`), and by
--- the C-ABI shims competitors/ writes by hand, one per call (`arrow-rs-shim`,
--- `pyarrow-shim`), so the routes' cost is measured against them. Each is timed
--- around that one sum by portbench's clocks (competitors/src/clocks.rs): the wall
+-- (`pyarrow.compute.sum`), the last two through the routes, declared below. The first
+-- argument says how much every library checks before it trusts the file:
+--
+-- - `checked`: every value. cinch-arrow reads with `ipc-read-valid`, arrow-rs as it comes, and
+--   pyarrow's table is given to `validate(full=True)`.
+-- - `skip-validation`: lengths and offsets at most. cinch-arrow reads with `ipc-read-buf`,
+--   arrow-rs with `with_skip_validation(true)`, and pyarrow as it comes.
+--
+-- Each call is timed by portbench's clocks (competitors/src/clocks.rs): the wall
 -- clock, the calling thread's CPU time and the whole process's CPU time, so a
 -- library that hands work to other threads shows it. Every library pays its own
 -- mapping and reading and none pays process start-up. CPython starts and imports
@@ -28,8 +32,7 @@ import arrow/array (array-sum, sum-columns)
 import arrow/buf (i64-text)
 import arrow/ipc (ipc-read-buf)
 import arrow/mapped (map-file)
-import data/bytes (bytes-data)
-import data/bytes as bytes
+import arrow/validate (ipc-read-valid)
 import data/core (Cons, Err, Nil, Ok)
 import data/machine as machine
 import data/nat as nat
@@ -46,23 +49,23 @@ foreign import ccall "portbench_process_cpu_ns" process-cpu-ns: [IO] I64
 foreign import ccall "portbench_cpu" cpu-now: [IO] I64
 foreign import ccall "portbench_rounds" rounds-from: I64 -> [IO] I64
 
--- arrow-rs, by the `crates` route: competitors' `arrow_rs_sum(&str)`, as a Rust
--- program calls it.
+-- arrow-rs, by the `crates` route: competitors' functions of a `&str`, as a Rust
+-- program calls them.
 foreign import ccall "cinch_arrow_competitors::arrow_rs_sum" route-arrow-rs-sum: Held -> [IO] I64
+foreign import ccall "cinch_arrow_competitors::arrow_rs_sum_skip_validation" route-arrow-rs-sum-skip: Held -> [IO] I64
 
 -- pyarrow, by the `pypi` route: what a pyarrow user writes, call by call.
 foreign import ccall "py:pyarrow.memory_map" pa-memory-map: Held -> [IO] Held
 foreign import ccall "py:pyarrow.ipc.open_file" pa-open-file: Held -> [IO] Held
 foreign import ccall "py:.read_all" pa-read-all: Held -> [IO] Held
+foreign import ccall "py:.validate(full=)" pa-validate: Held -> I64 -> [IO] Held
 foreign import ccall "py:.num_columns" pa-num-columns: Held -> [IO] I64
 foreign import ccall "py:.column" pa-column: Held -> I64 -> [IO] Held
 foreign import ccall "py:pyarrow.compute.sum" pc-sum: Held -> [IO] Held
 foreign import ccall "py:.as_py" pa-as-py: Held -> [IO] I64
 
--- The same two, by the C-ABI shims competitors/ writes by hand.
+-- Starts CPython and imports pyarrow, so that no round pays for it.
 foreign import ccall "cmp_python_start" python-start: [IO] I64
-foreign import ccall "cmp_arrow_rs_sum" raw-arrow-rs-sum: I64 -> I64 -> [IO] I64
-foreign import ccall "cmp_pyarrow_sum" raw-pyarrow-sum: I64 -> I64 -> [IO] I64
 
 -- | The rounds run unless PORTBENCH_ROUNDS says otherwise: the first warms the page
 -- cache and the libraries' code.
@@ -72,19 +75,28 @@ rounds-default = 21
 say: String -> [IO] Unit
 say s = ioWrite (string/to-bytes (string/concat s "\n"))
 
-cinch-sum: String -> [IO] I64
-cinch-sum path = do
+cinch-sum: Bool -> String -> [IO] I64
+cinch-sum checked path = do
   mapped <- map-file (path/from-string path)
   case mapped of
     Err _ -> failed-i64
-    Ok file -> case ipc-read-buf file of
+    Ok file -> case (if checked then ipc-read-valid file else ipc-read-buf file) of
       Err _ -> failed-i64
       Ok t -> case sum-columns array-sum t of
         Err _ -> failed-i64
         Ok total -> total
 
-arrow-rs-sum: String -> [IO] I64
-arrow-rs-sum path = with-text path (\p -> route-arrow-rs-sum p)
+arrow-rs-sum: Bool -> String -> [IO] I64
+arrow-rs-sum checked path =
+  if checked then with-text path (\p -> route-arrow-rs-sum p) else with-text path (\p -> route-arrow-rs-sum-skip p)
+
+-- | Whether pyarrow's full validation passes a table: it raises when it does not.
+pyarrow-valid: Held -> [IO] Bool
+pyarrow-valid table = do
+  answer <- pa-validate table 1
+  ok <- held-ok answer
+  _ <- release answer
+  ok
 
 -- | Columns 0 .. k-1 of a pyarrow table, each summed by `pyarrow.compute.sum`, a
 -- null sum counting as zero (`as_py` gives None, the failure value).
@@ -100,42 +112,25 @@ pyarrow-columns table k acc =
       _ <- release column
       pyarrow-columns table i (if eq-i64 v failed-i64 then acc else wrapping-add-i64 acc v)
 
-pyarrow-sum: String -> [IO] I64
-pyarrow-sum path = do
+pyarrow-sum: Bool -> String -> [IO] I64
+pyarrow-sum checked path = do
   source <- with-text path (\p -> pa-memory-map p)
   reader <- pa-open-file source
   table <- pa-read-all reader
+  valid <- if checked then pyarrow-valid table else True
   n <- pa-num-columns table
   total <- pyarrow-columns table n 0
   ok <- held-ok table
   _ <- release table
   _ <- release reader
   _ <- release source
-  if ok then total else failed-i64
+  if ok && valid then total else failed-i64
 
--- | A competitor's sum of the file at `path` through its hand-written shim, its
--- bytes passed by address and length; the length is read after the call, so the
--- bytes outlive it. One function per competitor: Stage 3 calls a foreign import
--- only where it is named, with every argument, never as a value passed along.
-arrow-rs-shim-sum: String -> [IO] I64
-arrow-rs-shim-sum path = do
-  let p = string/to-bytes path
-  r <- raw-arrow-rs-sum (bytes-data p) (bytes/len-i64 p)
-  if 0 <= bytes/len-i64 p then r else failed-i64
-
-pyarrow-shim-sum: String -> [IO] I64
-pyarrow-shim-sum path = do
-  let p = string/to-bytes path
-  r <- raw-pyarrow-sum (bytes-data p) (bytes/len-i64 p)
-  if 0 <= bytes/len-i64 p then r else failed-i64
-
-one: String -> String -> [IO] I64
-one name path =
-  if name == "cinch-arrow" then cinch-sum path
-    else if name == "arrow-rs" then arrow-rs-sum path
-    else if name == "pyarrow" then pyarrow-sum path
-    else if name == "arrow-rs-shim" then arrow-rs-shim-sum path
-    else pyarrow-shim-sum path
+one: Bool -> String -> String -> [IO] I64
+one checked name path =
+  if name == "cinch-arrow" then cinch-sum checked path
+    else if name == "arrow-rs" then arrow-rs-sum checked path
+    else pyarrow-sum checked path
 
 -- | `a b`: two words of an output line.
 sp: String -> String -> String
@@ -143,36 +138,40 @@ sp a b = string/concat a (string/concat " " b)
 
 -- | One timed call. The CPU clocks are read outside the wall clock, so their own cost
 -- stays out of the wall time.
-timed: String -> String -> [IO] Unit
-timed name path = do
+timed: Bool -> String -> String -> [IO] Unit
+timed checked name path = do
   c0 <- cpu-now
   p0 <- process-cpu-ns
   h0 <- thread-cpu-ns
   t0 <- now-ns
-  s <- one name path
+  s <- one checked name path
   t1 <- now-ns
   h1 <- thread-cpu-ns
   p1 <- process-cpu-ns
   c1 <- cpu-now
   say (sp name (sp (i64-text (wrapping-sub-i64 t1 t0)) (sp (i64-text (wrapping-sub-i64 h1 h0)) (sp (i64-text (wrapping-sub-i64 p1 p0)) (sp (i64-text c0) (sp (i64-text c1) (i64-text s)))))))
 
-rounds: Nat -> String -> [IO] Int
-rounds k path =
+rounds: Bool -> Nat -> String -> [IO] Int
+rounds checked k path =
   if k == 0 then 0
     else do
-      _ <- timed "cinch-arrow" path
-      _ <- timed "arrow-rs" path
-      _ <- timed "pyarrow" path
-      _ <- timed "arrow-rs-shim" path
-      _ <- timed "pyarrow-shim" path
-      rounds (k - 1) path
+      _ <- timed checked "cinch-arrow" path
+      _ <- timed checked "arrow-rs" path
+      _ <- timed checked "pyarrow" path
+      rounds checked (k - 1) path
+
+run: Bool -> String -> [IO] Int
+run checked path = do
+  started <- python-start
+  k <- rounds-from rounds-default
+  if eq-i64 started 0 then rounds checked (if 0 <= k then nat/from-i64 k else 0) path else 3
 
 main: [IO] Int
 main = do
   words <- process/args
   case words of
-    Ok (Cons path Nil) -> do
-      started <- python-start
-      k <- rounds-from rounds-default
-      if eq-i64 started 0 then rounds (if 0 <= k then nat/from-i64 k else 0) path else 3
+    Ok (Cons how (Cons path Nil)) ->
+      if how == "checked" then run True path
+        else if how == "skip-validation" then run False path
+        else 64
     _ -> 64

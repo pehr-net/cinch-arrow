@@ -1,27 +1,15 @@
-//! The libraries cinch-arrow competes with, called from Cinch through the C ABI.
-//!
-//! Each workload is one C function, implemented once per library, with one contract
-//! that cinch-arrow's own implementation keeps too:
-//!
-//! `*_sum(path, path_len) -> i64`: map the Arrow IPC file whose path is the `path_len`
-//! bytes at `path`, read its record batches in place, and return the sum of every
-//! integer column, null slots counting as zero, in wrapping 64-bit arithmetic. On any
-//! failure, [`FAILED`].
-//!
-//! [`cmp_arrow_rs_sum`] is arrow-rs, [`cmp_pyarrow_sum`] pyarrow through CPython
-//! embedded in the caller's process. These C-ABI functions are written by hand, one per
-//! call; a Cinch program reaches the same libraries without them through cinch-project's
-//! `crates` and `pypi` routes (compare.cinch times both ways), which call
-//! [`arrow_rs_sum`] and pyarrow's own functions as declared. [`cmp_python_start`] starts the interpreter and
-//! imports pyarrow, so a caller can leave that out of what it times; [`cmp_now_ns`] is
-//! the clock every side is timed by. The crate is built with `panic = "abort"`, so
-//! nothing unwinds into the caller.
+//! arrow-rs's side of compare.cinch, called through cinch-project's `crates` route: map the Arrow
+//! IPC file at a path, read its record batches in place, and return the sum of every integer
+//! column, null slots counting as zero, in wrapping 64-bit arithmetic. [`arrow_rs_sum`] reads as
+//! arrow-rs does by default, every value checked; [`arrow_rs_sum_skip_validation`] turns that off.
+//! pyarrow needs nothing here but [`cmp_python_start`], which starts the interpreter and imports
+//! it, so a caller can leave that out of what it times. The crate is built with
+//! `panic = "abort"`, so nothing unwinds into the caller.
 
 // The clocks compare.cinch reads around each call: wall, thread CPU, process CPU.
 pub mod clocks;
 
-use std::ffi::CStr;
-use std::sync::{Arc, OnceLock};
+use std::sync::Arc;
 
 use arrow_array::cast::AsArray;
 use arrow_array::types::{Int8Type, Int16Type, Int32Type, Int64Type, UInt8Type, UInt16Type, UInt32Type, UInt64Type};
@@ -32,12 +20,11 @@ use arrow_ipc::reader::{FileDecoder, read_footer_length};
 use arrow_ipc::root_as_footer;
 use arrow_schema::DataType;
 use pyo3::prelude::*;
-use pyo3::types::PyModule;
 
-/// What a `*_sum` returns when the file cannot be mapped or read.
+/// What a call returns when it cannot do its work.
 pub const FAILED: i64 = i64::MIN;
 
-/// Nanoseconds on the monotonic clock, the one each side is timed by.
+/// Nanoseconds on the monotonic clock: the small Rust function that cinch-bindings' routes/calls.cinch times a call of.
 #[unsafe(no_mangle)]
 pub extern "C" fn cmp_now_ns() -> i64 {
     let mut t = std::mem::MaybeUninit::<libc_timespec>::uninit();
@@ -58,26 +45,18 @@ unsafe extern "C" {
     fn clock_gettime(clock: i32, t: *mut libc_timespec) -> i32;
 }
 
-/// The path a caller passed, or None when it is not a valid UTF-8 path.
-fn path_arg(path: *const u8, len: i64) -> Option<String> {
-    if path.is_null() || len < 0 {
-        return None;
-    }
-    // SAFETY: the caller passes `len` readable bytes at `path`, held for the call.
-    let bytes = unsafe { std::slice::from_raw_parts(path, len as usize) };
-    std::str::from_utf8(bytes).ok().map(str::to_owned)
-}
-
-/// arrow-rs: the file mapped, its batches decoded in place, each column summed.
-#[unsafe(no_mangle)]
-pub extern "C" fn cmp_arrow_rs_sum(path: *const u8, path_len: i64) -> i64 {
-    path_arg(path, path_len).and_then(|p| arrow_rs_sum(&p).ok()).unwrap_or(FAILED)
-}
-
-/// arrow-rs's sum as a Rust program calls it, the contract above with the error kept.
-/// compare.cinch calls it through cinch-project's `crates` route, beside the C-ABI
-/// [`cmp_arrow_rs_sum`] written by hand.
+/// The sum as a Rust program gets it from arrow-rs as it comes: `FileDecoder` checks every value.
 pub fn arrow_rs_sum(path: &str) -> Result<i64, Box<dyn std::error::Error>> {
+    sum_file(path, false)
+}
+
+/// The same with `with_skip_validation(true)`, for a file its reader trusts.
+pub fn arrow_rs_sum_skip_validation(path: &str) -> Result<i64, Box<dyn std::error::Error>> {
+    sum_file(path, true)
+}
+
+/// The file mapped, its batches decoded in place, each column summed.
+fn sum_file(path: &str, skip_validation: bool) -> Result<i64, Box<dyn std::error::Error>> {
     let file = std::fs::File::open(path)?;
     // SAFETY: the file is not written while it is mapped, as for every reader here.
     let mmap = unsafe { memmap2::Mmap::map(&file)? };
@@ -86,7 +65,8 @@ pub fn arrow_rs_sum(path: &str) -> Result<i64, Box<dyn std::error::Error>> {
     let footer_len = read_footer_length(buffer[trailer..].try_into()?)?;
     let footer = root_as_footer(&buffer[trailer - footer_len..trailer]).map_err(|e| e.to_string())?;
     let schema = try_fb_to_schema(footer.schema().ok_or("no schema")?)?;
-    let mut decoder = FileDecoder::new(Arc::new(schema), footer.version());
+    // SAFETY: compare.py wrote the file with pyarrow, and the checked run of the same file passed.
+    let mut decoder = unsafe { FileDecoder::new(Arc::new(schema), footer.version()).with_skip_validation(skip_validation) };
     for block in footer.dictionaries().iter().flatten() {
         let len = block.bodyLength() as usize + block.metaDataLength() as usize;
         decoder.read_dictionary(block, &buffer.slice_with_length(block.offset() as usize, len))?;
@@ -128,41 +108,11 @@ fn column_sum(a: &dyn Array) -> i64 {
     }
 }
 
-/// The Python side: what a pyarrow user writes for the same workload.
-const PYARROW: &CStr = cr#"
-import pyarrow as pa
-import pyarrow.compute as pc
-import pyarrow.ipc as ipc
-
-def sum_file(path):
-    with pa.memory_map(path) as source:
-        table = ipc.open_file(source).read_all()
-        return sum(pc.sum(col).as_py() or 0 for col in table.columns)
-"#;
-
-static PYARROW_MODULE: OnceLock<Option<Py<PyModule>>> = OnceLock::new();
-
-fn pyarrow_module(py: Python<'_>) -> Option<&'static Py<PyModule>> {
-    PYARROW_MODULE
-        .get_or_init(|| PyModule::from_code(py, PYARROW, c"cinch_arrow_pyarrow.py", c"cinch_arrow_pyarrow").ok().map(Bound::unbind))
-        .as_ref()
-}
-
-/// Start CPython and import pyarrow. 0, or [`FAILED`] when pyarrow cannot be imported.
+/// Start CPython and import what compare.cinch calls of pyarrow. 0, or [`FAILED`] when it cannot be imported.
 #[unsafe(no_mangle)]
 pub extern "C" fn cmp_python_start() -> i64 {
-    Python::attach(|py| if pyarrow_module(py).is_some() { 0 } else { FAILED })
-}
-
-/// pyarrow: `pa.memory_map`, `ipc.open_file(...).read_all()`, `pc.sum` per column.
-#[unsafe(no_mangle)]
-pub extern "C" fn cmp_pyarrow_sum(path: *const u8, path_len: i64) -> i64 {
-    let Some(path) = path_arg(path, path_len) else { return FAILED };
     Python::attach(|py| {
-        let module = pyarrow_module(py)?;
-        let sum = module.bind(py).getattr("sum_file").ok()?.call1((path,)).ok()?;
-        // Python's int is exact; the contract wraps, as Cinch's I64 does.
-        sum.extract::<i128>().ok().map(|v| v as i64)
+        let found = ["pyarrow", "pyarrow.compute", "pyarrow.ipc"].iter().all(|m| py.import(*m).is_ok());
+        if found { 0 } else { FAILED }
     })
-    .unwrap_or(FAILED)
 }

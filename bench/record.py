@@ -1,4 +1,4 @@
-# Copied unchanged from portbench/record.py at 502dc52; copy it again rather than edit it here.
+# Copied unchanged from portbench/record.py at b97f3f9; copy it again rather than edit it here.
 """The results record a Cinch port's bench run writes on the VM (portbench/README.md).
 
 Standard library only, since it runs in the VM's build sandbox beside the port's compare.py.
@@ -70,13 +70,33 @@ def git(tree, *args):
 def upstreams(path):
     """The port's upstream pins from its upstream.json (the kit's README, "upstream.json"):
     {name: {"repo", "tag", "commit", "roles"}}, so a record says which upstream it was measured
-    against. {} when the port has no upstream.json."""
+    against; one pinned as an archive has null for repo and commit, and its url and sha256. {} when
+    the port has no upstream.json."""
     try:
         doc = json.loads(Path(path).read_text())
     except FileNotFoundError:
         return {}
-    return {name: {k: u.get(k) for k in ("repo", "tag", "commit", "roles")}
+    return {name: {k: u.get(k) for k in ("repo", "tag", "commit", "roles")} | {k: u[k] for k in ("url", "sha256") if k in u}
             for name, u in doc["upstreams"].items()}
+
+
+def upstream_base(tree, patches):
+    """The upstream commit under `patches` in the compiler's tree: below the commits that carry them,
+    one each and in order, where the tree committed them; its HEAD where it has none, or holds them
+    as uncommitted changes; None where the tree does not bear out the patches it is said to have."""
+    log = (git(tree, "log", "--first-parent", f"-{len(patches) + 1}", "--format=%H%x09%s") or "").splitlines()
+    commits = [line.partition("\t")[::2] for line in log]
+    if not commits:
+        return None
+    def carries(subject, p):
+        return bool(p.get("subject")) and subject.startswith(p["subject"])
+
+    top = commits[:len(patches)][::-1]
+    if len(commits) == len(patches) + 1 and all(carries(s, p) for p, (_, s) in zip(patches, top)):
+        return commits[-1][0]
+    if any(carries(s, p) for p in patches for _, s in commits):
+        return None  # some patches are commits here and some are not
+    return commits[0][0] if git(tree, "diff", "HEAD", "--name-only") else None
 
 
 def compiler(tree, patches_dir=None, name="Cinch Stage 3"):
@@ -94,11 +114,12 @@ def compiler(tree, patches_dir=None, name="Cinch Stage 3"):
             if subject := patch_subject(data):
                 entry["subject"] = subject
             patches.append(entry)
-    diff = git(tree, "diff", "HEAD")
+    base = upstream_base(tree, patches)
+    diff = git(tree, "diff", base or "HEAD")
     return {
         "name": name,
-        "upstream_rev": git(tree, "rev-parse", "HEAD"),
-        "upstream_date": git(tree, "log", "-1", "--format=%cs"),
+        "upstream_rev": base,
+        "upstream_date": git(tree, "log", "-1", "--format=%cs", base) if base else None,
         "patches": patches,
         "tree_diff_sha256": hashlib.sha256(diff.encode()).hexdigest() if diff else None,
     }
@@ -176,6 +197,18 @@ def place(host=None):
     }
 
 
+def scalar_imports(program):
+    """Whether cinch-project gave `program` the standard library's arithmetic at each call site
+    (`--scalar-imports`), from the note it writes beside a program, PROGRAM.build.json; None where
+    there is no note, or the note is another build's."""
+    try:
+        note = json.loads(Path(f"{program}.build.json").read_text())
+        mine = note["sha256"] == hashlib.sha256(Path(program).read_bytes()).hexdigest()
+    except (OSError, ValueError, KeyError, TypeError):
+        return None
+    return note.get("scalar_imports") if mine else None
+
+
 def context(port, machine, executable, compiler_info, build, implementations, warmup_rounds, clock, notes="",
             port_commit=None, sources=None, upstreams=None, host=None, subject=None, cases=None):
     """The record's `context`: Google Benchmark's keys first, then ours (portbench/README.md).
@@ -183,6 +216,7 @@ def context(port, machine, executable, compiler_info, build, implementations, wa
     appended when the shipped tree held uncommitted changes. `sources` maps each other
     repository the build read (the bindings, the patch series) to its commit, read the same way.
     `upstreams` is the port's pins, as `upstreams(path)` reads them from its upstream.json.
+    `build` gains `scalar_imports`, read from beside `executable`, a path the program is still at.
     `subject` says what the bench measures, in words a reader without the port's README follows
     ("verify and read an Arrow file footer"), and `cases` maps each case's name to a line saying
     what it times ("sum of 1 M int64 values"); a report's titles and rows are made from them.
@@ -215,13 +249,14 @@ def context(port, machine, executable, compiler_info, build, implementations, wa
         "kernel": platform.release(),
         "python": platform.python_version(),
         "compiler": compiler_info,
-        "build": build,
+        "build": {**build, "scalar_imports": scalar_imports(executable)},
         "implementations": implementations,
         "warmup_rounds": warmup_rounds,
         "clock": clock,
         "notes": notes,
         "subject": subject,
         "cases": cases or {},
+        "checks": checks(),
         "place": place(host if host is not None else os.environ.get("PORT_HOST")),
         "stat_start": stat(),
         "own_start": _own(),
@@ -231,6 +266,31 @@ def context(port, machine, executable, compiler_info, build, implementations, wa
 # A sample's fields, by name. A tuple sample gives the first five in this order, optionally
 # followed by cpu_time, process_cpu_time and cpus; a dict sample names any of them.
 SAMPLE = ("case", "implementation", "round", "ns", "answer", "cpu_time", "process_cpu_time", "cpus", "launch")
+
+
+def checks(path=None):
+    """What each implementation checks of the input it is given, from the port's bench/checks.json, beside this file
+    (README.md, "What each side checks"): {CASE: {implementation: {"checks": [what it checks], "read": where in its
+    source that was read, and at which version}}}. CASE is a case's name, a prefix of names ending in `/`, or `*`.
+    {} when the port has none."""
+    path = Path(path) if path else Path(__file__).with_name("checks.json")
+    return stated(json.loads(path.read_text())) if path.is_file() else {}
+
+
+def stated(table):
+    """`table`, a checks.json as read, or a ValueError saying what is wrong with it."""
+    for case, impls in table.items():
+        for impl, said in impls.items():
+            if (not isinstance(said, dict) or set(said) != {"checks", "read"} or not isinstance(said["checks"], list)
+                    or not all(isinstance(c, str) and c for c in said["checks"]) or not isinstance(said["read"], str) or not said["read"]):
+                raise ValueError(f'checks.json, {case}/{impl}: {{"checks": [what it checks], "read": where in its source, and at which version}}')
+    return table
+
+
+def checks_of(table, case):
+    """{implementation: its row} of `case` in a checks table: its own name's, else its longest prefix's, else `*`'s."""
+    keys = [k for k in table if k == case or (k.endswith("/") and case.startswith(k)) or k == "*"]
+    return table[max(keys, key=lambda k: (k != "*", len(k)))] if keys else {}
 
 
 def _sample(s):
@@ -247,7 +307,7 @@ def benchmarks(samples, rounds, inputs=None):
     them (launch x rounds + round). Every implementation of a case must give the same answer.
     `inputs` maps a case to {implementation: "verified" or "trusted"} where the case reads
     input: whether that implementation checks the input before trusting it (verified) or reads
-    it as known good (trusted)."""
+    it as known good (trusted). What it checks is in checks.json, which a report goes by."""
     inputs = inputs or {}
     for case, impls in inputs.items():
         for impl, kind in impls.items():
