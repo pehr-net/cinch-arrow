@@ -710,6 +710,11 @@ carry no licence.
 
 ## Feature coverage
 
+"Proved safe" is 0% below because it counts only a claim proved in full, not because no proof
+exists. For the 57 written features that compute something, the reader's loads are proved in
+bounds and free of traps, down to the length and address of a mapped file. The step missing
+there is a proof that this length belongs to this address, which is reviewed and tested so far.
+
 <!-- coverage:begin -->
 Counted by feature, so roughly, against the Rust crates arrow-ipc and arrow-schema 60.2.0, and pyarrow.ipc 25.0.1 where it has more: 91 public features, of which 90 are planned here.
 
