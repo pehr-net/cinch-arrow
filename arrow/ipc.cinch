@@ -48,7 +48,7 @@
 -- scope here.
 
 import arrow/array (add-dict, append, arr-binary, arr-children, arr-int, arr-offset, arr-range, arr-union, arr-valid, array-buffers, Arrays, arrays-list, ArraysCons, ArraysEnd, ArrowArray, ArrowType, attach, attach-all, Batch, child-fields, DayTime, Dense, dict-fields, DictChunks, DictEncoding, Dicts, each-slot, Field, Fields, fields-list, fields-of, FieldsCons, FieldsEnd, fixed-bytes, has-validity, id-lookup, IntervalUnit, is-view, layout, layout-type, max-depth, Meta, Micro, Milli, MonthDayNano, Nano, NoDict, offset-width, Part, plain-field, POffsets, PSizes, PValidity, PValues, Second, Sparse, Table, TBinary, TBinaryView, TBool, TDate, TDecimal, TDuration, TFixedBinary, TFixedList, TFloat, TimeUnit, TInt, TInterval, TLargeBinary, TLargeList, TLargeListView, TLargeUtf8, TList, TListView, TMap, TNull, too-deep, TRunEnd, TStruct, TTime, TTimestamp, TUnion, TUtf8, TUtf8View, UnionMode, with-children, YearMonth)
-import arrow/buf (ArrowError, BadMagic, Buf, buf-bytes, buf-equals, buf-len, buf-of, buf-slice, count-i64, i64-text, le32, le64, Malformed, nat-of, pair-one, pair-two, rd-i32, rd-u32, Unsupported, zeros)
+import arrow/buf (ArrowError, BadMagic, bitmap-bytes, Buf, buf-bytes, buf-equals, buf-len, buf-of, buf-slice, count-i64, fits, i64-text, le32, le64, Malformed, nat-of, pair-one, pair-two, rd-i32, rd-u32, Unsupported, zeros)
 import arrow/endian (to-little)
 import flatbuffers/build (Builder, builder-new, field-slot, start-table, end-table, slot-bool, slot-u8, slot-i16, slot-i32, slot-i64, slot-offset, create-string, create-vector-offsets, create-vector-structs, create-vector-scalars, finish, finished-data)
 import arrow/metadata (fb-bool, fb-i32, fb-i64, fb-string, fb-table, fb-u16, fb-u8, fb-vector, FbTable, footer-open, message-open, vec-count, vec-i32, vec-i64, vec-table)
@@ -473,8 +473,10 @@ at-least: String -> Buf -> I64 -> Result ArrowError Unit
 at-least what b n =
   if n <= buf-len b then Ok () else bad (string/concat what " buffer too short")
 
-bitmap-bytes: I64 -> I64
-bitmap-bytes n = wrapping-shr-i64 (wrapping-add-i64 n 7) 3
+-- | `b` holds `n` items of `w` bytes.
+items-at-least: String -> Buf -> I64 -> I64 -> Result ArrowError Unit
+items-at-least what b n w =
+  if fits n w (buf-len b) then Ok () else bad (string/concat what " buffer too short")
 
 check-validity: ArrowArray -> Result ArrowError Unit
 check-validity a =
@@ -526,15 +528,15 @@ check-delimited a =
   let w = offset-width a.kind in
   if eq-i64 a.len 0 then Ok ()
     else do
-      long-enough <-? at-least "offsets" a.offsets (wrapping-mul-i64 w (wrapping-add-i64 a.len 1))
+      long-enough <-? items-at-least "offsets" a.offsets (wrapping-add-i64 a.len 1) w
       offsets-ok a (to-nat (wrapping-add-i64 a.len 1)) 0 0 (offset-limit a)
 
 -- | Each valid slot of a list view lies within its child.
 check-list-view: ArrowArray -> Result ArrowError Unit
 check-list-view a = do
   let w = offset-width a.kind
-  offsets-long <-? at-least "offsets" a.offsets (wrapping-mul-i64 w a.len)
-  sizes-long <-? at-least "sizes" a.sizes (wrapping-mul-i64 w a.len)
+  offsets-long <-? items-at-least "offsets" a.offsets a.len w
+  sizes-long <-? items-at-least "sizes" a.sizes a.len w
   child <-? first-child a
   each-slot a.len (\i ->
     if not (arr-valid a i) then Ok ()
@@ -545,7 +547,7 @@ check-list-view a = do
 -- | Each view of an out-of-line value names a variadic buffer and lies in it.
 check-views: ArrowArray -> Result ArrowError Unit
 check-views a = do
-  views-long <-? at-least "views" a.values (wrapping-mul-i64 16 a.len)
+  views-long <-? items-at-least "views" a.values a.len 16
   each-slot a.len (\i ->
     if not (arr-valid a i) then Ok ()
       else case arr-binary a i of
@@ -558,7 +560,7 @@ check-union a = case a.kind of
   TUnion mode _ _ -> do
     ids-long <-? at-least "type ids" a.values a.len
     offsets-long <-? (case mode of
-                        Dense -> at-least "offsets" a.offsets (wrapping-mul-i64 4 a.len)
+                        Dense -> items-at-least "offsets" a.offsets a.len 4
                         Sparse -> Ok ())
     let kids = arr-children a
     each-slot a.len (\i -> case arr-union a i of
@@ -587,7 +589,7 @@ check-run-end a = case arr-children a of
 check-values: ArrowArray -> Result ArrowError Unit
 check-values a =
   let w = fixed-bytes a.kind in
-  if 0 < w then at-least "values" a.values (wrapping-mul-i64 a.len w)
+  if 0 < w then items-at-least "values" a.values a.len w
     else case a.kind of
       TBool -> at-least "values" a.values (bitmap-bytes a.len)
       TUtf8View -> check-views a
@@ -597,7 +599,7 @@ check-values a =
       TStruct _ -> if all (\c -> a.len <= c.len) (arr-children a) then Ok () else bad "struct child shorter than the struct"
       TFixedList _ size -> do
         c <-? first-child a
-        if wrapping-mul-i64 a.len size <= c.len then Ok () else bad "fixed-size list child too short"
+        if fits a.len size c.len then Ok () else bad "fixed-size list child too short"
       t -> if delimited t then check-delimited a else if is-list-view t then check-list-view a else Ok ()
 
 -- | Refuse an array whose buffers are too short for its length or whose
