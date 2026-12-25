@@ -19,6 +19,11 @@ order, so that part is derived from it. The integration driver keeps the command
 driver, arrow/metadata.cinch verifies at the limits it uses, and the docs cite its code by
 line.
 
+The rest was compared with both libraries' code on 2026-12-24 and follows the format's
+documents rather than either's structure. It takes three choices from them: Arrow C++'s
+limit of 64 nested levels, and from arrow-rs's integration tests that a value under a null
+slot is not compared and that floats compare by their bits.
+
 Nothing is copied unchanged from either. Fetched when a step needs them and never copied
 here: the gold files of apache/arrow-testing (Apache-2.0), and the Rust crates each
 Cargo.lock names, lz4_flex and ruzstd (MIT) among them.
