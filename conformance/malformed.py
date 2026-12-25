@@ -228,8 +228,7 @@ def valued():
     pairs = pa.map_(pa.int64(), pa.int64())
     entries = pa.struct([pa.field('key', pa.int64(), nullable=False), pa.field('value', pa.int64())])
     yield 'a map', made(pairs, 1, [None, ints(0, 2)], 0, [made(entries, 2, [None], 0, [keys, some])]), None
-    yield 'a map with a null key', made(pairs, 1, [None, ints(0, 2)], 0, [made(entries, 2, [None], 0, [some, keys])]), 'null map key'
-    yield 'a map with a null entry', made(pairs, 1, [None, ints(0, 2)], 0, [made(entries, 2, [pa.py_buffer(b'\1')], 1, [keys, keys])]), 'null map entry'
+    # pyarrow ends the process on a map with a null key or entry: values.cinch has those.
     words = made(pa.string(), 2, [None, ints(0, 1, 2), pa.py_buffer(b'a\xff')])
     yield 'a dictionary with bad text', pa.DictionaryArray.from_arrays(pa.array([0, 0], pa.int32()), words, safe=False), text
 

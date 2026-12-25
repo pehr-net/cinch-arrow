@@ -3,7 +3,7 @@
 --
 -- Exit status: 0 every answer as it should be; 1 one was not.
 
-import arrow/array (arr-binary, arr-bool, arr-build, arr-dict-slot, arr-fixed, arr-float, arr-from-bools, arr-from-ints, arr-from-strings, arr-int, arr-range, arr-run, arr-union, arr-utf8, arr-utf8-raw, arr-valid, array-sum, arrays-of, ArrowArray, Batch, column-sum, column-sum-reader, column-sum-slots, DictChunks, Field, field, NoDict, sum-columns, Table, TInt, TList, TUtf8, with-dict)
+import arrow/array (arr-binary, arr-bool, arr-build, arr-dict-slot, arr-fixed, arr-float, arr-from-bools, arr-from-ints, arr-from-strings, arr-int, arr-range, arr-run, arr-union, arr-utf8, arr-utf8-raw, arr-valid, array-sum, arrays-of, ArrowArray, Batch, column-sum, column-sum-reader, column-sum-slots, DictChunks, Field, field, FieldsCons, FieldsEnd, NoDict, sum-columns, Table, TInt, TList, TMap, TStruct, TUtf8, with-dict)
 import arrow/buf (ArrowError, BadUtf8, buf-len, buf-of, i64-text, le32, le64, Malformed, OutOfRange, Truncated, WrongType)
 import arrow/ipc (ipc-read, ipc-write)
 import arrow/validate (ipc-read-valid)
@@ -74,6 +74,17 @@ through-file a i = case back (one-column (field "text" True TUtf8) 3 a) of
   None -> "unread"
   Some b -> answer same (arr-utf8 b i)
 
+-- | The entries of a map from Int64 to Int64; then a column of one map with two entries.
+entries-field: Unit -> Field
+entries-field _ = field "entries" False (TStruct (FieldsCons (field "key" False (TInt 64 True))
+                                                 (FieldsCons (field "value" True (TInt 64 True)) FieldsEnd)))
+
+one-map: Option (List Bool) -> List (Option I64) -> ArrowArray
+one-map valid keys =
+  let entries = arr-build (entries-field ()).atype 2 valid (empty ()) (empty ()) (empty ()) Nil
+                  [arr-from-ints keys, arr-from-ints [Some 5, None]] NoDict in
+  arr-build (TMap (entries-field ()) False) 1 None (build/concat [le32 0, le32 2]) (empty ()) (empty ()) Nil [entries] NoDict
+
 -- | A column written to a file, then read with its values checked.
 validated: Field -> I64 -> ArrowArray -> String
 validated f n a = case ipc-read-valid (buf-of (ipc-write (one-column f n a))) of
@@ -135,7 +146,10 @@ checks _ =
      , ("checked ints, two nulls stated", validated (field "n" True (TInt 64 True)) 3 (stating 2 ints), "null count is not the number of nulls")
      , ("checked text", validated (field "text" True TUtf8) 2 names, "read")
      , ("checked bad text", validated (field "text" True TUtf8) 3 (bad-text None), "bad text")
-     , ("checked bad text under a null", validated (field "text" True TUtf8) 3 (bad-text (Some [True, False, True])), "read")
+     , ("checked map", validated (field "m" True (TMap (entries-field ()) False)) 1 (one-map None [Some 1, Some 2]), "read")
+    , ("checked map, a null key", validated (field "m" True (TMap (entries-field ()) False)) 1 (one-map None [Some 1, None]), "null map key")
+    , ("checked map, a null entry", validated (field "m" True (TMap (entries-field ()) False)) 1 (one-map (Some [True, False]) [Some 1, Some 2]), "null map entry")
+    , ("checked bad text under a null", validated (field "text" True TUtf8) 3 (bad-text (Some [True, False, True])), "read")
      , ("sum", one i64-text (column-sum ints-table 0), "16")
      , ("sum by slots", one i64-text (column-sum-slots ints-table 0), "16")
      , ("sum by a reader", one i64-text (column-sum-reader ints-table 0), "16")
