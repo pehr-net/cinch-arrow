@@ -1,7 +1,8 @@
 //! `verbs VERB OUT DATA START LEN [OTHER START LEN]`: arrow-rs's answer to a case of
 //! conformance/compute/judge.py, in the form verbs.cinch gives: `filter`, `take` and `slice` write
 //! the columns to OUT, and so do the comparisons, of each column with the one row of OTHER's column
-//! beside it, and the boolean verbs; `aggregate` prints a line for each. Exit 0 answered, 1 refused.
+//! beside it, and the boolean verbs; `aggregate` prints a line for each; `filter_table` answers for
+//! every batch of DATA. Exit 0 answered, 1 refused.
 
 use std::fs::File;
 use std::process::ExitCode;
@@ -24,6 +25,27 @@ fn open(name: &str, start: &str, len: &str) -> Result<RecordBatch, ArrowError> {
         return Err(ArrowError::InvalidArgumentError("a slice past the end".into()));
     }
     Ok(batch.slice(start, len))
+}
+
+/// Every batch of DATA with the rows whose first column is above OTHER's one value; the rows kept, and
+/// the last column's count and float64 sum, each batch's added in the file's order.
+fn filter_table(out: &str, data: &str, low: &RecordBatch) -> Result<(), ArrowError> {
+    let reader = FileReader::try_new(File::open(data).unwrap(), None)?;
+    let schema = reader.schema();
+    let mut w = FileWriter::try_new(File::create(out).unwrap(), &schema)?;
+    let (mut rows, mut valid, mut total) = (0, 0, 0.0);
+    for batch in reader {
+        let batch = batch?;
+        let mask = cmp::gt(batch.column(0), &Scalar::new(low.column(0).clone()))?;
+        let kept = arrow_select::filter::filter_record_batch(&batch, &mask)?;
+        let last = kept.columns().last().unwrap().as_primitive::<Float64Type>();
+        rows += kept.num_rows();
+        valid += last.len() - last.null_count();
+        total += sum(last).unwrap_or(0.0);
+        w.write(&kept)?;
+    }
+    println!("{rows} {valid} {}", total.to_bits() as i64);
+    w.finish()
 }
 
 fn write(out: &str, schema: SchemaRef, columns: Vec<ArrayRef>) -> Result<(), ArrowError> {
@@ -80,6 +102,9 @@ fn totals(a: &dyn Array) -> String {
 
 fn run(words: &[&str]) -> Result<(), ArrowError> {
     let (verb, out) = (words[0], words[1]);
+    if verb == "filter_table" {
+        return filter_table(out, words[2], &open(words[5], words[6], words[7])?);
+    }
     let batch = open(words[2], words[3], words[4])?;
     let schema = batch.schema();
     if verb == "aggregate" {

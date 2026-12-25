@@ -3,9 +3,10 @@
 Which of arrow-rs's compute functions cinch-arrow will offer, in what order, and what each must do
 at its edges.
 
-**Status: the first twenty are written.** `filter`, `take` and `slice` (`compute/select`); `count`, `sum`,
+**Status: the first twenty-three are written.** `filter`, `take` and `slice` (`compute/select`); `count`, `sum`,
 `sum-checked`, `sum-float`, `min` and `max` (`compute/aggregate`); the six comparisons of a column with one value
-(`compute/compare`); and `and`, `or`, `not` and the Kleene forms (`compute/boolean`), over the types the README's [Compute](../README.md#compute)
+(`compute/compare`); `and`, `or`, `not` and the Kleene forms (`compute/boolean`); and `filter-batch`, `map-batches` and
+`fold-batches` (`compute/table`), over the types the README's [Compute](../README.md#compute)
 lists. The rest of this page is the plan for the others.
 
 Followed: arrow-rs 60.2.0, the crates arrow-select, arrow-ord, arrow-arith, arrow-cast, arrow-string

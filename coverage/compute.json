@@ -4,7 +4,7 @@
  "claims": ["kernel/bounds", "kernel/no-overflow", "kernel/bounded-output"],
  "functions": {
   "filter": {"ours": ["compute/select.cinch:filter"], "partly": "fixed-width types up to 64 bits, Bool, Null and dictionary indices; not text, wider decimals, lists or structs"},
-  "filter_record_batch": {},
+  "filter_record_batch": {"ours": ["compute/table.cinch:filter-batch"], "partly": "columns of the types filter takes; not text", "tests": ["conformance/filter_table, against arrow-rs", "conformance/filter_table, against pyarrow"]},
   "FilterBuilder and FilterPredicate, a mask prepared for reuse": {},
   "prep_null_mask_filter": {},
   "SlicesIterator": {},

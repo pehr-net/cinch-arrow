@@ -150,6 +150,11 @@ class Case:
         return [self.verb, str(out), str(self.data), *map(str, self.cut), *rest]
 
 
+def all_batches(path):
+    with pa.ipc.open_file(path) as f:
+        return [f.get_batch(i) for i in range(f.num_record_batches)]
+
+
 def cuts(n):
     return sorted({(0, n), (min(3, n), n - min(3, n)), (min(8, n), n - min(8, n)), (min(67, n), max(0, n - 67) // 2)})
 
@@ -172,6 +177,25 @@ def logic(folder, n, pattern, at):
         out += [Case(f"{verb} {name}", verb, data, (start, length), one, (RNG.randrange(3), 1)) for verb in COMPARE]
         out += [Case(f"{verb} {name}", verb, left, (start, length), right, (RNG.choice([0, 3, 8, 65]), length)) for verb in LOGIC]
         out.append(Case(f"not {name}", "not", left, (start, length)))
+    return out
+
+
+def tables(folder):
+    """Files of many batches, empty ones among them, filtered whole."""
+    out = []
+    low = folder / "low.arrow"
+    save(low, pa.record_batch([pa.array([0, None, 127], pa.int8())], names=["x"]))
+    shapes = {"no batch": [], "one empty": [0], "a few": [3, 0, 200, 65, 0], "none valid": [70], "many": [7] * 3000, "large": [300_000, 1, 300_000]}
+    for name, sizes in shapes.items():
+        data = folder / f"table-{len(out)}.arrow"
+        some = "all" if name == "none valid" else "some"
+        batches = [pa.record_batch([column(pa.int8(), n, RNG.choice(["some", "none"])), column(pa.int32(), n, "some"), column(pa.bool_(), n, "words"),
+                                    column(pa.float64(), n, RNG.choice([some, "none"]) if some == "some" else "all", small=True)], names=list("abcd")) for n in sizes]
+        fields = pa.schema([("a", pa.int8()), ("b", pa.int32()), ("c", pa.bool_()), ("d", pa.float64())])
+        with pa.ipc.new_file(data, fields) as f:
+            for b in batches:
+                f.write_batch(b)
+        out += [Case(f"filter_table {name}, above row {row}", "filter_table", data, (0, 0), low, (row, 1)) for row in range(3)]
     return out
 
 
@@ -200,6 +224,7 @@ def cases(folder):
                 save(other, pa.record_batch([places(t, count + off, length, RNG.random() < 0.6)], names=["rows"]))
                 out.append(Case(f"take {name}, {count} by {t}", "take", data, (start, length), other, (off, count)))
             out += logic(folder, n, pattern, len(out))
+    out += tables(folder)
     data = folder / "data-200-some.arrow"
     out += [Case(f"slice refused, {n} from {s}", "slice", data, (s, n)) for s, n in [(201, 0), (0, 201), (150, 51), (2**63 - 1, 1), (1, 2**63 - 1)]]
     out.append(Case("slice of nothing at the end", "slice", data, (200, 0)))
@@ -250,11 +275,16 @@ def run(program, words, out):
         return REFUSED
     if done.returncode != 0:
         return f"exit {done.returncode}: {(done.stdout + done.stderr)[-300:]}"
+    if words[0] == "filter_table":
+        return done.stdout.split(), all_batches(out)
     return done.stdout.splitlines() if words[0] == "aggregate" else load(out)
 
 
 def python(case):
     """pyarrow's answer, None where it has another rule."""
+    if case.verb == "filter_table":
+        low = load(case.other).slice(*case.other_cut).column(0)[0]
+        return [b.filter(pc.greater(b.column(0), low)) for b in all_batches(case.data)]
     batch, (start, length) = load(case.data), case.cut
     if start + length > batch.num_rows:
         return REFUSED
@@ -330,6 +360,17 @@ def raw(c):
 
 def differs(a, b):
     """The first column where two answers differ, or None."""
+    if isinstance(a, tuple) and isinstance(b, tuple):
+        return f"{a[0]} against {b[0]}" if a[0] != b[0] else differs(a[1], b[1])
+    if isinstance(a, tuple) and isinstance(b, list):
+        last = pa.chunked_array([x.columns[-1] for x in b], pa.float64())
+        if a[0][:2] != [str(len(last)), str(len(last) - last.null_count)]:
+            return f"counts {a[0]}"
+        return float_sum_differs(a[0][2] if pc.sum(last).as_py() is not None else "none", last) or differs(a[1], b)
+    if isinstance(a, list) and isinstance(b, list):
+        if len(a) != len(b):
+            return f"{len(a)} batches against {len(b)}"
+        return next((f"batch {i}: {wrong}" for i, (x, y) in enumerate(zip(a, b)) if (wrong := differs(x, y))), None)
     if isinstance(a, str) or isinstance(b, str):
         return None if isinstance(a, str) and a == b else f"{a if isinstance(a, str) else 'answered'} against {b if isinstance(b, str) else 'answered'}"
     if a.num_columns != b.num_columns:

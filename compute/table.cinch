@@ -1,0 +1,51 @@
+-- | The verbs over a table's batches: `filter-batch`, as arrow-rs's `filter_record_batch`; `map-batches`,
+-- which makes a table of what a function answers for each batch; and `fold-batches`, which carries a
+-- state from one to the next, in the file's order. The first error ends either.
+
+#![deny(undeclared-diverges)]
+
+import arrow/array (ArrowArray, Batch, Table)
+import arrow/buf (ArrowError)
+import compute/select (filter)
+import data/core (Cons, Err, List, Nil, Ok, Result)
+
+export filter-batch, map-batches, fold-batches
+
+-- | The rows of `b` whose slot in `mask` is true, in every column.
+filter-batch: Batch -> ArrowArray -> Result ArrowError Batch
+filter-batch b mask = case filter mask mask of
+  Err e -> Err e
+  Ok kept -> case filter-all b.columns mask Nil of
+    Err e -> Err e
+    Ok xs -> Ok (Batch { rows = kept.len, columns = xs })
+
+filter-all: List ArrowArray -> ArrowArray -> List ArrowArray -> Result ArrowError (List ArrowArray)
+filter-all xs mask acc = case xs of
+  Nil -> Ok (reverse acc)
+  Cons x rest -> case filter x mask of
+    Err e -> Err e
+    Ok y -> filter-all rest mask (Cons y acc)
+
+-- | `t` with `f`'s answer in the place of each batch. `f` keeps the columns' types and their order,
+-- which nothing here checks.
+map-batches: (Batch -> Result ArrowError Batch) -> Table -> Result ArrowError Table
+map-batches f t = case each f t.batches Nil of
+  Err e -> Err e
+  Ok bs -> Ok (Table { schema = t.schema, metadata = t.metadata, batches = bs })
+
+each: (Batch -> Result ArrowError Batch) -> List Batch -> List Batch -> Result ArrowError (List Batch)
+each f bs acc = case bs of
+  Nil -> Ok (reverse acc)
+  Cons b rest -> case f b of
+    Err e -> Err e
+    Ok y -> each f rest (Cons y acc)
+
+fold-batches: forall s. (s -> Batch -> Result ArrowError s) -> s -> Table -> Result ArrowError s
+fold-batches f start t = carry f start t.batches
+
+carry: forall s. (s -> Batch -> Result ArrowError s) -> s -> List Batch -> Result ArrowError s
+carry f state bs = case bs of
+  Nil -> Ok state
+  Cons b rest -> case f state b of
+    Err e -> Err e
+    Ok next -> carry f next rest

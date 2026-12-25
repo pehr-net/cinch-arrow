@@ -113,6 +113,8 @@ Arrow's calculations, in modules of their own under `compute/`, as arrow-rs has 
 | `min-float`, `max-float` | floats of 16, 32 and 64 bits | |
 | `eq`, `neq`, `lt`, `lt-eq`, `gt`, `gt-eq` | a column with one value of its own type: integers, floats, dates, times, timestamps, durations, 32-bit and 64-bit decimals | two columns; booleans, text, dictionaries |
 | `and`, `or`, `not`, `and-kleene`, `or-kleene` | booleans | |
+| `filter-batch` | every column of a batch, of the types `filter` takes | |
+| `map-batches`, `fold-batches` | a table's batches, one after another, up to the first error | |
 
 - A result has the array's own type. Nulls are counted from the bitmap, never taken from the count a file states.
 - `filter` drops a row whose mask is null. A mask shorter than the array drops the rest, as in arrow-rs;
@@ -839,7 +841,7 @@ Cinch generally, and every port adds to them. The items this port met and cites:
 | `arrow/validate.cinch` | `ipc-read-valid`, the reader that checks every value ([Checking every value](#checking-every-value)), and `validate-array` for one array |
 | `arrow/compress.cinch` | `ipc-read-buf-compressed`: a scan's LZ4 and Zstandard buffers decoded through the codecs library, the one module with foreign code. One file may decode to 1 GiB (`default-max-out`); past that it is refused with `TooLarge` before the memory is taken. `ipc-read-buf-compressed-within` takes a limit of the caller's |
 | `codecs/` | The codecs library, Rust: one C-ABI function, `cinch_arrow_decompress`, over lz4_flex and ruzstd |
-| `compute/slots.cinch`, `compute/select.cinch`, `compute/aggregate.cinch`, `compute/compare.cinch`, `compute/boolean.cinch` | [Compute](#compute): how a slot, a bitmap word and a result are read and made; `filter`, `take` and `slice`; the count, sums, least and greatest; the comparisons; `and`, `or` and `not` |
+| `compute/slots.cinch`, `compute/select.cinch`, `compute/aggregate.cinch`, `compute/compare.cinch`, `compute/boolean.cinch`, `compute/table.cinch` | [Compute](#compute): how a slot, a bitmap word and a result are read and made; `filter`, `take` and `slice`; the count, sums, least and greatest; the comparisons; `and`, `or` and `not`; the verbs over a table's batches |
 | `verbs.cinch`, `conformance/compute/judge.py` | The verbs run over a file's columns, and their comparison with arrow-rs and pyarrow |
 | `arrow/integration.cinch` | Arrow's JSON integration format read into a `Table`, and `table-diff`, the comparison Arrow's validators make |
 | `malformed.cinch` | Malformed files, each refused when read for its own reason, one of them mapped |

@@ -5,7 +5,9 @@
 -- DATA's one batch is first cut to LEN rows from START, and so is OTHER's, whose first column is the
 -- mask or the row numbers. `filter`, `take` and `slice` write the columns they answer to OUT, and so do
 -- the comparisons, of each column with the one row of OTHER's column beside it, and `and`, `or`, `not`
--- and the Kleene forms; `aggregate` prints a line for each column. The files are read in place from a mapping or from bytes
+-- and the Kleene forms; `aggregate` prints a line for each column. `filter_table` reads every batch of
+-- DATA, uncut, and writes each with the rows whose first column is above the one row of OTHER's, and
+-- prints the rows kept and the last column's count and float64 sum over them all. The files are read in place from a mapping or from bytes
 -- in memory.
 --
 -- Exit status: 0 answered; 1 the verb refused, and why; 2 a file can't be read or written; 64 a bad
@@ -19,9 +21,11 @@ import compute/aggregate (count, max, max-float, min, min-float, sum, sum-checke
 import compute/boolean as boolean
 import compute/compare as compare
 import compute/select (filter, slice, take)
+import compute/table (filter-batch, fold-batches, map-batches)
 import data/bytes as bytes
 import data/core (Cons, Err, List, Nil, None, Ok, Option, Result, Some)
 import data/float (f64-bits)
+import data/machine (add-f64)
 import data/list as list
 import data/path as path
 import data/string as string
@@ -211,9 +215,44 @@ answer out schema r = case r of
   Ok (Columns xs) -> save out schema xs
   Ok (Flags xs) -> save out (list/map (\f -> field f.name True TBool) schema) xs
 
+-- | What `filter_table` adds up: rows, the last column's valid slots, and their sum.
+data Sums = { kept: I64, valid: I64, total: F64 }
+
+add-up: Sums -> Batch -> Result ArrowError Sums
+add-up s b = case list/last b.columns of
+  None -> Err (Malformed "no columns")
+  Some a -> do
+    n <-? count a
+    x <-? sum-float a
+    Ok (Sums { kept = wrapping-add-i64 s.kept b.rows, valid = wrapping-add-i64 s.valid n,
+          total = case x of
+            Some y -> add-f64 s.total y
+            None -> s.total })
+
+above: ArrowArray -> Batch -> Result ArrowError Batch
+above low b = case b.columns of
+  Nil -> Err (Malformed "no columns")
+  Cons a _ -> do
+    mask <-? compare/gt a low
+    filter-batch b mask
+
+filter-table: String -> Table -> List ArrowArray -> [IO] Int
+filter-table out t others = case others of
+  Nil -> 64
+  Cons low _ -> case map-batches (above low) t of
+    Err e -> answer out t.schema (Err e)
+    Ok kept -> (case fold-batches add-up (Sums { kept = 0, valid = 0, total = 0.0 }) kept of
+      Err e -> answer out t.schema (Err e)
+      Ok s -> do
+        _ <- say (joined [i64-text s.kept, i64-text s.valid, shown-float (Ok (Some s.total))])
+        write-out out kept)
+
 save: String -> List Field -> List ArrowArray -> [IO] Int
 save out schema xs = do
-  let t = Table { schema = schema, metadata = Nil, batches = [Batch { rows = rows-of xs, columns = xs }] }
+  write-out out (Table { schema = schema, metadata = Nil, batches = [Batch { rows = rows-of xs, columns = xs }] })
+
+write-out: String -> Table -> [IO] Int
+write-out out t = do
   wrote <- fs/write (path/from-string out) (ipc-write t)
   case wrote of
     Ok _ -> 0
@@ -232,10 +271,14 @@ run mapped verb out data-cut other-cut = do
         other <- open-table mapped oc
         case other of
           Err _ -> 2
-          Ok o -> answer out t.schema (case (cut data-cut t, cut oc o) of
-            (Ok xs, Ok os) -> run-verb verb xs os
-            (Err e, _) -> Err e
-            (_, Err e) -> Err e))
+          Ok o ->
+            if verb == "filter_table" then (case cut oc o of
+              Err e -> answer out t.schema (Err e)
+              Ok os -> filter-table out t os)
+              else answer out t.schema (case (cut data-cut t, cut oc o) of
+                (Ok xs, Ok os) -> run-verb verb xs os
+                (Err e, _) -> Err e
+                (_, Err e) -> Err e))
 
 main: [IO] Int
 main = do
