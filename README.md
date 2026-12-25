@@ -48,8 +48,10 @@ not use this library on files you did not make.
 - **A caller cannot limit the memory a compressed file takes.** A buffer's stated length is held only
   to what its codec can reach, 65,536 times the stored bytes for Zstandard and 256 times for LZ4,
   and each buffer is allocated at that length. A 1 MB file can ask for 64 GB.
-- **Writing a table of very many buffers can overflow the stack**, at some hundreds of
-  thousands by our estimate, since the writer takes a stack frame for each.
+- **A file with very many columns, buffers or batches overflows the stack**, when read as well as
+  when written, and the process ends without an error. On a thread with a stack of 2 MiB, as Rust
+  gives one, files with 300,000 columns, 400,000 buffers in one column (6.4 MB in all) and 100,000
+  batches each did it on 2026-12-25; the smallest that does is not known.
 
 ## Part of the Cinch projects
 
@@ -430,6 +432,11 @@ also a differential test. Stage 3 emits a `foreign export` as a plain C symbol, 
 library, and `--route rust|python` into a crate's static library or a wheel
 (cinch-bindings' project/README.md, "Library mode" and "Routes", give what it does and
 the rule a caller keeps).
+
+**The times below come from a Cinch with patches of ours that Cinch does not have yet**, unless a
+column says unpatched or pinned. A program you build with Cinch's own `cinch build` may be slower:
+without patch 0011 the column sums took 11 to 23 times as long. That patch reaches a program only
+through our driver, `cinch-project`, never through `cinch build`, whichever compiler has it.
 
 ### The newest run
 
