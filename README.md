@@ -23,8 +23,8 @@ counter a termination proof needs. How the library is made, and why, is
 Not done or not covered: compressed bodies need the codecs of `codecs/`, which are Rust; tensors, sparse
 tensors and Arrow's C data interface are not read or written. The proofs are about termination
 and staying inside a buffer, not that the values read are the right ones, which the gold files
-test. The Python and Rust packages ([docs/package-readme.md](docs/package-readme.md)) have not
-been built or tested yet.
+test. The Python and Rust packages ([docs/package-readme.md](docs/package-readme.md)) build
+(2026-12-25), but nobody has installed or tested them yet.
 
 ## Known faults
 
