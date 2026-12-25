@@ -78,7 +78,11 @@ Each accessor (`arr-int`, `arr-utf8`, `arr-range` and the rest) gives one of thr
 - `Ok (Some v)`: the value.
 - `Ok None`: a null.
 - `Err why`: the slot cannot be read. `OutOfRange` is a slot past the end, `WrongType` a column the
-  accessor does not read, `BadUtf8` text that is not UTF-8, `Truncated` a buffer too short.
+  accessor does not read, `BadUtf8` text that is not UTF-8, `Truncated` a buffer too short, and
+  `Overflow` a uint64 above the largest int64 asked of `arr-int`.
+
+`arr-uint` reads unsigned columns whole. A sum is modulo 2^64: for unsigned columns, take its 64 bits as
+unsigned.
 
 `column-sum` gives `Ok total` or `Err why`, and `WrongType` for a column that is not of integers or
 is dictionary-encoded. `sum-columns` adds up a table's integer columns and passes over the others.
@@ -230,10 +234,13 @@ library, and `--route rust|python` into a crate's static library or a wheel
 (cinch-bindings' project/README.md, "Library mode" and "Routes", give what it does and
 the rule a caller keeps).
 
-**The times below come from a Cinch with patches of ours that Cinch does not have yet**, unless a
-column says unpatched or pinned. A program you build with Cinch's own `cinch build` may be slower:
-without patch 0011 the column sums took 11 to 23 times as long. That patch reaches a program only
-through our driver, `cinch-project`, never through `cinch build`, whichever compiler has it.
+**On Cinch as it is today, cinch-arrow is about 4 to 8 times slower than arrow-rs.** The times and charts
+below come from a Cinch with 13 patches of ours that Cinch does not have, unless a column says unpatched
+or pinned, and there it is 1.6 to 3.3 times faster. The first figure is from a short trial on a busy
+machine on 2026-12-25, at Cinch `dd48b4847` with no patches; a timed run will replace it. Most of the
+difference is patch 0011, which puts the library's arithmetic in line: without it the column sums took 11
+to 23 times as long. That patch reaches a program only through our driver, `cinch-project`, never through
+`cinch build`, whichever compiler has it.
 
 ### The newest run
 
@@ -268,7 +275,8 @@ Every difference is significant at p < 0.05 (Wilcoxon's signed-rank test on the 
 them by default, once per column and batch, and would check text too if the file held any
 (`ArrayDataBuilder::build` calls `validate_data`; only an `unsafe` setting turns it off). pyarrow's reader
 was called without its `validate(full=True)`. So part of the lead over arrow-rs is work cinch-arrow does
-not do here, and how much has not been measured.
+not do here. In the trial above, with every library checking every value, that work was 1 ms or less of
+arrow-rs's 20 to 24 ms a call.
 
 The Cinch side runs: the `compare` step builds `compare.cinch` on
 patched Stage 3 at `--opt 2` with both routes and the crates manifest `routes/crates`, and
@@ -746,8 +754,8 @@ Counted by feature, so roughly, against the Rust crates arrow-ipc and arrow-sche
 
 | | of all features | of the planned ones |
 |---|---|---|
-| Code | 65% (60 of 91) | 66% (60 of 90) |
-| Tests | 61% (56 of 91) | 62% (56 of 90) |
+| Code | 67% (61 of 91) | 67% (61 of 90) |
+| Tests | 62% (57 of 91) | 63% (57 of 90) |
 | Proved in bounds | 0% (0 of 91) | 0% (0 of 90) |
 | Proved never to trap | 0% (0 of 91) | 0% (0 of 90) |
 | Proved to end | 0% (0 of 91) | 0% (0 of 90) |
@@ -756,10 +764,6 @@ Counted by feature, so roughly, against the Rust crates arrow-ipc and arrow-sche
 Code: we have it, for a program in Cinch; what Rust and Python can call is said elsewhere on this page. Tests: its answers were compared with the reference or an official test set. The three proofs of safety are counted apart: in bounds (every read and write by index stays inside its buffer), never to trap (running out of memory or stack is not counted as one), and always to end. All three hold of 0% (0 of 91), which is the one figure the results page gives. Proved right: that it gives the right answer is proved. A proof is of the port's own code: what that calls in the standard library is outside it, unless the claim says otherwise. A function with no read by index, or nothing that can trap, is ticked only where a claim covers it, and a type or a constant has nothing to prove and is not. Computed from the committed list and results, never typed in.
 
 **Not written yet:** `Canonical extension types as types of their own (Uuid, Json, Bool8, Opaque, FixedShapeTensor, VariableShapeTensor, TimestampWithOffset)`, `Dictionary deltas, written (DictionaryHandling::Delta)`, `Dictionary replacement in a stream, read`, `Dictionary replacement in a stream, written (DictionaryHandling::Resend)`, `pyarrow: unify_dictionaries, one dictionary for all batches of a file`, `Footer metadata (FileReader::custom_metadata, FileWriter::write_metadata)`, `pyarrow: metadata of one batch`, `Stream format, read batch by batch (StreamReader)`, `Stream format, decoded as its bytes arrive (StreamDecoder)`, `One batch of a file by its number (FileReader::set_index, FileDecoder)`, `Only the columns asked for (with_projection)`, `The schema alone, from a schema message (try_schema_from_ipc_buffer)`, `pyarrow: one message at a time (MessageReader, read_message)`, `pyarrow: one batch from its message (read_record_batch)`, `Read from or written to a caller's own stream (Read, Write)`, `LZ4 bodies, written`, `Zstandard bodies, written, with a level`, `Reading without those checks (with_skip_validation)`, `Refusing misaligned buffers instead of accepting them (with_require_alignment)`, `Limits on the footer's tables and depth, set by the caller`, `File format, written batch by batch (FileWriter)`, `Stream format, written (StreamWriter, StreamEncoder)`, `Alignment chosen by the caller (IpcWriteOptions)`, `Metadata version 4, and messages without the prefix, written`, `pyarrow: tensors, read and written`, `pyarrow: sparse tensors, read and written`, `pyarrow: a batch's or a tensor's size before writing it`, `pyarrow: statistics of a read or a write (ReadStats, WriteStats)`, `pyarrow: columns decoded on several threads`.
-
-**Partly written, and counted as not written:**
-
-- `Type: UInt64`: `arr-int` gives a value above the signed 64-bit maximum as a negative number
 
 **Left out on purpose:**
 

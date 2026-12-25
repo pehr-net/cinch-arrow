@@ -12,7 +12,7 @@
   "Type: UInt8": {"ours": ["arrow/array.cinch:arr-int", "arrow/ipc.cinch:ipc-read", "arrow/ipc.cinch:ipc-write"], "tests": ["conformance/1.0.0-littleendian", "conformance/cpp-21.0.0"]},
   "Type: UInt16": {"ours": ["arrow/array.cinch:arr-int", "arrow/ipc.cinch:ipc-read", "arrow/ipc.cinch:ipc-write"], "tests": ["conformance/1.0.0-littleendian", "conformance/cpp-21.0.0"]},
   "Type: UInt32": {"ours": ["arrow/array.cinch:arr-int", "arrow/ipc.cinch:ipc-read", "arrow/ipc.cinch:ipc-write"], "tests": ["conformance/1.0.0-littleendian", "conformance/cpp-21.0.0"]},
-  "Type: UInt64": {"ours": ["arrow/array.cinch:arr-int", "arrow/ipc.cinch:ipc-read", "arrow/ipc.cinch:ipc-write"], "tests": ["conformance/1.0.0-littleendian", "conformance/cpp-21.0.0"], "partly": "`arr-int` gives a value above the signed 64-bit maximum as a negative number"},
+  "Type: UInt64": {"ours": ["arrow/array.cinch:arr-uint", "arrow/ipc.cinch:ipc-read", "arrow/ipc.cinch:ipc-write"], "tests": ["conformance/1.0.0-littleendian", "conformance/cpp-21.0.0"]},
   "Type: Float16": {"ours": ["arrow/array.cinch:arr-float", "arrow/ipc.cinch:ipc-read", "arrow/ipc.cinch:ipc-write"]},
   "Type: Float32": {"ours": ["arrow/array.cinch:arr-float", "arrow/ipc.cinch:ipc-read", "arrow/ipc.cinch:ipc-write"], "tests": ["conformance/1.0.0-littleendian", "conformance/cpp-21.0.0"]},
   "Type: Float64": {"ours": ["arrow/array.cinch:arr-float", "arrow/ipc.cinch:ipc-read", "arrow/ipc.cinch:ipc-write"], "tests": ["conformance/1.0.0-littleendian", "conformance/cpp-21.0.0"]},

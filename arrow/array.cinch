@@ -33,11 +33,12 @@
 --
 -- An accessor tells three answers apart: `Ok (Some v)` a value, `Ok None` a null, and
 -- `Err` a slot it cannot read: one past the end (`OutOfRange`), an array of another type
--- (`WrongType`), a buffer too short for the slot, or text that is not UTF-8. A bad array
+-- (`WrongType`), a uint64 too large for `arr-int` (`Overflow`), a buffer too short for the
+-- slot, or text that is not UTF-8. A bad array
 -- never reads out of bounds. Whether a slot is null is read from its validity bit only when
 -- the array's null count is not 0: a file that states a wrong count is not found out here.
 
-import arrow/buf (append, filter-list, map-list, ArrowError, BadUtf8, BoolSlots, Buf, buf-bytes, buf-of, buf-slice, buf-sum-ints, count-i64, FloatSlots, half-to-f64, i64-text, IntSlots, Malformed, nat-of, OutOfRange, pair-one, pair-two, rd-i32, rd-i64, rd-u16, rd-u32, rd-u64, rd-u8, sign-extend, StrSlots, sum-int-view, Unsupported, with-bool-slots, with-float-slots, with-int-slots, with-str-slots, WrongType)
+import arrow/buf (append, filter-list, map-list, ArrowError, BadUtf8, BoolSlots, Buf, buf-bytes, buf-of, buf-slice, buf-sum-ints, count-i64, FloatSlots, half-to-f64, i64-text, IntSlots, Malformed, nat-of, OutOfRange, Overflow, pair-one, pair-two, rd-i32, rd-i64, rd-u16, rd-u32, rd-u64, rd-u8, sign-extend, StrSlots, sum-int-view, Unsupported, with-bool-slots, with-float-slots, with-int-slots, with-str-slots, WrongType)
 import data/bytes as bytes
 import data/bytes/build as build
 import data/bytes-builder (BytesBuilder, len)
@@ -56,7 +57,7 @@ export ArrowType (..), Field (..), Fields (..), ArrowArray (..), Arrays (..), Di
 export Batch (..), Table (..)
 export field, fields-list, fields-of, arrays-list, arrays-of, arr-children, child-fields
 export layout, layout-type, has-validity, offset-width, fixed-bytes, is-view, int-width, part-buf, array-buffers
-export arr-valid, arr-int, arr-float, arr-bool, arr-fixed, arr-utf8, arr-utf8-raw, arr-binary
+export arr-valid, arr-int, arr-uint, arr-int-bits, arr-float, arr-bool, arr-fixed, arr-utf8, arr-utf8-raw, arr-binary
 export arr-offset, arr-range, slot-range, arr-union, arr-run, arr-dict-slot, union-position
 export f64-to-half
 export arr-from-ints, arr-from-bools, arr-from-strings, arr-build, bitmap
@@ -345,8 +346,8 @@ present a i r = case arr-valid a i of
       Ok v -> Ok (Some v))
     else Ok None
 
--- | Integer `i` of a `width`-bit buffer. A uint64 above the I64 maximum wraps
--- negative; callers that need the full range read `values` themselves.
+-- | Integer `i` of a `width`-bit buffer as 64 bits: a uint64 above the largest I64 comes out
+-- negative.
 int-at: Buf -> I64 -> I64 -> Bool -> Result ArrowError I64
 int-at b i width is-signed =
   let p = wrapping-mul-i64 i (wrapping-shr-i64 width 3) in
@@ -356,9 +357,31 @@ int-at b i width is-signed =
     else rd-i64 b p
 
 -- | Slot `i` of an integer-valued array: Int, Date, Time, Timestamp, Duration
--- or a year-month Interval, in the type's own unit.
+-- or a year-month Interval, in the type's own unit. `Err Overflow` for a uint64 above
+-- the largest I64: `arr-uint` reads it.
 arr-int: ArrowArray -> I64 -> Result ArrowError (Option I64)
 arr-int a i = case int-width a.kind of
+  Some (width, is-signed) ->
+    let bits = int-at a.values i width is-signed in
+    present a i (if is-signed || width < 64 then bits else within-i64 bits)
+  None -> Err WrongType
+
+-- | The 64 bits of a uint64 as an I64, refused when they are more than one holds.
+within-i64: Result ArrowError I64 -> Result ArrowError I64
+within-i64 r = case r of
+  Ok v -> if v < 0 then Err Overflow else Ok v
+  Err e -> Err e
+
+-- | Slot `i` of an array of unsigned integers of any width; `WrongType` for signed ones.
+arr-uint: ArrowArray -> I64 -> Result ArrowError (Option U64)
+arr-uint a i = case a.kind of
+  TInt width False -> present a i (result/map wrapping-i64-to-u64 (int-at a.values i width False))
+  _ -> Err WrongType
+
+-- | Slot `i` of an integer-valued array as 64 bits, a uint64's read as an I64's: for comparing
+-- two slots of one type and for arithmetic modulo 2^64.
+arr-int-bits: ArrowArray -> I64 -> Result ArrowError (Option I64)
+arr-int-bits a i = case int-width a.kind of
   Some (width, is-signed) -> present a i (int-at a.values i width is-signed)
   None -> Err WrongType
 
@@ -612,6 +635,7 @@ arr-dict-slot: ArrowArray -> I64 -> Result ArrowError (Option (ArrowArray, I64))
 arr-dict-slot a i = case a.dict of
   NoDict -> Err WrongType
   DictChunks cs -> case arr-int a i of
+    Err Overflow -> Err (Malformed "dictionary index out of range")
     Err e -> Err e
     Ok None -> Ok None
     Ok (Some k) ->
@@ -689,6 +713,7 @@ with-children a kids = ArrowArray { kind = a.kind, len = a.len, nulls = a.nulls,
 -- | Every valid index lies within a dictionary of `size` entries.
 check-indices: ArrowArray -> I64 -> Result ArrowError Unit
 check-indices a size = each-slot a.len (\i -> case arr-int a i of
+  Err Overflow -> Err (Malformed "dictionary index out of range")
   Err _ -> Err (Malformed "dictionary index unreadable")
   Ok None -> Ok ()
   Ok (Some k) -> if 0 <= k && k < size then Ok () else Err (Malformed "dictionary index out of range"))
@@ -828,7 +853,7 @@ table-rows t = list/foldl (\acc b -> wrapping-add-i64 b.rows acc) 0 t.batches
 sum-ints: ArrowArray -> Nat -> I64 -> I64 -> Result ArrowError I64
 sum-ints a k i acc =
   if k == 0 then Ok acc
-    else case arr-int a i of
+    else case arr-int-bits a i of
       Err e -> Err e
       Ok v -> sum-ints a (k - 1) (wrapping-add-i64 i 1) (wrapping-add-i64 acc (option/from 0 v))
 
@@ -839,8 +864,8 @@ holds-ints a = case (int-width a.kind, a.dict) of
   (Some _, NoDict) -> True
   _ -> False
 
--- | The sum of an integer array's non-null values, through `buf-sum-ints`, in wrapping
--- 64-bit arithmetic. `WrongType` for any other array, a dictionary-encoded one included.
+-- | The sum of an integer array's non-null values, through `buf-sum-ints`, modulo
+-- 2^64: for unsigned integers, take the answer's 64 bits as unsigned. `WrongType` for any other array, a dictionary-encoded one included.
 array-sum: ArrowArray -> Result ArrowError I64
 array-sum a = case (int-width a.kind, a.dict) of
   (Some (width, is-signed), NoDict) -> buf-sum-ints a.values a.validity (not (eq-i64 a.nulls 0)) width is-signed a.len
@@ -850,7 +875,7 @@ array-sum a = case (int-width a.kind, a.dict) of
 column-sum: Table -> Nat -> Result ArrowError I64
 column-sum t col = sum-batches array-sum t col
 
--- | `array-sum` read slot by slot through `arr-int`: the reference the
+-- | `array-sum` read slot by slot through `arr-int-bits`: the reference the
 -- kernel is checked against.
 array-sum-slots: ArrowArray -> Result ArrowError I64
 array-sum-slots a = if holds-ints a then sum-ints a (nat-of a.len) 0 0 else Err WrongType
@@ -874,7 +899,7 @@ sum-arrays f columns acc = case acc of
       Err WrongType -> sum-arrays f rest (Ok n)
       Err e -> Err e
 
--- | `k` given a view of integer array `a`'s slots (`int-slot-of`, `sum-int-view`)
+-- | `k` given a view of integer array `a`'s slots (`int-slot-of`, `uint-slot-of`, `sum-int-view`)
 -- that enters its mappings once, where a read through `arr-int` enters them per slot
 -- and allocates its answer. The view cannot leave `k`. `None` for an array not of integers or not in a mapping:
 -- read that one through `arr-int`.
@@ -911,7 +936,7 @@ with-str-array a k = case a.kind of
   TLargeBinary -> with-str-slots a.offsets a.values a.validity (masked-of a) 8 a.len k
   _ -> k None
 
--- | `array-sum` read slot by slot through `with-int-array`, or `arr-int` where that
+-- | `array-sum` read slot by slot through `with-int-array`, or `arr-int-bits` where that
 -- gives no reader.
 array-sum-reader: ArrowArray -> Result ArrowError I64
 array-sum-reader a = if holds-ints a then with-int-array a (\r -> case r of
