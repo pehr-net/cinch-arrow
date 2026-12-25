@@ -6,6 +6,10 @@ Stage 3, and Stages 2 and 3 must agree byte for byte). Everything measured befor
 page used the seed. This page starts over on Stage 3: build it on the VM, time each stage,
 run the Arrow gold tests and the FlatBuffers suite with it, then the benches.
 
+The times given for patched Stage 3 are not what Cinch gives today: it does not have those patches
+yet. Patch 0011, which makes the largest difference, reaches a program only through our driver,
+`cinch-project`, never through `cinch build`.
+
 ## Building it
 
 `python3 infra/stage3.py fetch`, then `python3 infra/stage3.py build`: upstream's ladder,

@@ -20,14 +20,35 @@ here](#working-here)). Every recursion is proved to terminate but one, a sum loo
 `#[diverges]` that only the timing programs call, to price the counter a termination proof
 needs. How the library is made, and why, is [docs/design.md](docs/design.md).
 
-Not done or not covered: compressed bodies need the codecs of `codecs/`, which are Rust; text is
-not checked to be UTF-8, nor a stated null count against the validity bits; tensors, sparse
+Not done or not covered: compressed bodies need the codecs of `codecs/`, which are Rust; tensors, sparse
 tensors and Arrow's C data interface are not read or written. The proofs are about termination
 and staying inside a buffer, not that the values read are the right ones, which the gold files
 test. The Python and Rust packages ([docs/package-readme.md](docs/package-readme.md)) have not
-been built or tested yet. Two known faults: a small file whose buffers all name the same bytes
-can make the reader or the writer use memory without limit until the process ends, and a table
-of several hundred thousand buffers can overflow the stack when written.
+been built or tested yet.
+
+## Known faults
+
+Found on 2026-12-25 and not repaired yet. The first three give wrong data without an error, so do
+not use this library on files you did not make.
+
+- **A bad value reads as a null.** Opening a file checks its lengths, offsets and indexes, but
+  not that its text is UTF-8. `arr-utf8` returns `None` for a string that is not UTF-8, exactly as
+  it does for a null. The other accessors (`arr-int`, `arr-range` and the rest) turn every failed
+  read into `None` too: they meet one on an array you built yourself, or on a mapped file that
+  changed after it was opened. `None` is also the answer for a slot past the end and for a column
+  of another type.
+- **A null can read as a value.** A column's stated count of nulls is not compared with its
+  validity bits. When a file states 0, the bits are never looked at, and a slot they mark as null
+  comes back as whatever its bytes hold.
+- **A sum of 0 can mean there was no sum.** `column-sum` counts a column that is not of integers,
+  or cannot be read, as 0. Test the column's type first.
+- **A small file can use up the memory.** Buffers that all name the same bytes, or a footer that
+  lists one batch many times, are each copied where the file is byte-swapped or written again.
+  The process ends when memory runs out.
+- **A file with very many columns, buffers or batches overflows the stack**, when read as well as
+  when written, and the process ends without an error. On a thread with a stack of 2 MiB, as Rust
+  gives one, files with 300,000 columns, 400,000 buffers in one column (6.4 MB in all) and 100,000
+  batches each did it on 2026-12-25; the smallest that does is not known.
 
 ## What works
 
@@ -38,7 +59,8 @@ of several hundred thousand buffers can overflow the stack when written.
 | IPC | File and stream formats, told apart by the file's opening magic; V5 metadata, and V4 from before Arrow 1.0 (unions with a validity bitmap); reads pre-0.15 unprefixed messages; reads big-endian files, swapping to little-endian; reads LZ4 and Zstandard bodies through Rust codecs | Writing streams, writing big-endian, writing compressed bodies |
 | Memory | Arrow layout; read arrays are views into the file, held in memory or mapped (Linux), the mapping living as long as any view | The C data interface |
 
-Anything refused comes back as `Err (Unsupported ...)`, never as wrong data.
+A type or feature this table lists as refused comes back as `Err (Unsupported ...)`. A bad value inside a
+file can still come back as a null: see [Known faults](#known-faults).
 
 ## What is proved, and what is tested
 
@@ -173,6 +195,11 @@ also a differential test. Stage 3 emits a `foreign export` as a plain C symbol, 
 library, and `--route rust|python` into a crate's static library or a wheel
 (cinch-bindings' project/README.md, "Library mode" and "Routes", give what it does and
 the rule a caller keeps).
+
+**The times below come from a Cinch with patches of ours that Cinch does not have yet**, unless a
+column says unpatched or pinned. A program you build with Cinch's own `cinch build` may be slower:
+without patch 0011 the column sums took 11 to 23 times as long. That patch reaches a program only
+through our driver, `cinch-project`, never through `cinch build`, whichever compiler has it.
 
 ### The newest run
 
