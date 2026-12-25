@@ -285,14 +285,9 @@ Every difference is significant at p < 0.05 (Wilcoxon's signed-rank test on the 
 
 What each checks of its input:
 
-- every other case, cinch-arrow: lengths, offsets (read in the source, ipc-read-buf at 469dc13)
-- every other case, arrow-rs: lengths, offsets, null counts (read in the source, arrow 60.2.0, ArrayDataBuilder::build and its validate_data)
 - `checked/`, cinch-arrow: lengths, offsets, null counts (read in the source, arrow/validate.cinch, ipc-read-valid at 469dc13)
 - `checked/`, arrow-rs: lengths, offsets, null counts (read in the source, arrow 60.2.0, ArrayDataBuilder::build and its validate_data)
 - `checked/`, pyarrow: lengths, offsets, null counts (read in the source, Arrow C++ 23.0.1, reader.cc ArrayLoader::ReadBuffer, then validate.cc ValidateLayout and ValidateNulls through validate(full=True))
-- `skip-validation/`, cinch-arrow: lengths, offsets (read in the source, ipc-read-buf at 469dc13)
-- `skip-validation/`, arrow-rs: lengths, offsets (read in the source, arrow 60.2.0, FileDecoder with with_skip_validation(true): ScalarBuffer::new and Buffer::slice_with_length)
-- `skip-validation/`, pyarrow: offsets (read in the source, Arrow C++ 23.0.1, reader.cc ArrayLoader::ReadBuffer: an offset's sign and alignment and a length's sign; a buffer is not held to its column's rows)
 <!-- portbench:end -->
 
 <!-- portbench:begin compare-skip-validation -->
@@ -319,11 +314,6 @@ Not like for like: Cinch checks lengths, which pyarrow does not.
 
 What each checks of its input:
 
-- every other case, cinch-arrow: lengths, offsets (read in the source, ipc-read-buf at 469dc13)
-- every other case, arrow-rs: lengths, offsets, null counts (read in the source, arrow 60.2.0, ArrayDataBuilder::build and its validate_data)
-- `checked/`, cinch-arrow: lengths, offsets, null counts (read in the source, arrow/validate.cinch, ipc-read-valid at 469dc13)
-- `checked/`, arrow-rs: lengths, offsets, null counts (read in the source, arrow 60.2.0, ArrayDataBuilder::build and its validate_data)
-- `checked/`, pyarrow: lengths, offsets, null counts (read in the source, Arrow C++ 23.0.1, reader.cc ArrayLoader::ReadBuffer, then validate.cc ValidateLayout and ValidateNulls through validate(full=True))
 - `skip-validation/`, cinch-arrow: lengths, offsets (read in the source, ipc-read-buf at 469dc13)
 - `skip-validation/`, arrow-rs: lengths, offsets (read in the source, arrow 60.2.0, FileDecoder with with_skip_validation(true): ScalarBuffer::new and Buffer::slice_with_length)
 - `skip-validation/`, pyarrow: offsets (read in the source, Arrow C++ 23.0.1, reader.cc ArrayLoader::ReadBuffer: an offset's sign and alignment and a length's sign; a buffer is not held to its column's rows)
