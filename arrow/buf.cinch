@@ -40,6 +40,7 @@ data ArrowError
   | Unsupported String
   | Malformed String
   | OsError String I64
+  | TooLarge I64      -- decoded, it would pass this many bytes, the caller's limit
 
 count-i64: forall a. List a -> I64
 count-i64 xs = case xs of
