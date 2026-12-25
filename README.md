@@ -45,6 +45,9 @@ not use this library on files you did not make.
 - **A small file can use up the memory.** Buffers that all name the same bytes, or a footer that
   lists one batch many times, are each copied where the file is byte-swapped or written again.
   The process ends when memory runs out.
+- **A caller cannot limit the memory a compressed file takes.** A buffer's stated length is held only
+  to what its codec can reach, 65,536 times the stored bytes for Zstandard and 256 times for LZ4,
+  and each buffer is allocated at that length. A 1 MB file can ask for 64 GB.
 - **Writing a table of very many buffers can overflow the stack**, at some hundreds of
   thousands by our estimate, since the writer takes a stack frame for each.
 
@@ -128,15 +131,16 @@ file can still come back as a null: see [Known faults](#known-faults).
 - **The in-memory form is the IPC form.** An `Array` holds its validity bitmap, offsets
   and values exactly as Arrow lays them out, so writing is serialising buffers, not
   converting. An empty validity buffer means no nulls, as the format allows.
-- **Every read is checked.** Each byte the reader loads carries a proved bound, and a read
+- **Every read is checked for its place, not its value.** Each byte the reader loads carries a proved bound, and a read
   outside its buffer returns `Err` (`proofs` in `port.json` states what is proved and what
   is trusted; the column kernels below load by address after one check). A length from the
   file is multiplied exactly, so one whose size passes 2^63 is too long rather than small. A
   reader also refuses any buffer too short for its array's length, offsets that fall
   or overrun, a view outside its data buffer, a list view or union slot outside its
   child, run ends that do not rise or do not cover the array, and a dictionary index
-  outside its dictionary, so a malformed file fails at read time rather than showing up
-  later as nulls. A batch's row count must be each of its columns' length, and a compressed
+  outside its dictionary, so a file malformed in one of these ways fails at read time. Two things
+  are not checked: that text is UTF-8, and that a stated null count agrees with the validity
+  bits ([Known faults](#known-faults)). A batch's row count must be each of its columns' length, and a compressed
   buffer's stated length at most what its codec can expand to. `malformed.cinch` holds a file
   for each, and `conformance/malformed.py` changes one stated size at a time in others. Accessors test an index or range
   again where they use it, since a mapped file can change after it was read.

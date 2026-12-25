@@ -603,8 +603,8 @@ check-values a =
       t -> if delimited t then check-delimited a else if is-list-view t then check-list-view a else Ok ()
 
 -- | Refuse an array whose buffers are too short for its length or whose
--- offsets, views, type ids or run ends point outside it, so bad data is
--- reported here rather than read later as nulls.
+-- offsets, views, type ids or run ends point outside it. Not checked here: that
+-- text is UTF-8, or that `nulls` agrees with the validity bits.
 check-array: ArrowArray -> Result ArrowError ArrowArray
 check-array a = do
   negative <-? refuse-if (a.len < 0 || a.nulls < 0 || a.len < a.nulls) (Malformed "field node counts")
