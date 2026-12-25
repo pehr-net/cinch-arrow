@@ -23,6 +23,10 @@ arrow-testing checkout (data/arrow-ipc-stream/integration/<dir>/), it:
      writes the case's file from the JSON too, and this driver must read it
      back equal to the JSON: a file an earlier writer made stays readable.
 
+VALUES then reads the gold file, its stream and our own file with every array's values checked, and
+must answer as pyarrow's `validate(full=True)` does. Eight gold files hold dates that are not whole
+days or decimals past their precision, which both refuse; reading them unchecked is step 1.
+
 The gold files' batches hold at most 20 rows, fewer than the 64 slots of one
 validity word, so they never reach the kernel's word loop. When pyarrow imports,
 one more file does: every integer type in batches of 1,000 and 333 rows, the
@@ -72,6 +76,22 @@ def pyarrow_equal(ours, gold):
         return a.read_all().equals(b.read_all())
 
 
+def pyarrow_valid(path):
+    """None when pyarrow is absent, else whether it finds every value of the file or stream sound."""
+    try:
+        import pyarrow as pa  # noqa: PLC0415 - optional, as above
+        import pyarrow.ipc as ipc  # noqa: PLC0415
+    except ImportError:
+        return None
+    with (ipc.open_stream if path.suffix == ".stream" else ipc.open_file)(path) as f:
+        table = f.read_all()
+    try:
+        table.validate(full=True)
+    except pa.ArrowInvalid:
+        return False
+    return True
+
+
 def run_case(driver, gold_dir, case, work, writer=None, arrow_rs=None, show=False):
     """One case: ('pass' | 'not covered' | 'FAIL', detail)."""
     json_path = work / f"{gold_dir.name}_{case}.json"
@@ -106,6 +126,14 @@ def run_case(driver, gold_dir, case, work, writer=None, arrow_rs=None, show=Fals
     if same is False:
         return "FAIL", "pyarrow reads our file as different from the gold file"
     notes = [] if same else ["(no pyarrow: cross-check skipped)"]
+    for path in (gold_arrow, gold_stream, ours) if same else ():
+        if not path.exists():
+            continue
+        status, out = run(driver, "VALUES", json_path, path)
+        if status not in (0, 2) or (status == 0) != pyarrow_valid(path):
+            return "FAIL", f"VALUES of {path.name}: exit {status} {out}; pyarrow {'takes' if pyarrow_valid(path) else 'refuses'} it"
+        if status and path == gold_arrow:
+            notes.append(f"values refused, as by pyarrow: {out}")
     if arrow_rs:
         done = subprocess.run([str(arrow_rs), str(ours), str(gold_arrow), *(["--show"] if show else [])],
                               capture_output=True, text=True, check=False)

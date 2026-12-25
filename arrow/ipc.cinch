@@ -69,7 +69,7 @@ import data/result as result
 import data/string as string
 
 export Codec (..), Body (..), DictBody (..), Scan (..)
-export ipc-read, ipc-read-buf, ipc-scan, ipc-scan-stream, ipc-scan-any, ipc-assemble, ipc-write
+export ipc-read, ipc-read-buf, ipc-scan, ipc-scan-stream, ipc-scan-any, ipc-assemble, ipc-assemble-with, ipc-write
 
 -- A heap value is made per use, by a function of Unit, never held in a
 -- top-level constant: an optimised Cinch build (`--opt-level` 1 or more)
@@ -622,7 +622,7 @@ check-values a =
 
 -- | Refuse an array whose buffers are too short for its length or whose
 -- offsets, views, type ids or run ends point outside it. Not checked here: that
--- text is UTF-8, or that `nulls` agrees with the validity bits.
+-- text is UTF-8, or that `nulls` agrees with the validity bits, which `arrow/validate` checks.
 check-array: ArrowArray -> Result ArrowError ArrowArray
 check-array a = do
   negative <-? refuse-if (a.len < 0 || a.nulls < 0 || a.len < a.nulls) (Malformed "field node counts")
@@ -851,46 +851,64 @@ ipc-scan-any b =
     Ok opening -> if buf-equals opening (magic ()) then ipc-scan b else ipc-scan-stream b
     Err _ -> ipc-scan-stream b
 
+-- `judge`, below, is what a reader asks of each column and dictionary beyond `check-array`: `Ok` to
+-- keep it. It is given the array before any dictionary is attached, so each array of a file is asked
+-- about once.
+
 -- | One dictionary batch applied to the dictionaries read before it.
-apply-dictionary: Bool -> List (I64, Field) -> Dicts -> DictBody -> Result ArrowError Dicts
-apply-dictionary big dfs ds d = do
+apply-dictionary: (ArrowArray -> Result ArrowError Unit) -> Bool -> List (I64, Field) -> Dicts -> DictBody -> Result ArrowError Dicts
+apply-dictionary judge big dfs ds d = do
   vf <-? need (string/concat "schema field for dictionary " (i64-text d.dkey)) (id-lookup d.dkey dfs)
   got <-? read-arrays big d.dbody [vf]
   column <-? (case pair-two got of
                 Cons c Nil -> Ok c
                 _ -> bad "dictionary batch is not one column")
+  judged <-? judge column
   values <-? attach ds vf column
   add-dict ds d.dkey d.ddelta values
 
-apply-dictionaries: Bool -> List (I64, Field) -> List DictBody -> Dicts -> Result ArrowError Dicts
-apply-dictionaries big dfs dicts ds = case dicts of
+apply-dictionaries: (ArrowArray -> Result ArrowError Unit) -> Bool -> List (I64, Field) -> List DictBody -> Dicts -> Result ArrowError Dicts
+apply-dictionaries judge big dfs dicts ds = case dicts of
   Nil -> Ok ds
-  Cons d rest -> case apply-dictionary big dfs ds d of
+  Cons d rest -> case apply-dictionary judge big dfs ds d of
     Err e -> Err e
-    Ok next -> apply-dictionaries big dfs rest next
+    Ok next -> apply-dictionaries judge big dfs rest next
 
-assemble-batch: Bool -> List Field -> Dicts -> Body -> Result ArrowError Batch
-assemble-batch big fields ds b = do
+judge-all: (ArrowArray -> Result ArrowError Unit) -> List ArrowArray -> Result ArrowError Unit
+judge-all judge xs = case xs of
+  Nil -> Ok ()
+  Cons a rest -> case judge a of
+    Err e -> Err e
+    Ok _ -> judge-all judge rest
+
+assemble-batch: (ArrowArray -> Result ArrowError Unit) -> Bool -> List Field -> Dicts -> Body -> Result ArrowError Batch
+assemble-batch judge big fields ds b = do
   got <-? read-arrays big b fields
   let rows = pair-one got
   same-length <-? refuse-if (rows < 0 || not (every (\c -> eq-i64 c.len rows) (pair-two got)))
                     (Malformed "a column's length is not the batch's")
+  judged <-? judge-all judge (pair-two got)
   columns <-? attach-all ds fields (pair-two got) Nil
   Ok (Batch { rows = rows, columns = columns })
 
-assemble-batches: Bool -> List Field -> Dicts -> List Body -> List Batch -> Result ArrowError (List Batch)
-assemble-batches big fields ds bodies acc = case bodies of
+assemble-batches: (ArrowArray -> Result ArrowError Unit) -> Bool -> List Field -> Dicts -> List Body -> List Batch -> Result ArrowError (List Batch)
+assemble-batches judge big fields ds bodies acc = case bodies of
   Nil -> Ok (reverse acc)
-  Cons b rest -> case assemble-batch big fields ds b of
+  Cons b rest -> case assemble-batch judge big fields ds b of
     Err e -> Err e
-    Ok batch -> assemble-batches big fields ds rest (Cons batch acc)
+    Ok batch -> assemble-batches judge big fields ds rest (Cons batch acc)
 
 -- | The table a scan describes. Every body must be stored plain: a scan of a
 -- compressed file goes through `arrow/compress` first.
 ipc-assemble: Scan -> Result ArrowError Table
-ipc-assemble s = do
-  ds <-? apply-dictionaries s.sbig (dict-fields s.sfields) s.sdicts (Dicts { known = Nil })
-  batches <-? assemble-batches s.sbig s.sfields ds s.sbatches Nil
+ipc-assemble s = ipc-assemble-with (\_ -> Ok ()) s
+
+-- | `ipc-assemble`, `judge` asked about each column of each batch and each dictionary batch: the
+-- first `Err` it gives is the answer.
+ipc-assemble-with: (ArrowArray -> Result ArrowError Unit) -> Scan -> Result ArrowError Table
+ipc-assemble-with judge s = do
+  ds <-? apply-dictionaries judge s.sbig (dict-fields s.sfields) s.sdicts (Dicts { known = Nil })
+  batches <-? assemble-batches judge s.sbig s.sfields ds s.sbatches Nil
   Ok (Table { schema = s.sfields, metadata = s.smeta, batches = batches })
 
 -- | Read a file or a stream held in any `Buf` whose bodies are stored plain.

@@ -15,7 +15,8 @@
 -- top-level column's `column-sum` and `column-sum-reader` to equal
 -- `column-sum-slots`: the bulk kernel and the one-entry slot reader against the
 -- slot-by-slot reference. It also requires every top-level array's view (integer,
--- float, boolean or string) to read each slot as the checked accessors do. The driver links the codecs'
+-- float, boolean or string) to read each slot as the checked accessors do. VALUES, also ours, reads
+-- the Arrow file with `arrow/validate` checking every array. The driver links the codecs'
 -- shared library, which it finds at run time through LD_LIBRARY_PATH
 -- (the `conformance` step, steps/conformance.sh). The runner
 -- crosses implementations with these two modes: one writes a file from JSON,
@@ -29,10 +30,11 @@
 
 import arrow/array (arr-binary, arr-bool, arr-float, arr-int, ArrowArray, Batch, column-sum, column-sum-reader, column-sum-slots, Table, with-bool-array, with-float-array, with-int-array, with-str-array)
 import arrow/buf (ArrowError, BadMagic, BadUtf8, bool-slot-of, BoolSlots, Buf, buf-len, count-i64, float-slot-of, FloatSlots, i64-text, int-slot-of, IntSlots, Malformed, nat-of, OsError, OutOfRange, rd-u8, str-byte-of, str-slot-of, StrSlots, TooLarge, Truncated, Unsupported, WrongType)
-import arrow/compress (ipc-read-buf-compressed)
+import arrow/compress (default-max-out, ipc-read-buf-compressed, ipc-read-buf-compressed-with)
 import arrow/integration (json-table, table-diff)
 import arrow/ipc (ipc-write)
 import arrow/mapped (map-file)
+import arrow/validate (validate-array)
 import data/bool as bool
 import data/bytes as bytes
 import data/core (Err, None, Ok, Option, Result, Some)
@@ -253,11 +255,24 @@ sums a = do
                            (string/concat ", slots " (sum-text (column-sum-slots t k)))))))))
             1
 
+-- | Reads the Arrow file with every array's values checked.
+values: Args -> [IO] Int
+values a = do
+  mapped <- map-file (path/from-string a.arrow)
+  case mapped of
+    Err e -> fail-with e
+    Ok file -> do
+      read <- ipc-read-buf-compressed-with validate-array default-max-out file
+      case read of
+        Err e -> fail-with e
+        Ok _ -> 0
+
 run: Args -> [IO] Int
 run a =
   if a.mode == "JSON_TO_ARROW" then json-to-arrow a
     else if a.mode == "VALIDATE" then validate a
     else if a.mode == "SUMS" then sums a
+    else if a.mode == "VALUES" then values a
     else do
       _ <- say (string/concat "unsupported mode: " a.mode)
       64
@@ -270,6 +285,6 @@ main = do
     Ok ws ->
       let a = foldl take-arg (Args { json = "", arrow = "", mode = "" }) ws in
       if a.json == "" || a.arrow == "" then do
-          _ <- say "usage: json-integration-test --json=PATH --arrow=PATH --mode=JSON_TO_ARROW|VALIDATE|SUMS"
+          _ <- say "usage: json-integration-test --json=PATH --arrow=PATH --mode=JSON_TO_ARROW|VALIDATE|SUMS|VALUES"
           64
         else run a
