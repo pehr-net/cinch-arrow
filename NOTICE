@@ -7,3 +7,33 @@ An independent implementation of the Apache Arrow columnar format and IPC format
 written in deference to their authors. Not affiliated with or endorsed by the Apache
 Software Foundation, the Apache Arrow project or the Cinch project. Apache Arrow and
 Arrow are trademarks of the Apache Software Foundation.
+
+Written from Apache Arrow's format documents (apache/arrow 27.0.0, Apache-2.0, Copyright
+2016-2026 The Apache Software Foundation): arrow/metadata.cinch holds the tables of its
+format/*.fbs files as Cinch values, and the reader and writer follow docs/source/format/.
+
+arrow-rs (apache/arrow-rs 60.2.0, Apache-2.0, Copyright 2016-2026 The Apache Software
+Foundation) was open while parts of this were written. The metadata writer in
+arrow/ipc.cinch makes the calls of its arrow-ipc/src/convert.rs and writer.rs in their
+order, so that part is derived from it. The integration driver keeps the command line of its
+driver, and the docs cite its code by line. arrow/metadata.cinch verifies at the default limits
+of the FlatBuffers Rust runtime, which arrow-rs uses too.
+
+From the NOTICE file of apache/arrow-rs; apache/arrow's opens with the same lines. Their other
+entries are for code not used here.
+
+    Apache Arrow
+    Copyright 2016-2026 The Apache Software Foundation
+
+    This product includes software developed at
+    The Apache Software Foundation (http://www.apache.org/).
+
+The rest was compared with both libraries' code on 2026-12-24 and follows the format's
+documents rather than either's structure. It takes three choices from them: in
+arrow/array.cinch, the limit of 64 nested levels, Arrow C++'s kMaxNestingDepth
+(cpp/src/arrow/ipc/options.h); in arrow/integration.cinch, from arrow-rs's integration tests,
+that a value under a null slot is not compared and that floats compare by their bits.
+
+Nothing is copied unchanged from either. Fetched when a step needs them and never copied
+here: the gold files of apache/arrow-testing (Apache-2.0), and the Rust crates each
+Cargo.lock names, lz4_flex and ruzstd (MIT) among them.
