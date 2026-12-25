@@ -126,7 +126,7 @@ def totals():
     import pyarrow as pa  # noqa: PLC0415
 
     ints = pa.array([7] * ROWS, pa.int64())
-    words = pa.DictionaryArray.from_arrays(pa.array([0, 1] * ROWS, pa.int32())[:ROWS],
+    words = pa.DictionaryArray.from_arrays(pa.array(([0, 1] * ROWS)[:ROWS], pa.int32()),
                                            pa.array(['a' * 4096, 'b' * 4096], pa.binary(4096)))
     zeros = pa.Array.from_buffers(pa.int64(), 1 << 23, [None, pa.py_buffer(bytes(64 << 20))])
     for codec in ('lz4', 'zstd'):
