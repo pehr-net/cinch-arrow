@@ -1,6 +1,6 @@
 -- | cinch-arrow called from Rust and Python (cinch-ports' docs/callable.md): what a program
 -- wants of it beside its own Arrow library, through cinch-bindings' rust and python routes.
--- Each export is a thin wrapper over arrow/validate, whose reader checks every value, since the
+-- Each export is a thin wrapper over arrow/ipc, whose `ipc-read` checks every value, since the
 -- caller's bytes can come from anywhere. None opens a file: the caller lends the bytes, which are
 -- copied once. embed.cinch maps a file instead.
 --
@@ -32,7 +32,7 @@
 
 import arrow/array (array-sum, sum-columns)
 import arrow/buf (ArrowError, BadMagic, BadUtf8, buf-of, Malformed, Truncated, Unsupported)
-import arrow/ipc (ipc-write)
+import arrow/ipc (ipc-read, ipc-write)
 import data/core (Err, Ok)
 import data/machine (wrapping-sub-i64)
 import route/lent (lent-at, lent-bytes, lent-out)
