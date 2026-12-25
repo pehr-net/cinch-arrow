@@ -16,10 +16,13 @@ patches in the Cinch Patch Series are offered to them, theirs to take, change or
 run on the VM [Where Cinch runs](#where-cinch-runs) describes, with Cinch at commit
 `e5cec2255531` (2026-12-22) and Rust 1.100.1.** Both programs typecheck, the round trip in `main.cinch`
 runs clean, mapped reads included, and the driver validates all 91 gold files and their 91
-streams, built at the default level and at `--opt-level 2`. At Cinch `078988572`
-(2026-12-24), on Stage 3 with the whole Cinch Patch Series, the driver validates the same 91
-gold files; [Where Cinch runs](#where-cinch-runs) says which four patches it needs. Every recursion is proved
-to terminate; none is marked `#[diverges]`. Getting there
+streams, built at the default level and at `--opt-level 2`. At Cinch `dd48b4847`,
+on Stage 3 with no patches and built with cinch-flatbuffers' main branch at `e0f5814`, the
+round trip, the malformed files and the 91 gold files pass, and every claim of
+[proofs/result.json](proofs/result.json) was checked. The cinch-flatbuffers release pinned
+here needs two patches ([Where Cinch runs](#where-cinch-runs)). Every recursion is proved
+to terminate but one, a sum loop marked `#[diverges]` that only the timing programs call, to
+price the counter a termination proof needs. Getting there
 took a list of fixes the documentation did not prepare us for; the friction log
 gives each, with the change to Cinch or its docs that would have saved it.
 
