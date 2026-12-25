@@ -56,9 +56,12 @@ Each takes bytes, opens no file and keeps nothing between calls.
 - Text is not checked to be UTF-8, and a column's stated count of nulls is not compared with
   its validity bits.
 - Compressed files and streams are refused, with code 4.
-- Each call copies its input once. `to_ipc_file` sets no limit on its output,
-  which can be much larger than the input when columns share one buffer: check the size you
-  can afford before giving it input you do not trust.
+- Each call copies its input once from Rust, and once or twice from Python: twice when it is
+  given anything but `bytes`. `to_ipc_file` holds the input and its output together.
+  A file whose buffers overlap, or whose footer lists a message twice, is refused with code 3,
+  so a small file cannot ask for a large copy.
+- When memory runs out the process ends: there is no exception and no `Err`. The library's own
+  heap stops at 8 GiB unless the environment says otherwise. Check the size you can afford.
 - The built library is for Linux on x86-64, glibc.
 
 ## Licence

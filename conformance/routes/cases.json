@@ -1,5 +1,5 @@
 {
- "_": "Route cases for cinch-arrow.cinch, run from Rust and Python alike by the kit's exports step (cinch-ports README, m11). An error is the code the module's header gives. From arrow-testing at 5a26d35785ff8761e56d79eebff971f6f737e18c, data/arrow-ipc-stream/integration/: stream and file are cpp-21.0.0/generated_duplicate_fieldnames, big-endian 1.0.0-bigendian/generated_duplicate_fieldnames.arrow_file, v4-stream 0.14.1/generated_map.stream, dictionary 4.0.0-shareddict/generated_shared_dict.arrow_file, zstd 2.0.0-compression/generated_uncompressible_zstd.arrow_file. The rest change one of those: stream-cut is stream's first 700 bytes, file-cut file's first 1000, rows-differ is file with its batch's row count (byte 0x1a0) raised to 2, index-past-dictionary is dictionary with an index (0x2c2) of 3 into 3 entries, offsets-fall is dictionary with a string offset (0x1cc) of 7 before one of 6. sum's answers are the DATA of the valid integer slots in the gold files' own JSON: 93 for file, none for big-endian.",
+ "_": "Route cases for cinch-arrow.cinch, run from Rust and Python alike by the kit's exports step (cinch-ports README, m11). An error is the code the module's header gives. From arrow-testing at 5a26d35785ff8761e56d79eebff971f6f737e18c, data/arrow-ipc-stream/integration/: stream and file are cpp-21.0.0/generated_duplicate_fieldnames, big-endian 1.0.0-bigendian/generated_duplicate_fieldnames.arrow_file, v4-stream 0.14.1/generated_map.stream, dictionary 4.0.0-shareddict/generated_shared_dict.arrow_file, zstd 2.0.0-compression/generated_uncompressible_zstd.arrow_file. The rest change one of those: stream-cut is stream's first 700 bytes, file-cut file's first 1000, rows-differ is file with its batch's row count (byte 0x1a0) raised to 2, index-past-dictionary is dictionary with an index (0x2c2) of 3 into 3 entries, offsets-fall is dictionary with a string offset (0x1cc) of 7 before one of 6, buffers-overlap is file with two of its values buffers (0x210, 0x230) stated as the whole body. sum's answers are the DATA of the valid integer slots in the gold files' own JSON: 93 for file, none for big-endian.",
  "cases": [
   {"name": "check/stream", "export": "check", "args": [{"file": "stream.bin"}], "returns": 0},
   {"name": "check/file", "export": "check", "args": [{"file": "file.bin"}], "returns": 0},
@@ -11,6 +11,7 @@
   {"name": "check/rows-differ", "export": "check", "args": [{"file": "rows-differ.bin"}], "returns": 3},
   {"name": "check/index-past-dictionary", "export": "check", "args": [{"file": "index-past-dictionary.bin"}], "returns": 3},
   {"name": "check/offsets-fall", "export": "check", "args": [{"file": "offsets-fall.bin"}], "returns": 3},
+  {"name": "check/buffers-overlap", "export": "check", "args": [{"file": "buffers-overlap.bin"}], "returns": 3},
   {"name": "check/zstd", "export": "check", "args": [{"file": "zstd.bin"}], "returns": 4},
   {"name": "check/empty", "export": "check", "args": [{"hex": ""}], "returns": 1},
   {"name": "to-ipc-file/stream-cut", "export": "to_ipc_file", "args": [{"file": "stream-cut.bin"}], "error": 1},
@@ -18,6 +19,7 @@
   {"name": "to-ipc-file/rows-differ", "export": "to_ipc_file", "args": [{"file": "rows-differ.bin"}], "error": 3},
   {"name": "to-ipc-file/index-past-dictionary", "export": "to_ipc_file", "args": [{"file": "index-past-dictionary.bin"}], "error": 3},
   {"name": "to-ipc-file/offsets-fall", "export": "to_ipc_file", "args": [{"file": "offsets-fall.bin"}], "error": 3},
+  {"name": "to-ipc-file/buffers-overlap", "export": "to_ipc_file", "args": [{"file": "buffers-overlap.bin"}], "error": 3},
   {"name": "to-ipc-file/zstd", "export": "to_ipc_file", "args": [{"file": "zstd.bin"}], "error": 4},
   {"name": "sum/file", "export": "sum", "args": [{"file": "file.bin"}], "returns": 93},
   {"name": "sum/big-endian", "export": "sum", "args": [{"file": "big-endian.bin"}], "returns": 0},
