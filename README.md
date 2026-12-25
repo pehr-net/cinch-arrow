@@ -704,3 +704,55 @@ Copyright 2026 Pehr Anderson. Apache-2.0 ([LICENSE](LICENSE)), for the whole rep
 LLVM-exception since main `65ea4eeaa` (2026-12-21), which covers the compiler, its standard
 library and the `cinch-bootstrap` crate cinch-bindings' driver builds on; revisions before it
 carry no licence.
+
+## Feature coverage
+
+<!-- coverage:begin -->
+Counted by feature, so roughly, against the Rust crates arrow-ipc and arrow-schema 60.2.0, and pyarrow.ipc 25.0.1 where it has more: 91 public features, of which 90 are planned here.
+
+| | of all features | of the planned ones |
+|---|---|---|
+| Code | 64% (59 of 91) | 65% (59 of 90) |
+| Tests | 60% (55 of 91) | 61% (55 of 90) |
+| Proved safe | 0% (0 of 91) | 0% (0 of 90) |
+| Proved right | 0% (0 of 91) | 0% (0 of 90) |
+
+Code: we have it, for a program in Cinch; what Rust and Python can call is said elsewhere on this page. Tests: its answers were compared with the reference or an official test set. Proved safe: at least one of staying in bounds, never trapping and always ending is proved of it. Proved right: that it gives the right answer is proved. A type or a constant has nothing to prove, and is not ticked. Computed from the committed list and results, never typed in.
+
+**Not written yet:** `Canonical extension types as types of their own (Uuid, Json, Bool8, Opaque, FixedShapeTensor, VariableShapeTensor, TimestampWithOffset)`, `Dictionary deltas, written (DictionaryHandling::Delta)`, `Dictionary replacement in a stream, read`, `Dictionary replacement in a stream, written (DictionaryHandling::Resend)`, `pyarrow: unify_dictionaries, one dictionary for all batches of a file`, `Footer metadata (FileReader::custom_metadata, FileWriter::write_metadata)`, `pyarrow: metadata of one batch`, `Stream format, read batch by batch (StreamReader)`, `Stream format, decoded as its bytes arrive (StreamDecoder)`, `One batch of a file by its number (FileReader::set_index, FileDecoder)`, `Only the columns asked for (with_projection)`, `The schema alone, from a schema message (try_schema_from_ipc_buffer)`, `pyarrow: one message at a time (MessageReader, read_message)`, `pyarrow: one batch from its message (read_record_batch)`, `Read from or written to a caller's own stream (Read, Write)`, `LZ4 bodies, written`, `Zstandard bodies, written, with a level`, `Reading without those checks (with_skip_validation)`, `Refusing misaligned buffers instead of accepting them (with_require_alignment)`, `Limits on the footer's tables and depth, set by the caller`, `File format, written batch by batch (FileWriter)`, `Stream format, written (StreamWriter, StreamEncoder)`, `Alignment chosen by the caller (IpcWriteOptions)`, `Metadata version 4, and messages without the prefix, written`, `pyarrow: tensors, read and written`, `pyarrow: sparse tensors, read and written`, `pyarrow: a batch's or a tensor's size before writing it`, `pyarrow: statistics of a read or a write (ReadStats, WriteStats)`, `pyarrow: columns decoded on several threads`.
+
+**Partly written, and counted as not written:**
+
+- `Type: UInt64`: `arr-int` gives a value above the signed 64-bit maximum as a negative number
+- `What the metadata and buffers state, checked on reading`: a column's stated count of nulls is not compared with its validity bits, and text is checked as UTF-8 when it is read, not when the file is opened
+
+**Left out on purpose:**
+
+- `pyarrow: pandas frames, read and written`: pandas is a Python library
+<!-- coverage:end -->
+
+## Feature coverage: compute
+
+<!-- coverage:begin compute -->
+Counted by feature, so roughly, against the Rust crates arrow-select, arrow-ord, arrow-arith, arrow-cast, arrow-string and arrow-row 60.2.0, and pyarrow.compute 25.0.1 where it has more: 147 public features, of which 113 are planned here.
+
+| | of all features | of the planned ones |
+|---|---|---|
+| Code | 0% (0 of 147) | 0% (0 of 113) |
+| Tests | 0% (0 of 147) | 0% (0 of 113) |
+| Proved safe | 0% (0 of 147) | 0% (0 of 113) |
+| Proved right | 0% (0 of 147) | 0% (0 of 113) |
+
+Code: we have it, for a program in Cinch; what Rust and Python can call is said elsewhere on this page. Tests: its answers were compared with the reference or an official test set. Proved safe: at least one of staying in bounds, never trapping and always ending is proved of it. Proved right: that it gives the right answer is proved. A type or a constant has nothing to prove, and is not ticked. Computed from the committed list and results, never typed in.
+
+**Not written yet:** `filter`, `filter_record_batch`, `FilterBuilder and FilterPredicate, a mask prepared for reuse`, `prep_null_mask_filter`, `SlicesIterator`, `take`, `take_arrays`, `take_record_batch`, `concat`, `concat_batches`, `slice (arrow-array)`, `zip`, `ScalarZipper, prepared for reuse`, `nullif`, `interleave`, `interleave_record_batch`, `merge`, `merge_n`, `shift`, `BatchCoalescer`, `garbage_collect_dictionary, garbage_collect_any_dictionary`, `union_extract, union_extract_by_id`, `eq`, `neq`, `lt`, `lt_eq`, `gt`, `gt_eq`, `distinct`, `not_distinct`, `in_list, in_list_utf8`, `compare_byte_view`, `make_comparator`, `sort_to_indices`, `sort, sort_limit`, `partial_sort`, `partition_validity`, `lexsort, lexsort_to_indices`, `LexicographicalComparator, FixedLexicographicalComparator`, `rank`, `partition`, `and`, `or`, `and_kleene`, `or_kleene`, `and_not`, `not`, `is_null`, `is_not_null`, `sum_checked, sum_array_checked`, `product`, `product_checked`, `min, min_array, and min_ for each layout`, `max, max_array, and max_ for each layout`, `bool_and`, `bool_or`, `pyarrow: count`, `add`, `add_wrapping`, `sub`, `sub_wrapping`, `mul`, `mul_wrapping`, `div`, `rem`, `neg`, `neg_wrapping`, `multiply_fixed_point, and its checked and dyn forms`, `bitwise_and`, `bitwise_or`, `bitwise_xor`, `bitwise_not`, `bitwise_and_not`, `bitwise_shift_left`, `bitwise_shift_right`, `date_part`, `unary, try_unary, and their _mut forms`, `binary, try_binary, and their _mut forms`, `cast: integer to integer`, `cast: integer and float`, `cast: boolean and number`, `cast: number and string`, `cast: decimal to decimal`, `cast: decimal and integer`, `cast: decimal and float`, `cast: decimal and string`, `cast: dates, times and timestamps to each other`, `cast: dates, times and timestamps to string and back`, `cast: durations and intervals`, `cast: string and binary layouts to each other`, `cast: list layouts to each other, and their items`, `cast: struct by its fields`, `cast: to and from a dictionary`, `cast: to and from run ends`, `can_cast_types`, `display: a value as text`, `parse: a value from text`, `pretty: a table as text`, `base64: encode and decode`, `length, bit_length`, `substring`, `substring_by_char`, `starts_with`, `ends_with`, `contains`, `like, nlike`, `ilike, nilike`, `eq_ignore_ascii_case`, `concat_elements_dyn and its typed forms`, `regexp_is_match`, `regexp_match`, `RowConverter: rows as bytes that compare in order, and back`.
+
+**Partly written, and counted as not written:**
+
+- `sum, sum_array`: integers only; it wraps at 64 bits, not at the width of the column; and a column with no values gives 0, where arrow-rs gives none
+
+**Left out on purpose:**
+
+- `pyarrow: abs, sign`, `pyarrow: exp, expm1, sqrt, power`, `pyarrow: logarithms (ln, log10, log2, log1p, logb)`, `pyarrow: trigonometric and hyperbolic functions`, `pyarrow: round, ceil, floor, trunc, round_to_multiple`, `pyarrow: is_nan, is_inf, is_finite`, `pyarrow: xor, and_not_kleene`, `pyarrow: max_element_wise, min_element_wise`, `pyarrow: case_when, choose, coalesce, replace_with_mask`, `pyarrow: fill_null_forward, fill_null_backward, drop_null`, `pyarrow: index_in, index, indices_nonzero`, `pyarrow: first, last, min_max`, `pyarrow: mean, variance, stddev, skew, kurtosis`, `pyarrow: quantile, median, mode, tdigest, winsorize`, `pyarrow: unique, value_counts, count_distinct`, `pyarrow: cumulative_sum and the other running totals`, `pyarrow: pairwise_diff`, `pyarrow: partition_nth_indices, select_k_unstable`, `pyarrow: rank_quantile, rank_normal`, `pyarrow: inverse_permutation, scatter`, `pyarrow: case, capitals and reversal of text (utf8_upper, ascii_reverse and the like)`, `pyarrow: padding, trimming and centring of text`, `pyarrow: splitting, joining, repeating and replacing of text`, `pyarrow: tests of what text is made of (utf8_is_alpha and the like)`, `pyarrow: utf8_normalize`, `pyarrow: find_substring, count_substring, extract_regex`, `pyarrow: strftime, strptime`, `pyarrow: floor_temporal, ceil_temporal, round_temporal`, `pyarrow: time between two dates (days_between and the like)`, `pyarrow: assume_timezone, local_timestamp, is_dst`, `pyarrow: list_element, list_slice, list_flatten, list_parent_indices`, `pyarrow: make_struct, struct_field, map_lookup`, `pyarrow: random`: arrow-rs has no such function, and the verbs here follow arrow-rs
+- `pyarrow: grouped aggregates (hash_sum and the like), pivot_wider, joins`: grouping, joins and queries are outside this port
+<!-- coverage:end compute -->

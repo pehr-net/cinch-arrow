@@ -3,35 +3,35 @@
  "passed": 91,
  "total": 91,
  "date": "2026-12-25",
- "port_commit": "6784c8b34",
+ "port_commit": "82f53450d-dirty",
  "sections": {
   "0.14.1": {
-   "cases": 9,
-   "failed": 0
+   "passed": 9,
+   "total": 9
   },
   "0.17.1": {
-   "cases": 1,
-   "failed": 0
+   "passed": 1,
+   "total": 1
   },
   "1.0.0-bigendian": {
-   "cases": 22,
-   "failed": 0
+   "passed": 22,
+   "total": 22
   },
   "1.0.0-littleendian": {
-   "cases": 22,
-   "failed": 0
+   "passed": 22,
+   "total": 22
   },
   "2.0.0-compression": {
-   "cases": 4,
-   "failed": 0
+   "passed": 4,
+   "total": 4
   },
   "4.0.0-shareddict": {
-   "cases": 1,
-   "failed": 0
+   "passed": 1,
+   "total": 1
   },
   "cpp-21.0.0": {
-   "cases": 32,
-   "failed": 0
+   "passed": 32,
+   "total": 32
   }
  }
 }
