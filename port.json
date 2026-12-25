@@ -338,6 +338,18 @@
      "effects/pure-core",
      "effects/capability-only"
     ],
+    "prims": [
+     "arrow/buf.cinch:raw-u8",
+     "arrow/buf.cinch:raw-le32",
+     "arrow/buf.cinch:raw-le64",
+     "arrow/buf.cinch:slot-s8",
+     "arrow/buf.cinch:slot-u8",
+     "arrow/buf.cinch:slot-s16",
+     "arrow/buf.cinch:slot-u16",
+     "arrow/buf.cinch:slot-s32",
+     "arrow/buf.cinch:slot-u32",
+     "arrow/buf.cinch:slot-i64"
+    ],
     "tested": "main.cinch's round trip through a mapped file, and gold's SUMS mode, which compares every column's kernel, view and checked reads"
    },
    "mapping": {
@@ -345,6 +357,9 @@
     "relied_on_by": [
      "parser/bounds",
      "parser/no-fault"
+    ],
+    "prims": [
+     "arrow/mapped.cinch:unmap-now"
     ],
     "tested": "main.cinch's round trip through a mapped file",
     "note": "a file cut short while mapped faults the reader, as it does every reader of a mapped file; nothing tests that"
