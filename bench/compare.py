@@ -149,8 +149,8 @@ def main():
                 route = name.removesuffix("-shim")
                 print(f"{kind:8} {route} route - shim: {medians[route] - medians[name]:+.3f} ms", flush=True)
     if args.record:
-        # Every library here checks what it reads: cinch-arrow proves each read in bounds, arrow-rs's
-        # FileDecoder validates each batch (its skip_validation is off), pyarrow's reader validates.
+        # cinch-arrow's ipc-read-buf checks lengths and offsets; arrow-rs's FileDecoder counts each column's
+        # nulls as well (its skip_validation is off); pyarrow's reader is not asked for its full validation.
         inputs = {f"sum/{kind}": dict.fromkeys(LIBRARIES, "verified") for kind in kinds}
         record.write(args.record, ctx, samples, rounds, inputs)
         print(f"record: {args.record}", flush=True)

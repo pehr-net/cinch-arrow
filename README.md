@@ -263,6 +263,13 @@ Each round is a faint dot and each median a large one with its 95% interval; the
 Every difference is significant at p < 0.05 (Wilcoxon's signed-rank test on the paired ratios, and the 95% interval lies beyond 1 by more than 5%, the spread between separate runs).
 <!-- portbench:end -->
 
+**The libraries do not check the same things in this comparison.** cinch-arrow opens the file with
+`ipc-read-buf`, which checks lengths and offsets but does not count the nulls. arrow-rs 60.2.0 counts
+them by default, once per column and batch, and would check text too if the file held any
+(`ArrayDataBuilder::build` calls `validate_data`; only an `unsafe` setting turns it off). pyarrow's reader
+was called without its `validate(full=True)`. So part of the lead over arrow-rs is work cinch-arrow does
+not do here, and how much has not been measured.
+
 The Cinch side runs: the `compare` step builds `compare.cinch` on
 patched Stage 3 at `--opt 2` with both routes and the crates manifest `routes/crates`, and
 the program times each library around one sum that maps the file, reads its table and sums
