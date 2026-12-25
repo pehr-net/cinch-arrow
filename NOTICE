@@ -8,10 +8,15 @@ written in deference to their authors. Not affiliated with or endorsed by the Ap
 Software Foundation, the Apache Arrow project or the Cinch project. Apache Arrow and
 Arrow are trademarks of the Apache Software Foundation.
 
-Written from Apache Arrow's format specification (apache/arrow, Apache-2.0, copyright the
-Apache Software Foundation): arrow/metadata.cinch holds the tables of its format/*.fbs files
-as Cinch values. The integration driver keeps the command line of arrow-rs's
-(apache/arrow-rs, Apache-2.0), and the docs cite arrow-rs's code by line. Nothing is copied
-unchanged from either. Fetched when a step needs them and never copied here: arrow-testing's
-gold files (Apache-2.0), and the Rust crates each Cargo.lock names, lz4_flex and ruzstd (MIT)
-among them.
+Written from Apache Arrow's format documents (apache/arrow 27.0.0, Apache-2.0, Copyright
+2016-2026 The Apache Software Foundation): arrow/metadata.cinch holds the tables of its
+format/*.fbs files as Cinch values, and the reader and writer follow docs/source/format/.
+
+arrow-rs (apache/arrow-rs 60.2.0, Apache-2.0, Copyright 2016-2026 The Apache Software
+Foundation) was read, not ported: the integration driver keeps the command line of its
+driver, arrow/ipc.cinch writes metadata fields in the order its writer does and
+arrow/metadata.cinch verifies at the limits it uses, and the docs cite its code by line.
+
+Nothing is copied unchanged from either. Fetched when a step needs them and never copied
+here: the gold files of apache/arrow-testing (Apache-2.0), and the Rust crates each
+Cargo.lock names, lz4_flex and ruzstd (MIT) among them.
