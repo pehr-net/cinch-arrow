@@ -1,0 +1,8 @@
+{"checked/": {
+  "cinch-arrow": {"checks": ["lengths", "offsets", "null counts"], "read": "arrow/validate.cinch, ipc-read-buf at 6343f83"},
+  "arrow-rs": {"checks": ["lengths", "offsets", "null counts"], "read": "arrow 60.2.0, ArrayDataBuilder::build and its validate_data"},
+  "pyarrow": {"checks": ["lengths", "offsets", "null counts"], "read": "Arrow C++ 23.0.1, reader.cc ArrayLoader::ReadBuffer, then validate.cc ValidateLayout and ValidateNulls through validate(full=True)"}},
+ "skip-validation/": {
+  "cinch-arrow": {"checks": ["lengths", "offsets"], "read": "ipc-read-skip-validation at 6343f83"},
+  "arrow-rs": {"checks": ["lengths", "offsets"], "read": "arrow 60.2.0, FileDecoder with with_skip_validation(true): ScalarBuffer::new and Buffer::slice_with_length"},
+  "pyarrow": {"checks": ["offsets"], "read": "Arrow C++ 23.0.1, reader.cc ArrayLoader::ReadBuffer: an offset's sign and alignment and a length's sign; a buffer is not held to its column's rows"}}}

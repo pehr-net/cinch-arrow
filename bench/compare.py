@@ -2,20 +2,26 @@
 """Run compare.cinch's executable on bench files, report each library's median, and write the record.
 
 The program times cinch-arrow, arrow-rs and pyarrow in its own process, each around one
-sum that maps a file, reads its table and sums every column (compare.cinch); arrow-rs and
-pyarrow twice, through cinch-project's routes and through competitors' hand-written shims
-(`-shim`). This writes the files, run-bench.py's int64 file and one per narrower type, runs
-the program on each, drops its first round as warm-up, and prints every library's median
-time beside cinch-arrow's, and its ratio to it; for each shim, what the route costs beyond
-it. Every sum must agree, or the run fails.
+sum that maps a file, reads its table and sums every column (compare.cinch), all three
+checking the file as far as `--read` says:
+
+  checked          every value: cinch-arrow's ipc-read-buf, arrow-rs as it comes, pyarrow with
+                   validate(full=True). The headline; its record is the bench `compare`.
+  skip-validation  no values: cinch-arrow's ipc-read-skip-validation, arrow-rs with with_skip_validation(true),
+                   pyarrow as it comes. Its record is the bench `compare-skip-validation`.
+
+This writes the files, run-bench.py's int64 file and one per narrower type, runs the program on
+each, drops its first round as warm-up, and prints every library's median time beside
+cinch-arrow's, and its ratio to it. Every sum must agree, or the run fails.
 
 With --record, it also writes the run's record (portbench/README.md): the context and every
-measured round of every library, one case per file, `sum/<type>`. portbench/render.py makes
+measured round of every library, one case per file, `checked/sum-<type>` or `skip-validation/sum-<type>`,
+and what each library checks (checks.json). portbench/render.py makes
 the report and the README's speed section from it.
 
-Usage: compare.py COMPARE_EXE WORK_DIR [--rounds N] [--record PATH --machine NAME [--host NAME]
-                                         --compiler-tree DIR [--patches DIR] [--port-commit C]
-                                         [--source REPO=C]... --opt N --lto KIND]
+Usage: compare.py COMPARE_EXE WORK_DIR [--read checked|skip-validation] [--rounds N]
+                  [--record PATH --machine NAME [--host NAME] --compiler-tree DIR [--patches DIR]
+                   [--port-commit C] [--source REPO=C]... --opt N --lto KIND]
 The files are written under WORK_DIR and removed when the run ends.
 """
 
@@ -31,31 +37,29 @@ HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE))  # python3 -I leaves the script's directory off sys.path
 import record  # noqa: E402 - bench/record.py, a copy of portbench/record.py
 
-LIBRARIES = ["cinch-arrow", "arrow-rs", "pyarrow", "arrow-rs-shim", "pyarrow-shim"]
+LIBRARIES = ["cinch-arrow", "arrow-rs", "pyarrow"]
 WARMUP = 1
 # Separate launches of the program are the method's independent unit (portbench/README.md, "Integrity").
 LAUNCHES = 10
 
 
-def implementations():
+def implementations(read):
     """What each name in LIBRARIES is, for the record."""
-    arrow = record.crate_version(HERE.parent / "routes" / "crates" / "Cargo.lock", "arrow-ipc")
-    pyarrow = record.dist_version("pyarrow")
-    # The route's crates build in routes/crates' profile, competitors among them; the shim's
-    # cdylib in competitors' own. pyarrow is PyPI's wheel, whose build flags we do not know.
-    route = record.cargo_profile(HERE.parent / "routes" / "crates" / "Cargo.toml")
-    shim = record.cargo_profile(HERE.parent / "competitors" / "Cargo.toml")
+    checked = read == "checked"
+    # arrow-rs builds in the profile of the crates route's manifest. pyarrow is the distribution's package
+    # (python3-pyarrow), whose build flags we have not read.
+    crates = HERE.parent / "routes" / "crates"
     return {
-        "cinch-arrow": {"role": "cinch", "package": "cinch-arrow", "version": None, "via": "column-sum, the bulk kernel",
+        "cinch-arrow": {"role": "cinch", "package": "cinch-arrow", "version": None,
+                        "via": f"{'ipc-read-buf' if checked else 'ipc-read-skip-validation'}, then column-sum, the bulk kernel",
                         "build": {"opt_level": 2, "lto": "thin"}},
-        "arrow-rs": {"role": "rust", "package": "arrow-ipc", "version": arrow, "build": route,
-                     "via": "cinch-project's crates route to competitors' arrow_rs_sum"},
-        "pyarrow": {"role": "python", "package": "pyarrow", "version": pyarrow,
-                    "via": "cinch-project's pypi route: memory_map, ipc.open_file, read_all, compute.sum"},
-        "arrow-rs-shim": {"role": "rust", "package": "arrow-ipc", "version": arrow, "variant": "C-ABI shim", "build": shim,
-                          "via": "competitors' hand-written cmp_arrow_rs_sum"},
-        "pyarrow-shim": {"role": "python", "package": "pyarrow", "version": pyarrow, "variant": "C-ABI shim",
-                         "via": "competitors' cmp_pyarrow_sum, CPython embedded by pyo3"},
+        "arrow-rs": {"role": "rust", "package": "arrow-ipc", "version": record.crate_version(crates / "Cargo.lock", "arrow-ipc"),
+                     "build": record.cargo_profile(crates / "Cargo.toml"),
+                     "via": "cinch-project's crates route: FileDecoder"
+                            f"{', every value checked, its default' if checked else ' with with_skip_validation(true)'}"},
+        "pyarrow": {"role": "python", "package": "pyarrow", "version": record.dist_version("pyarrow"),
+                    "via": "cinch-project's pypi route: memory_map, ipc.open_file, read_all, "
+                           f"{'validate(full=True), ' if checked else ''}compute.sum"},
     }
 
 
@@ -66,11 +70,11 @@ def bench_module():
     return module
 
 
-def compare(exe, path, case, rounds=None, launch=0):
+def compare(exe, read, path, case, rounds=None, launch=0):
     """The one sum the libraries agree on, and the measured samples of one launch of the
     program, each named as portbench's record.py takes them."""
     env = {**os.environ, **({"PORTBENCH_ROUNDS": str(rounds)} if rounds else {})}
-    out = subprocess.run([exe, str(path)], capture_output=True, text=True, check=False, env=env)
+    out = subprocess.run([exe, read, str(path)], capture_output=True, text=True, check=False, env=env)
     if out.returncode:
         sys.exit(f"{exe} exited {out.returncode}: {out.stderr.strip()[-400:]}")
     sums, samples = set(), []
@@ -93,6 +97,8 @@ def main():
     ap = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
     ap.add_argument("exe")
     ap.add_argument("work", type=Path)
+    ap.add_argument("--read", choices=("checked", "skip-validation"), default="checked",
+                    help="how far every library checks the file (default checked)")
     ap.add_argument("--record", type=Path, help="write the run's record here")
     ap.add_argument("--machine", help="the VM's name, as conf.HOST_GROUPS gives it")
     ap.add_argument("--host", help="the physical machine the VM runs on, which the VM cannot see")
@@ -120,18 +126,21 @@ def main():
         if args.record:
             ctx = record.context(
                 "cinch-arrow", args.machine, args.exe, record.compiler(args.compiler_tree, args.patches),
-                {"opt": args.opt, "lto": args.lto, "driver": "cinch-project"}, implementations(), WARMUP,
+                {"opt": args.opt, "lto": args.lto, "driver": "cinch-project"}, implementations(args.read), WARMUP,
                 "portbench's clocks (clocks.rs) around one call: CLOCK_MONOTONIC as real_time, the calling "
                 "thread's CPU time as cpu_time, the process's as process_cpu_time",
                 port_commit=args.port_commit, sources=dict(s.split("=", 1) for s in args.source), host=args.host,
                 upstreams=record.upstreams(HERE.parent / "upstream.json"),
                 notes=(f"Each case maps an Arrow IPC file of {bench.COLUMNS} columns of {bench.ROWS:,} rows "
                        f"in batches of {bench.BATCH:,}, a tenth null, reads its table in place and sums "
-                       f"every column, nulls as zero. The answer is that sum."))
+                       f"every column, nulls as zero. The answer is that sum. "
+                       f"{'Every library checks every value of the file first.' if args.read == 'checked' else 'No library checks the values of the file.'}"))
+            if args.read != "checked":
+                ctx["bench"] = "compare-skip-validation"
         # Launches cycle through the files, so a slow spell of the machine spreads over every case.
         for launch in range(args.launches):
             for kind, path in paths.items():
-                totals[kind], got = compare(args.exe, path, f"sum/{kind}", args.rounds, launch)
+                totals[kind], got = compare(args.exe, args.read, path, f"{args.read}/sum-{kind}", args.rounds, launch)
                 samples += got
     finally:
         for path in paths.values():
@@ -140,18 +149,12 @@ def main():
     print(f"{'file':8} {'library':13} {'median ms':>10} {'x cinch-arrow':>14}  sum")
     for kind in kinds:
         medians = {n: statistics.median(s["ns"] / 1e6 for s in samples
-                                        if s["case"] == f"sum/{kind}" and s["implementation"] == n) for n in LIBRARIES}
+                                        if s["case"] == f"{args.read}/sum-{kind}" and s["implementation"] == n) for n in LIBRARIES}
         for name in LIBRARIES:
             ratio = medians[name] / medians["cinch-arrow"]
             print(f"{kind:8} {name:13} {medians[name]:10.3f} {ratio:14.2f}  {totals[kind]}", flush=True)
-        for name in LIBRARIES:
-            if name.endswith("-shim"):
-                route = name.removesuffix("-shim")
-                print(f"{kind:8} {route} route - shim: {medians[route] - medians[name]:+.3f} ms", flush=True)
     if args.record:
-        # cinch-arrow's ipc-read-buf checks lengths and offsets; arrow-rs's FileDecoder counts each column's
-        # nulls as well (its skip_validation is off); pyarrow's reader is not asked for its full validation.
-        inputs = {f"sum/{kind}": dict.fromkeys(LIBRARIES, "verified") for kind in kinds}
+        inputs = {f"{args.read}/sum-{kind}": dict.fromkeys(LIBRARIES, "verified" if args.read == "checked" else "trusted") for kind in kinds}
         record.write(args.record, ctx, samples, rounds, inputs)
         print(f"record: {args.record}", flush=True)
 
