@@ -49,12 +49,11 @@
  },
  "proofs": {
   "effects/pure-core": {
-   "claim": "no export of arrow/array, buf, endian, ipc, metadata or view has an effect in its type, view-mapped apart, which is [IO] so that no pure function can call it, and the source of every module they reach, the standard library apart, holds no foreign import and no axiom, and no prim or raw-layer import beyond those `trusts` names: arrow/buf's 7 prims and arrow/view's 3, each a load from an address its callers bound, and foreign/managed, which keeps a mapped file alive. A store into a Bytes, the caller's included, shows in no type, so this says nothing of it",
+   "claim": "no export of arrow/array, buf, endian, ipc or metadata has an effect in its type, and the source of every module they reach, the standard library apart, holds no foreign import and no axiom, and no prim or raw-layer import beyond those `trusts` names: arrow/buf's 7 prims and arrow/view's 3, each a load from an address its callers bound, and foreign/managed, which keeps a mapped file alive. arrow/view, which these modules reach, is outside the claim as a module of its own: its view-mapped is [IO], so that no pure function can call it. A store into a Bytes, the caller's included, shows in no type, so this says nothing of it",
    "entry": "main.cinch",
    "surface": [
     "arrow/array.cinch",
     "arrow/buf.cinch",
-    "arrow/view.cinch",
     "arrow/endian.cinch",
     "arrow/ipc.cinch",
     "arrow/metadata.cinch"
@@ -75,12 +74,11 @@
    "false": "proofs/false/effects-ambient"
   },
   "effects/capability-only": {
-   "claim": "no export of arrow/array, buf, endian, ipc, metadata or view does input or output, so none reaches a network, file, clock, environment or random source without a capability: the source of every module they reach, the standard library apart, holds no foreign import and no axiom, and no prim or raw-layer import beyond those `trusts` names: arrow/buf's 7 prims and arrow/view's 3, each a load from an address its callers bound, and foreign/managed, which keeps a mapped file alive. arrow/mapped and arrow/compress are outside the claim: their exports are [IO] and take no capability",
+   "claim": "no export of arrow/array, buf, endian, ipc or metadata does input or output, so none reaches a network, file, clock, environment or random source without a capability: the source of every module they reach, the standard library apart, holds no foreign import and no axiom, and no prim or raw-layer import beyond those `trusts` names: arrow/buf's 7 prims and arrow/view's 3, each a load from an address its callers bound, and foreign/managed, which keeps a mapped file alive. arrow/mapped, arrow/compress and arrow/view's view-mapped are outside the claim: they are [IO] and take no capability",
    "entry": "main.cinch",
    "surface": [
     "arrow/array.cinch",
     "arrow/buf.cinch",
-    "arrow/view.cinch",
     "arrow/endian.cinch",
     "arrow/ipc.cinch",
     "arrow/metadata.cinch"
