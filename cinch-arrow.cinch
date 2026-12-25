@@ -27,7 +27,7 @@
 -- A null pointer has no code: Cinch's runtime ends the process (exit 71) before an export runs.
 -- The Rust and Python bindings never pass one, for empty input either.
 
-import arrow/array (array-sum)
+import arrow/array (array-sum, Batch)
 import arrow/buf (ArrowError, BadMagic, Malformed, Truncated, Unsupported)
 import arrow/ipc (ipc-read, ipc-write)
 import data/core (Err, Ok)
@@ -66,7 +66,10 @@ failed = wrapping-sub-i64 (wrapping-sub-i64 0 9223372036854775807) 1
 sum: RawPtr U8 -> I64 -> I64
 sum input len = case ipc-read (lent-bytes input len) of
   Err _ -> failed
-  Ok t -> list/foldl (\acc b -> list/foldl (\n a -> wrapping-add-i64 n (array-sum a)) acc b.columns) 0 t.batches
+  Ok t -> list/foldl add-batch 0 t.batches
+
+add-batch: I64 -> Batch -> I64
+add-batch acc b = list/foldl (\n a -> wrapping-add-i64 n (array-sum a)) acc b.columns
 
 foreign export ccall "ca_check" check: RawPtr U8 -> I64 -> I64
 foreign export ccall "ca_to_ipc_file" to-ipc-file: RawPtr U8 -> I64 -> RawPtr U8 -> I64 -> [IO] I64
