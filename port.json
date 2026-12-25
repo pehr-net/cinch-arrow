@@ -24,6 +24,7 @@
   "bench/compilers.py",
   "bench/run-bench.py",
   "bench/record.py",
+  "bench/checks.json",
   "Cargo.toml",
   "package.toml",
   "upstream.json",
@@ -231,7 +232,7 @@
    "timing": true
   },
   "compare": {
-   "help": "cinch-arrow against arrow-rs and pyarrow in one Stage 3 process; the record into bench/results/; arguments go to bench/compare.py (--launches N, --rounds N)",
+   "help": "cinch-arrow against arrow-rs and pyarrow in one Stage 3 process; the record into bench/results/; arguments go to bench/compare.py (--read skip-validation for the quick readers, --launches N, --rounds N)",
    "sandbox": "build",
    "script": "steps/compare.sh",
    "timing": true,
@@ -254,10 +255,23 @@
   "compare": {
    "subject": "read and sum an Arrow IPC file, 4 columns of 7,999,992 rows, a tenth null",
    "cases": {
+    "checked/sum-int64": "sum every int64 column of the file, every value checked first",
+    "checked/sum-int8": "sum every int8 column of the file, every value checked first",
+    "checked/sum-uint16": "sum every uint16 column of the file, every value checked first",
+    "checked/sum-int32": "sum every int32 column of the file, every value checked first",
     "sum/int64": "sum every int64 column of the file, read in place",
     "sum/int8": "sum every int8 column of the file, read in place",
     "sum/uint16": "sum every uint16 column of the file, read in place",
     "sum/int32": "sum every int32 column of the file, read in place"
+   }
+  },
+  "compare-skip-validation": {
+   "subject": "read and sum an Arrow IPC file, 4 columns of 7,999,992 rows, a tenth null, no value checked",
+   "cases": {
+    "skip-validation/sum-int64": "sum every int64 column of the file, read in place",
+    "skip-validation/sum-int8": "sum every int8 column of the file, read in place",
+    "skip-validation/sum-uint16": "sum every uint16 column of the file, read in place",
+    "skip-validation/sum-int32": "sum every int32 column of the file, read in place"
    }
   },
   "compilers": {
