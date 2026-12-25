@@ -1,0 +1,245 @@
+-- | What `arrow/ipc` does not check when it reads: that each array's stated count of nulls is the
+-- number its validity bits mark, and that its values are ones its type allows.
+--
+-- Upstream (upstream.json): apache/arrow apache-arrow-27.0.0 at 90e35ebf8,
+-- cpp/src/arrow/array/validate.cc, format/Schema.fbs, docs/source/format/Columnar.rst.
+--
+-- The checks are those of Arrow C++'s full validation, which pyarrow offers as `validate(full=True)`:
+--
+-- * the count of nulls: the validity bits of every type that has them, and every slot of a Null array;
+-- * text is UTF-8;
+-- * a Date in milliseconds is a whole day, a Time lies within one day, and a decimal has no more
+--   digits than its precision;
+-- * a view's unused inline bytes are zero, and its prefix is the value's first four bytes;
+-- * a list view's null slots too lie within its child, and a dense union's offsets never step back
+--   within one child;
+-- * a map's entries and keys hold no null.
+--
+-- What a null slot holds is not looked at. A field that says it is not nullable may still hold a
+-- null, as Arrow C++ allows. A mapped file can change after it was checked, so the accessors keep
+-- testing each index and range they read.
+
+import arrow/array (arr-binary, arr-children, arr-fixed, arr-int, arr-union, arr-utf8, Arrays, ArraysCons, ArraysEnd, ArrowArray, ArrowType, Dense, each-slot, fixed-bytes, has-validity, Micro, Milli, Nano, Second, slot-range, Table, TBinaryView, TDate, TDecimal, TimeUnit, TLargeListView, TLargeUtf8, TListView, TMap, TNull, TTime, TUnion, TUtf8, TUtf8View)
+import arrow/buf (ArrowError, bitmap-bytes, Buf, buf-bytes, buf-equals, buf-len, buf-slice, Malformed, map-list, nat-of, pair-one, rd-u32, rd-u64, rd-u8)
+import arrow/ipc (ipc-assemble-with, ipc-scan-any)
+import data/bool (not)
+import data/core (Cons, Err, List, Nil, None, Ok, Option, Result, Some)
+import data/list as list
+import data/machine (checked-rem-i64, count-ones-u64, count-ones-u8)
+
+export ipc-read-valid, validate-array
+
+-- | Read a file or a stream held in any `Buf`, its bodies stored plain, and check every array in it.
+ipc-read-valid: Buf -> Result ArrowError Table
+ipc-read-valid file = do
+  s <-? ipc-scan-any file
+  ipc-assemble-with validate-array s
+
+-- | An array as `arrow/ipc` reads one, and the arrays within it. A dictionary the array points into
+-- is not looked at: many arrays can share one, so its chunks are checked by themselves.
+validate-array: ArrowArray -> Result ArrowError Unit
+validate-array a = case validate-own a of
+  Err e -> Err e
+  Ok _ -> validate-kids a.children
+
+validate-kids: Arrays -> Result ArrowError Unit
+validate-kids arrays = case arrays of
+  ArraysEnd -> Ok ()
+  ArraysCons a rest -> case validate-array a of
+    Err e -> Err e
+    Ok _ -> validate-kids rest
+
+bad: forall x. String -> Result ArrowError x
+bad why = Err (Malformed why)
+
+need: Bool -> String -> Result ArrowError Unit
+need ok why = if ok then Ok () else Err (Malformed why)
+
+validate-own: ArrowArray -> Result ArrowError Unit
+validate-own a = do
+  counted <-? check-nulls a
+  case a.kind of
+    TDate 64 -> each-int a whole-days "date is not a whole day"
+    TTime unit _ -> let end = day-in unit in each-int a (\v -> 0 <= v && v < end) "time outside its day"
+    TDecimal width precision _ -> check-decimals a width precision
+    TListView _ -> check-list-views a
+    TLargeListView _ -> check-list-views a
+    TUnion Dense _ _ -> offsets-rise a (nat-of a.len) 0 Nil
+    TMap _ _ -> check-map a
+    TUtf8View -> do
+      views <-? each-slot a.len (check-view a)
+      check-text a
+    TBinaryView -> each-slot a.len (check-view a)
+    TUtf8 -> check-text a
+    TLargeUtf8 -> check-text a
+    _ -> Ok ()
+
+-- Nulls ---------------------------------------------------------------------
+
+-- | The null slots of `a`, by its validity bits. With no bitmap there are none.
+check-nulls: ArrowArray -> Result ArrowError Unit
+check-nulls a = case a.kind of
+  TNull -> need (eq-i64 a.nulls a.len) "null count is not the number of nulls"
+  _ ->
+    if not (has-validity a.kind) then Ok ()
+      else if eq-i64 (buf-len a.validity) 0 then need (eq-i64 a.nulls 0) "validity buffer too short"
+      else if buf-len a.validity < bitmap-bytes a.len then bad "validity buffer too short"
+      else
+        let words = wrapping-shr-i64 a.len 6 in
+        case ones-in-words a.validity (nat-of words) 0 0 of
+          Err e -> Err e
+          Ok n -> case ones-in-tail a.validity (wrapping-shl-i64 words 3) (bit-and-i64 a.len 63) 8 n of
+            Err e -> Err e
+            Ok valid -> need (eq-i64 a.nulls (wrapping-sub-i64 a.len valid)) "null count is not the number of nulls"
+
+-- | `acc` and the bits set in `k` 64-bit words from byte `at`.
+ones-in-words: Buf -> Nat -> I64 -> I64 -> Result ArrowError I64
+ones-in-words b k at acc =
+  if k == 0 then Ok acc
+    else case rd-u64 b at of
+      Err e -> Err e
+      Ok w -> ones-in-words b (k - 1) (wrapping-add-i64 at 8) (wrapping-add-i64 acc (u32-to-i64 (count-ones-u64 w)))
+
+-- | `acc` and the bits set among the `bits` from byte `at`, at most `fuel` bytes of them.
+ones-in-tail: Buf -> I64 -> I64 -> Nat -> I64 -> Result ArrowError I64
+ones-in-tail b at bits fuel acc =
+  if fuel == 0 || bits <= 0 then Ok acc
+    else case rd-u8 b at of
+      Err e -> Err e
+      Ok byte ->
+        let kept = if 8 <= bits then byte else bit-and-u8 byte (wrapping-i64-to-u8 (wrapping-sub-i64 (wrapping-shl-i64 1 (wrapping-i64-to-u32 bits)) 1)) in
+        ones-in-tail b (wrapping-add-i64 at 1) (wrapping-sub-i64 bits 8) (fuel - 1) (wrapping-add-i64 acc (u32-to-i64 (count-ones-u8 kept)))
+
+-- Values --------------------------------------------------------------------
+
+each-int: ArrowArray -> (I64 -> Bool) -> String -> Result ArrowError Unit
+each-int a ok why = each-slot a.len (\i -> case arr-int a i of
+  Err e -> Err e
+  Ok None -> Ok ()
+  Ok (Some v) -> need (ok v) why)
+
+-- | Whether `v` milliseconds are a number of whole days.
+whole-days: I64 -> Bool
+whole-days v = case checked-rem-i64 v 86400000 of
+  Some left -> eq-i64 left 0
+  None -> False
+
+-- | One day in `unit`.
+day-in: TimeUnit -> I64
+day-in unit = case unit of
+  Second -> 86400
+  Milli -> 86400000
+  Micro -> 86400000000
+  Nano -> 86400000000000
+
+check-text: ArrowArray -> Result ArrowError Unit
+check-text a = each-slot a.len (\i -> case arr-utf8 a i of
+  Err e -> Err e
+  Ok _ -> Ok ())
+
+-- | View `i`, 16 bytes: a length, then a value of at most 12 bytes and zeros, or four bytes of a
+-- longer one before where it lies.
+check-view: ArrowArray -> I64 -> Result ArrowError Unit
+check-view a i = case arr-binary a i of
+  Err e -> Err e
+  Ok None -> Ok ()
+  Ok (Some v) ->
+    let n = buf-len v in
+    let inline = wrapping-add-i64 (wrapping-mul-i64 16 i) 4 in
+    if n <= 12 then zeros-from a.values (wrapping-add-i64 inline n) (nat-of (wrapping-sub-i64 12 n))
+      else case (buf-slice a.values inline 4, buf-slice v 0 4) of
+        (Ok prefix, Ok start) -> need (buf-equals prefix (buf-bytes start)) "view prefix is not the value's"
+        _ -> bad "view outside its data"
+
+zeros-from: Buf -> I64 -> Nat -> Result ArrowError Unit
+zeros-from b at k =
+  if k == 0 then Ok ()
+    else case rd-u8 b at of
+      Err e -> Err e
+      Ok x -> if eq-u8 x 0 then zeros-from b (wrapping-add-i64 at 1) (k - 1) else bad "view padding is not zero"
+
+-- Decimals ------------------------------------------------------------------
+
+-- | The most digits a decimal of `width` bits may state.
+max-precision: I64 -> I64
+max-precision width = if eq-i64 width 32 then 9 else if eq-i64 width 64 then 18 else if eq-i64 width 128 then 38 else 76
+
+check-decimals: ArrowArray -> I64 -> I64 -> Result ArrowError Unit
+check-decimals a width precision =
+  if precision < 1 || max-precision width < precision then bad "decimal precision"
+    else
+      let size = fixed-bytes a.kind in
+      let top = power-of-ten (nat-of precision) (Cons 1 (list/replicate (nat-of (wrapping-sub-i64 (wrapping-shr-i64 width 5) 1)) 0)) in
+      each-slot a.len (\i -> case arr-fixed a i of
+        Err e -> Err e
+        Ok None -> Ok ()
+        Ok (Some v) -> case rd-u8 v (wrapping-sub-i64 size 1) of
+          Err e -> Err e
+          Ok high ->
+            let negative = 127 < u8-to-i64 high in
+            case below v 0 top negative (if negative then 1 else 0) False of
+              Err e -> Err e
+              Ok fits -> need fits "decimal has more digits than its precision")
+
+-- | 10 to the `k` times a number held as 32-bit limbs, the lowest first.
+power-of-ten: Nat -> List I64 -> List I64
+power-of-ten k limbs = if k == 0 then limbs else power-of-ten (k - 1) (times-ten limbs 0)
+
+times-ten: List I64 -> I64 -> List I64
+times-ten limbs carry = case limbs of
+  Nil -> Nil
+  Cons x rest ->
+    let y = wrapping-add-i64 (wrapping-mul-i64 x 10) carry in
+    Cons (bit-and-i64 y 4294967295) (times-ten rest (wrapping-shr-i64 y 32))
+
+-- | Whether the size of the two's-complement integer at byte `at` of `v` is below `top`, both read
+-- from the lowest limb: `less` is the answer for the limbs before. A negative one's limbs are
+-- inverted and `carry` added, 1 at the lowest.
+below: Buf -> I64 -> List I64 -> Bool -> I64 -> Bool -> Result ArrowError Bool
+below v at top negative carry less = case top of
+  Nil -> Ok less
+  Cons limit rest -> case rd-u32 v at of
+    Err e -> Err e
+    Ok w ->
+      let raw = u32-to-i64 w in
+      let x = if negative then wrapping-add-i64 (bit-xor-i64 raw 4294967295) carry else raw in
+      let limb = bit-and-i64 x 4294967295 in
+      below v (wrapping-add-i64 at 4) rest negative (wrapping-shr-i64 x 32) (if eq-i64 limb limit then less else limb < limit)
+
+-- Nested arrays -------------------------------------------------------------
+
+check-list-views: ArrowArray -> Result ArrowError Unit
+check-list-views a = case arr-children a of
+  Cons child _ -> each-slot a.len (\i -> case slot-range a i of
+    Err e -> Err e
+    Ok (start, stop) -> need (0 <= start && start <= stop && stop <= child.len) "list view slot outside its child")
+  Nil -> bad "nested array without its child"
+
+-- | Slots `i` onward, `k` of them: `seen` holds the last offset into each child so far, at most
+-- one for each of a type id's 256 values.
+offsets-rise: ArrowArray -> Nat -> I64 -> List (I64, I64) -> Result ArrowError Unit
+offsets-rise a k i seen =
+  if k == 0 then Ok ()
+    else case arr-union a i of
+      Err e -> Err e
+      Ok (child, at) -> case last-in child seen of
+        None -> offsets-rise a (k - 1) (wrapping-add-i64 i 1) (Cons (child, at) seen)
+        Some before ->
+          if at < before then bad "union offsets step back"
+            else offsets-rise a (k - 1) (wrapping-add-i64 i 1) (map-list (\kv -> if eq-i64 (pair-one kv) child then (child, at) else kv) seen)
+
+last-in: I64 -> List (I64, I64) -> Option I64
+last-in child seen = case seen of
+  Nil -> None
+  Cons (c, at) rest -> if eq-i64 c child then Some at else last-in child rest
+
+-- | A map's child is its entries, and theirs are the keys and the values. Their counts of nulls are
+-- checked in turn, as every array's is.
+check-map: ArrowArray -> Result ArrowError Unit
+check-map a = case arr-children a of
+  Cons entries _ ->
+    if ne-i64 entries.nulls 0 then bad "null map entry"
+      else case arr-children entries of
+        Cons keys _ -> need (eq-i64 keys.nulls 0) "null map key"
+        Nil -> bad "map entries without keys"
+  Nil -> bad "nested array without its child"

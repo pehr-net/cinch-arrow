@@ -4,8 +4,9 @@
 -- Exit status: 0 every answer as it should be; 1 one was not.
 
 import arrow/array (arr-binary, arr-bool, arr-build, arr-dict-slot, arr-fixed, arr-float, arr-from-bools, arr-from-ints, arr-from-strings, arr-int, arr-range, arr-run, arr-union, arr-utf8, arr-utf8-raw, arr-valid, array-sum, arrays-of, ArrowArray, Batch, column-sum, column-sum-reader, column-sum-slots, DictChunks, Field, field, NoDict, sum-columns, Table, TInt, TList, TUtf8, with-dict)
-import arrow/buf (ArrowError, BadUtf8, buf-len, i64-text, le32, le64, Malformed, OutOfRange, Truncated, WrongType)
+import arrow/buf (ArrowError, BadUtf8, buf-len, buf-of, i64-text, le32, le64, Malformed, OutOfRange, Truncated, WrongType)
 import arrow/ipc (ipc-read, ipc-write)
+import arrow/validate (ipc-read-valid)
 import data/bytes as bytes
 import data/bytes/build as build
 import data/core (Cons, Err, List, Nil, None, Ok, Option, Result, Some)
@@ -73,6 +74,18 @@ through-file a i = case back (one-column (field "text" True TUtf8) 3 a) of
   None -> "unread"
   Some b -> answer same (arr-utf8 b i)
 
+-- | A column written to a file, then read with its values checked.
+validated: Field -> I64 -> ArrowArray -> String
+validated f n a = case ipc-read-valid (buf-of (ipc-write (one-column f n a))) of
+  Ok _ -> "read"
+  Err (Malformed why) -> why
+  Err e -> refusal e
+
+-- | `a` with its count of nulls stated as `n`.
+stating: I64 -> ArrowArray -> ArrowArray
+stating n a = ArrowArray { kind = a.kind, len = a.len, nulls = n, validity = a.validity, offsets = a.offsets,
+                           values = a.values, sizes = a.sizes, variadic = a.variadic, children = a.children, dict = a.dict }
+
 -- | Each check: its name, what came, what should have.
 checks: Unit -> List (String, String, String)
 checks _ =
@@ -117,6 +130,12 @@ checks _ =
      , ("valid", one yes-no (arr-valid ints 0), "yes")
      , ("not valid", one yes-no (arr-valid ints 1), "no")
      , ("valid past the end", one yes-no (arr-valid ints 3), "no slot")
+     , ("checked ints", validated (field "n" True (TInt 64 True)) 3 ints, "read")
+     , ("checked ints, their null not stated", validated (field "n" True (TInt 64 True)) 3 (stating 0 ints), "null count is not the number of nulls")
+     , ("checked ints, two nulls stated", validated (field "n" True (TInt 64 True)) 3 (stating 2 ints), "null count is not the number of nulls")
+     , ("checked text", validated (field "text" True TUtf8) 2 names, "read")
+     , ("checked bad text", validated (field "text" True TUtf8) 3 (bad-text None), "bad text")
+     , ("checked bad text under a null", validated (field "text" True TUtf8) 3 (bad-text (Some [True, False, True])), "read")
      , ("sum", one i64-text (column-sum ints-table 0), "16")
      , ("sum by slots", one i64-text (column-sum-slots ints-table 0), "16")
      , ("sum by a reader", one i64-text (column-sum-reader ints-table 0), "16")

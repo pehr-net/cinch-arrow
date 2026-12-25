@@ -45,8 +45,9 @@ settled about Cinch.
   or overrun, a view outside its data buffer, a list view or union slot outside its
   child, run ends that do not rise or do not cover the array, and a dictionary index
   outside its dictionary, so a file malformed in one of these ways fails at read time. Two things
-  are not checked: that text is UTF-8, and that a stated null count agrees with the validity
-  bits ([Known faults](../README.md#known-faults)). A batch's row count must be each of its columns' length, and a compressed
+  are left to `arrow/validate`: that text is UTF-8, and that a stated null count agrees with the validity
+  bits ([Known faults](../README.md#known-faults)). `ipc-assemble-with` asks a check about each column and
+  each dictionary batch before dictionaries are attached, so an array many columns share is checked once. A batch's row count must be each of its columns' length, and a compressed
   buffer's stated length at most what its codec can expand to. `malformed.cinch` holds a file
   for each, and `conformance/malformed.py` changes one stated size at a time in others. Accessors test an index or range
   again where they use it, since a mapped file can change after it was read.

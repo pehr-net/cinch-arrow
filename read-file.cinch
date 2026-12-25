@@ -1,14 +1,15 @@
--- | `read-file PATH [MAX-OUT]`: map an Arrow IPC file, plain or compressed, and read it, its
+-- | `read-file PATH [MAX-OUT | --valid]`: map an Arrow IPC file, plain or compressed, and read it, its
 -- compressed buffers held to MAX-OUT decoded bytes (`default-max-out` when absent), for
--- conformance/malformed.py. Prints `read, N rows` after summing every column, which loads
+-- conformance/malformed.py; `--valid` has `arrow/validate` check every array too. Prints `read, N rows` after summing every column, which loads
 -- from the mapping, or `refused` and why.
 --
 -- Exit status: 0 read; 1 refused; 10 the file could not be mapped; 64 a bad command line.
 
-import arrow/array (array-sum, sum-columns, table-rows)
+import arrow/array (array-sum, ArrowArray, sum-columns, table-rows)
 import arrow/buf (ArrowError, BadUtf8, Buf, buf-of, i64-text, Malformed, rd-u8, TooLarge, Truncated, Unsupported)
-import arrow/compress (default-max-out, ipc-read-buf-compressed-within)
+import arrow/compress (default-max-out, ipc-read-buf-compressed-with)
 import arrow/mapped (map-file)
+import arrow/validate (validate-array)
 import data/bytes as bytes
 import data/core (Cons, Err, List, Nil, None, Ok, Option, Result, Some)
 import data/machine (u8-to-i64, wrapping-add-i64, wrapping-mul-i64, wrapping-sub-i64)
@@ -45,14 +46,20 @@ digits bs k i acc =
         if d < 0 || 9 < d then None
           else digits bs (k - 1) (wrapping-add-i64 i 1) (wrapping-add-i64 (wrapping-mul-i64 acc 10) d)
 
--- | The file at `name` and the limit its last argument gives.
-asked: List String -> Option (String, I64)
+-- | A file to read: its name, the limit on what it decodes to, and whether its values are checked.
+data Asked = { name: String, limit: I64, valid: Bool }
+
+judge: Asked -> ArrowArray -> Result ArrowError Unit
+judge a arr = if a.valid then validate-array arr else Ok ()
+
+asked: List String -> Option Asked
 asked words = case words of
-  Cons name Nil -> Some (name, default-max-out)
+  Cons name Nil -> Some (Asked { name = name, limit = default-max-out, valid = False })
+  Cons name (Cons "--valid" Nil) -> Some (Asked { name = name, limit = default-max-out, valid = True })
   Cons name (Cons n Nil) ->
     let bs = string/to-bytes n in
     case digits (buf-of bs) (bytes/len bs) 0 0 of
-      Some limit -> Some (name, limit)
+      Some limit -> Some (Asked { name = name, limit = limit, valid = False })
       None -> None
   _ -> None
 
@@ -60,12 +67,12 @@ main: [IO] Int
 main = do
   words <- process/args
   case result/either (\_ -> None) asked words of
-    Some (name, limit) -> do
-      mapped <- map-file (path/from-string name)
+    Some a -> do
+      mapped <- map-file (path/from-string a.name)
       case mapped of
         Err _ -> 10
         Ok b -> do
-          got <- ipc-read-buf-compressed-within limit b
+          got <- ipc-read-buf-compressed-with (judge a) a.limit b
           case got of
             Err e -> do
               _ <- say (string/concat "refused: " (why e))

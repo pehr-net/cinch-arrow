@@ -9,7 +9,9 @@ wraps to the true size. Every reader runs in a process of its own, held to 4 GiB
 
 Prints a line a file: what each reader did. `read` and `refused` are answers; `killed` is a
 signal, a panic or an abort. Exit 1 when cinch-arrow reads a changed file or is killed, or does
-not read an unchanged one. Compressed files are then read at limits on what they decode to: at
+not read an unchanged one. Files whose sizes are right and whose values or counts of nulls may not be
+are then read with their values checked (arrow/validate), and cinch-arrow must take those that
+pyarrow's `validate(full=True)` takes and refuse the others for the reason named here. Compressed files are then read at limits on what they decode to: at
 their true total, one byte under it, and, for a small file of 1.25 GiB, at the default. The other two readers are reported, not judged.
 """
 import io
@@ -141,6 +143,97 @@ def totals():
     yield 'plain at 0', written(), 0, 'read'
 
 
+def valued():
+    """(name, array or file, why cinch-arrow must refuse it or None): arrays made from buffers, unchecked."""
+    import pyarrow as pa  # noqa: PLC0415
+
+    def ints(*v, of='<i'):
+        return pa.py_buffer(b''.join(struct.pack(of, x) for x in v))
+
+    def made(kind, n, buffers, nulls=0, children=None):
+        return pa.Array.from_buffers(kind, n, buffers, null_count=nulls, children=children)
+
+    def decimals(kind, width, *v):
+        return made(kind, len(v), [None, pa.py_buffer(b''.join(x.to_bytes(width, 'little', signed=True) for x in v))])
+
+    def restated(array, n, nulls, said):
+        """The file of `array`, the last of its nodes of `n` slots and `nulls` nulls stating `said`:
+        pyarrow leaves the bits out for a count of none, so a false one is put in afterwards."""
+        file = table(None, [array])
+        at = file.rindex(struct.pack('<qq', n, nulls))
+        return put(file, at + 8, '<q', said)
+
+    def view(text, prefix=None, pad=b''):
+        """One view of `text`, over it as the one data buffer when it is long."""
+        n = struct.pack('<i', len(text))
+        if len(text) <= 12:
+            return n + (text + pad).ljust(12, b'\0')
+        return n + (prefix or text[:4]) + struct.pack('<ii', 0, 0)
+
+    count = 'null count is not the number of nulls'
+    text, long = 'text that is not UTF-8', b'longer than twelve'
+    seven = ints(*range(7), of='<q')
+    big = pa.py_buffer(bytes(8 * 200))
+    bits = bytes([0b11011011]) * 25
+    hidden = 200 - sum(b.bit_count() for b in bits)
+    for n in (200, 192, 131, 64, 63, 9, 8, 1):
+        nulls = sum(not bits[i >> 3] >> (i & 7) & 1 for i in range(n))
+        yield f'{n} slots, {nulls} nulls stated', made(pa.int64(), n, [pa.py_buffer(bits), big], nulls), None
+        yield f'{n} slots, {nulls} nulls stated as {nulls + 1}', made(pa.int64(), n, [pa.py_buffer(bits), big], min(nulls + 1, n)), \
+            count if nulls < n else None
+    holed = made(pa.int64(), 200, [pa.py_buffer(bits), big], hidden)
+    yield 'nulls stated as none', restated(holed, 200, hidden, 0), count
+    yield 'nulls stated as fewer', restated(holed, 200, hidden, 1), count
+    yield 'nulls stated where there are none', made(pa.int64(), 7, [pa.py_buffer(b'\xff'), seven], 3), count
+    inside = made(pa.struct([('x', pa.int64())]), 200, [None], 0, [holed])
+    yield 'nulls in a struct', inside, None
+    yield 'nulls hidden in a struct', restated(inside, 200, hidden, 0), count
+    yield 'a Null array', pa.nulls(3), None
+    for kind, width in ((pa.string(), '<i'), (pa.large_string(), '<q')):
+        yield f'{kind} not UTF-8', made(kind, 2, [None, ints(0, 1, 2, of=width), pa.py_buffer(b'a\xff')]), text
+        yield f'{kind} split inside a character', made(kind, 2, [None, ints(0, 1, 2, of=width), pa.py_buffer('é'.encode())]), text
+        yield f'{kind} not UTF-8 under a null', made(kind, 2, [pa.py_buffer(b'\1'), ints(0, 1, 2, of=width), pa.py_buffer(b'a\xff')], 1), None
+    yield 'binary not UTF-8', made(pa.binary(), 2, [None, ints(0, 1, 2), pa.py_buffer(b'a\xff')]), None
+    yield 'dates of whole days', made(pa.date64(), 3, [None, ints(-86400000, 0, 86400000, of='<q')]), None
+    yield 'a date and a millisecond', made(pa.date64(), 1, [None, ints(86400001, of='<q')]), 'date is not a whole day'
+    for unit, end in (('s', 86400), ('ms', 86400000), ('us', 86400 * 10**6), ('ns', 86400 * 10**9)):
+        kind, of = (pa.time32(unit), '<i') if unit in ('s', 'ms') else (pa.time64(unit), '<q')
+        yield f'{kind} from the first to the last', made(kind, 2, [None, ints(0, end - 1, of=of)]), None
+        for v in (end, -1):
+            yield f'{kind} of {v}', made(kind, 1, [None, ints(v, of=of)]), 'time outside its day'
+    for kind, width, digits in ((pa.decimal32, 4, 9), (pa.decimal64, 8, 18), (pa.decimal128, 16, 38), (pa.decimal256, 32, 76)):
+        for p in (1, digits // 2 + 1, digits):
+            top = 10**p
+            yield f'{kind(p, 0)}, the largest and the smallest', decimals(kind(p, 0), width, top - 1, 1 - top, 0, -1), None
+            for v in (top, -top):
+                yield f'{kind(p, 0)}, {"-" * (v < 0)}10^{p}', decimals(kind(p, 0), width, v), 'decimal has more digits than its precision'
+        low = -(1 << 8 * width - 1)
+        yield f'{kind(digits, 0)}, the lowest integer', decimals(kind(digits, 0), width, low), 'decimal has more digits than its precision'
+    data = pa.py_buffer(long)
+    for name, entry, why in (('short', view(b'short'), None), ('of 12 bytes', view(b'twelve bytes'), None), ('long', view(long), None),
+                             ('with a byte past its end', view(b'short', pad=b'x'), 'view padding is not zero'),
+                             ('with another prefix', view(long, b'lang'), "view prefix is not the value's")):
+        yield f'a view {name}', made(pa.binary_view(), 1, [None, pa.py_buffer(entry), data]), why
+    yield 'a text view not UTF-8', made(pa.string_view(), 1, [None, pa.py_buffer(view(b'\xff'))]), text
+    lists = pa.list_view(pa.int64())
+    child = pa.array([1, 2, 3], pa.int64())
+    yield 'a list view', made(lists, 2, [None, ints(1, 0), ints(2, 3)], 0, [child]), None
+    yield 'a null list view past its child', made(lists, 2, [pa.py_buffer(b'\1'), ints(0, 2), ints(1, 9)], 1, [child]), \
+        'list view slot outside its child'
+    union = pa.dense_union([pa.field('a', pa.int64()), pa.field('b', pa.int64())])
+    ids = pa.py_buffer(bytes([0, 1, 0, 1]))
+    yield 'a dense union', made(union, 4, [None, ids, ints(0, 0, 1, 2)], 0, [child, child]), None
+    yield 'a dense union that steps back', made(union, 4, [None, ids, ints(1, 0, 0, 2)], 0, [child, child]), 'union offsets step back'
+    keys, some = pa.array([1, 2], pa.int64()), pa.array([1, None], pa.int64())
+    pairs = pa.map_(pa.int64(), pa.int64())
+    entries = pa.struct([pa.field('key', pa.int64(), nullable=False), pa.field('value', pa.int64())])
+    yield 'a map', made(pairs, 1, [None, ints(0, 2)], 0, [made(entries, 2, [None], 0, [keys, some])]), None
+    yield 'a map with a null key', made(pairs, 1, [None, ints(0, 2)], 0, [made(entries, 2, [None], 0, [some, keys])]), 'null map key'
+    yield 'a map with a null entry', made(pairs, 1, [None, ints(0, 2)], 0, [made(entries, 2, [pa.py_buffer(b'\1')], 1, [keys, keys])]), 'null map entry'
+    words = made(pa.string(), 2, [None, ints(0, 1, 2), pa.py_buffer(b'a\xff')])
+    yield 'a dictionary with bad text', pa.DictionaryArray.from_arrays(pa.array([0, 0], pa.int32()), words, safe=False), text
+
+
 def limited():
     resource.setrlimit(resource.RLIMIT_AS, (4 << 30, 4 << 30))
     resource.setrlimit(resource.RLIMIT_CORE, (0, 0))
@@ -181,7 +274,17 @@ def main():
             ok = said.startswith(want) and how == want.split(':')[0]
             wrong += not ok
             print(f'{"ok   " if ok else "WRONG"} {name}, a file of {len(data):,} bytes: {how} {said}')
-    print(f'{len(files)} files and the limits, {wrong} wrong')
+        for name, array, why in valued():
+            path.write_bytes(array if isinstance(array, bytes) else table(None, [array]))
+            how, said = judged([ours], str(path), '--valid')
+            theirs, their = judged(readers['pyarrow'], str(path))
+            takes = theirs == 'read' and 'validate() refuses' not in their
+            ok = (how == 'read') if why is None else (how == 'refused' and said == f'refused: {why}')
+            wrong += not ok
+            print(f'{"ok   " if ok else "WRONG"} values: {name}{"" if takes == (why is None) else "  DIFFER"}')
+            if not ok or takes != (why is None):
+                print(f'        cinch    {how:7} {said}\n        pyarrow  {theirs:7} {their}')
+    print(f'{len(files)} files, the limits and the values, {wrong} wrong')
     return 1 if wrong else 0
 
 

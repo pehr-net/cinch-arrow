@@ -15,6 +15,7 @@
     "arrow/metadata.cinch": ["format/File.fbs", "format/Message.fbs", "format/Schema.fbs", "format/Tensor.fbs", "format/SparseTensor.fbs"],
     "arrow/compress.cinch": ["format/Message.fbs"],
     "arrow/endian.cinch": ["format/Schema.fbs", "docs/source/format/Columnar.rst"],
+    "arrow/validate.cinch": ["cpp/src/arrow/array/validate.cc", "format/Schema.fbs", "docs/source/format/Columnar.rst"],
     "arrow/integration.cinch": ["docs/source/format/Integration.rst"]
    }
   },

@@ -29,9 +29,9 @@
 -- A small file can state a great deal of decoded data, so one file's decoded buffers are held
 -- to a total: `max-out`, or `default-max-out` when the caller names none.
 
-import arrow/array (Table)
+import arrow/array (ArrowArray, Table)
 import arrow/buf (ArrowError, Buf, buf-len, buf-of, buf-pinned, buf-slice, Malformed, nat-of, rd-i64, TooLarge, Unsupported)
-import arrow/ipc (Body, Codec, DictBody, ipc-assemble, ipc-scan-any, Plain, Scan, Zstd)
+import arrow/ipc (Body, Codec, DictBody, ipc-assemble-with, ipc-scan-any, Plain, Scan, Zstd)
 import data/bool as bool
 import data/bytes (bytes-data)
 import data/bytes as bytes
@@ -42,7 +42,7 @@ import data/nat as nat
 import data/result as result
 import data/string as string
 
-export decode-scan, default-max-out, ipc-read-compressed, ipc-read-buf-compressed, ipc-read-buf-compressed-within
+export decode-scan, default-max-out, ipc-read-compressed, ipc-read-buf-compressed, ipc-read-buf-compressed-within, ipc-read-buf-compressed-with
 
 -- | cinch_arrow_decompress(codec, src, src_len, dst, dst_len): decode
 -- `src_len` bytes at `src` into exactly `dst_len` bytes at `dst`. Codec 0 is an
@@ -164,13 +164,18 @@ decode-scan max-out s = do
 -- | Read a file or a stream held in any `Buf`, compressed or not, whose compressed buffers
 -- decode to at most `max-out` bytes together.
 ipc-read-buf-compressed-within: I64 -> Buf -> [IO] Result ArrowError Table
-ipc-read-buf-compressed-within max-out file = case ipc-scan-any file of
+ipc-read-buf-compressed-within max-out file = ipc-read-buf-compressed-with (\_ -> Ok ()) max-out file
+
+-- | `ipc-read-buf-compressed-within`, `judge` asked about each array as `ipc-assemble-with` asks it:
+-- `arrow/validate`'s `validate-array` checks the values.
+ipc-read-buf-compressed-with: (ArrowArray -> Result ArrowError Unit) -> I64 -> Buf -> [IO] Result ArrowError Table
+ipc-read-buf-compressed-with judge max-out file = case ipc-scan-any file of
   Err e -> Err e
   Ok s -> do
     decoded <- decode-scan max-out s
     case decoded of
       Err e -> Err e
-      Ok plain -> ipc-assemble plain
+      Ok plain -> ipc-assemble-with judge plain
 
 -- | `ipc-read-buf-compressed-within` at `default-max-out`.
 ipc-read-buf-compressed: Buf -> [IO] Result ArrowError Table
