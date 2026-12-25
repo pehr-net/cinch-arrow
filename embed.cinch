@@ -9,24 +9,17 @@
 -- every integer column of the Arrow IPC file at `path`, null slots counting as zero, in wrapping
 -- 64-bit arithmetic; on any failure the most negative int64.
 
-import arrow/array (column-sum, Table)
+import arrow/array (array-sum, sum-columns)
 import arrow/ipc (ipc-read-buf)
 import arrow/mapped (map-file)
 import data/core (Err, None, Ok, Some)
-import data/list as list
-import data/machine (wrapping-add-i64, wrapping-sub-i64)
+import data/machine (wrapping-sub-i64)
 import data/path as path
 import data/string as string
 import route/lent (lent-bytes)
 
 failed: I64
 failed = wrapping-sub-i64 (wrapping-sub-i64 0 9223372036854775807) 1
-
--- | The sum of columns 0 .. k-1.
-sum-columns: Table -> Nat -> I64 -> I64
-sum-columns t k acc =
-  if k == 0 then acc
-    else sum-columns t (k - 1) (wrapping-add-i64 acc (column-sum t (k - 1)))
 
 sum-file: String -> [IO] I64
 sum-file name = do
@@ -35,7 +28,9 @@ sum-file name = do
     Err _ -> failed
     Ok file -> case ipc-read-buf file of
       Err _ -> failed
-      Ok t -> sum-columns t (list/length-nat t.schema) 0
+      Ok t -> case sum-columns array-sum t of
+        Err _ -> failed
+        Ok total -> total
 
 sum: RawPtr U8 -> I64 -> [IO] I64
 sum path len = case string/from-bytes (lent-bytes path len) of

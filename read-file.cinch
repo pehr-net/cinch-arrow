@@ -5,13 +5,12 @@
 --
 -- Exit status: 0 read; 1 refused; 10 the file could not be mapped; 64 a bad command line.
 
-import arrow/array (column-sum, Table, table-rows)
-import arrow/buf (ArrowError, Buf, buf-of, i64-text, Malformed, rd-u8, TooLarge, Truncated, Unsupported)
+import arrow/array (array-sum, sum-columns, table-rows)
+import arrow/buf (ArrowError, BadUtf8, Buf, buf-of, i64-text, Malformed, rd-u8, TooLarge, Truncated, Unsupported)
 import arrow/compress (default-max-out, ipc-read-buf-compressed-within)
 import arrow/mapped (map-file)
 import data/bytes as bytes
-import data/core (Cons, Err, List, Nil, None, Ok, Option, Some)
-import data/list as list
+import data/core (Cons, Err, List, Nil, None, Ok, Option, Result, Some)
 import data/machine (u8-to-i64, wrapping-add-i64, wrapping-mul-i64, wrapping-sub-i64)
 import data/path as path
 import data/result as result
@@ -24,13 +23,17 @@ why e = case e of
   Unsupported s -> string/concat "unsupported: " s
   Truncated n -> string/concat "truncated at " (i64-text n)
   TooLarge n -> string/concat "decodes to more than " (i64-text n)
+  BadUtf8 -> "text that is not UTF-8"
   _ -> "another error"
 
 say: String -> [IO] Unit
 say s = ioWrite (string/to-bytes (string/concat s "\n"))
 
-sums: Table -> Nat -> I64 -> I64
-sums t k acc = if k == 0 then acc else sums t (k - 1) (wrapping-add-i64 acc (column-sum t (k - 1)))
+-- | The answer of `sum-columns`, in words.
+sum-text: Result ArrowError I64 -> String
+sum-text r = case r of
+  Ok total -> i64-text total
+  Err e -> string/concat "refused: " (why e)
 
 -- | The number `bs` spells from byte `i`, k digits of it.
 digits: Buf -> Nat -> I64 -> I64 -> Option I64
@@ -68,6 +71,6 @@ main = do
               _ <- say (string/concat "refused: " (why e))
               1
             Ok t -> do
-              _ <- say (string/concat "read, " (string/concat (i64-text (table-rows t)) (string/concat " rows, sum " (i64-text (sums t (list/length-nat t.schema) 0)))))
+              _ <- say (string/concat "read, " (string/concat (i64-text (table-rows t)) (string/concat " rows, sum " (sum-text (sum-columns array-sum t)))))
               0
     _ -> 64

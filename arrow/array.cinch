@@ -29,11 +29,15 @@
 --
 -- Buffers are `Buf` slices, so an array read from a file, in memory or mapped,
 -- points into that file rather than holding a copy. Arrays built here own
--- fresh `Bytes`. Accessors return `None` for a null slot, an out-of-range
--- index, or a buffer too short for the slot, so a bad array never reads out of
--- bounds.
+-- fresh `Bytes`.
+--
+-- An accessor tells three answers apart: `Ok (Some v)` a value, `Ok None` a null, and
+-- `Err` a slot it cannot read: one past the end (`OutOfRange`), an array of another type
+-- (`WrongType`), a buffer too short for the slot, or text that is not UTF-8. A bad array
+-- never reads out of bounds. Whether a slot is null is read from its validity bit only when
+-- the array's null count is not 0: a file that states a wrong count is not found out here.
 
-import arrow/buf (append, filter-list, map-list, ArrowError, BadUtf8, BoolSlots, Buf, buf-bytes, buf-of, buf-slice, buf-sum-ints, count-i64, FloatSlots, half-to-f64, i64-text, IntSlots, Malformed, nat-of, pair-one, pair-two, rd-i32, rd-i64, rd-u16, rd-u32, rd-u64, rd-u8, sign-extend, StrSlots, sum-int-view, Unsupported, with-bool-slots, with-float-slots, with-int-slots, with-str-slots)
+import arrow/buf (append, filter-list, map-list, ArrowError, BadUtf8, BoolSlots, Buf, buf-bytes, buf-of, buf-slice, buf-sum-ints, count-i64, FloatSlots, half-to-f64, i64-text, IntSlots, Malformed, nat-of, OutOfRange, pair-one, pair-two, rd-i32, rd-i64, rd-u16, rd-u32, rd-u64, rd-u8, sign-extend, StrSlots, sum-int-view, Unsupported, with-bool-slots, with-float-slots, with-int-slots, with-str-slots, WrongType)
 import data/bytes as bytes
 import data/bytes/build as build
 import data/bytes-builder (BytesBuilder, len)
@@ -56,7 +60,7 @@ export arr-valid, arr-int, arr-float, arr-bool, arr-fixed, arr-utf8, arr-utf8-ra
 export arr-offset, arr-range, slot-range, arr-union, arr-run, arr-dict-slot, union-position
 export f64-to-half
 export arr-from-ints, arr-from-bools, arr-from-strings, arr-build, bitmap
-export table-column, table-rows, array-sum, column-sum, column-sum-slots, column-sum-reader, with-int-array
+export table-column, table-rows, array-sum, array-sum-slots, array-sum-reader, sum-columns, column-sum, column-sum-slots, column-sum-reader, with-int-array
 export with-float-array, with-bool-array, with-str-array
 export max-depth, too-deep
 export Dicts (..), dict-fields, plain-field, with-dict, with-children, attach, attach-all, add-dict, each-slot, id-lookup
@@ -308,10 +312,10 @@ array-buffers a = append (map-list (part-buf a) (layout a.kind)) a.variadic
 
 -- Reading -------------------------------------------------------------------
 
-bit-at: Buf -> I64 -> Bool
+bit-at: Buf -> I64 -> Result ArrowError Bool
 bit-at b i = case rd-u8 b (wrapping-shr-i64 i 3) of
-  Err _ -> False
-  Ok byte -> ne-u8 (bit-and-u8 byte (wrapping-shl-u8 1 (wrapping-i64-to-u32 (bit-and-i64 i 7)))) 0
+  Err e -> Err e
+  Ok byte -> Ok (ne-u8 (bit-and-u8 byte (wrapping-shl-u8 1 (wrapping-i64-to-u32 (bit-and-i64 i 7)))) 0)
 
 -- | Whether the layout has a validity bitmap: not Null, Union or
 -- RunEndEncoded.
@@ -320,22 +324,26 @@ has-validity t = case layout t of
   Cons PValidity _ -> True
   _ -> False
 
--- | A union or run-end-encoded slot is valid here; its value's validity is
--- its child's. A Null slot never is.
-arr-valid: ArrowArray -> I64 -> Bool
+-- | Whether slot `i` holds a value, or `Err` when there is no such slot. A union or
+-- run-end-encoded slot is valid here; its value's validity is its child's. A Null slot
+-- never is.
+arr-valid: ArrowArray -> I64 -> Result ArrowError Bool
 arr-valid a i =
-  if i < 0 || a.len <= i then False
+  if i < 0 || a.len <= i then Err (OutOfRange i)
     else case a.kind of
-      TNull -> False
-      _ -> if eq-i64 a.nulls 0 || not (has-validity a.kind) then True else bit-at a.validity i
+      TNull -> Ok False
+      _ -> if eq-i64 a.nulls 0 || not (has-validity a.kind) then Ok True else bit-at a.validity i
 
-ok-option: forall e x. Result e x -> Option x
-ok-option r = case r of
-  Err _ -> None
-  Ok v -> Some v
-
-present: forall x. ArrowArray -> I64 -> Result ArrowError x -> Option x
-present a i r = if arr-valid a i then ok-option r else None
+-- | Slot `i`'s answer, `r` being its value as read. What a null slot's bytes hold does not
+-- count, so a value unreadable there is still a null.
+present: forall x. ArrowArray -> I64 -> Result ArrowError x -> Result ArrowError (Option x)
+present a i r = case arr-valid a i of
+  Err e -> Err e
+  Ok valid ->
+    if valid then (case r of
+      Err e -> Err e
+      Ok v -> Ok (Some v))
+    else Ok None
 
 -- | Integer `i` of a `width`-bit buffer. A uint64 above the I64 maximum wraps
 -- negative; callers that need the full range read `values` themselves.
@@ -349,10 +357,10 @@ int-at b i width is-signed =
 
 -- | Slot `i` of an integer-valued array: Int, Date, Time, Timestamp, Duration
 -- or a year-month Interval, in the type's own unit.
-arr-int: ArrowArray -> I64 -> Option I64
+arr-int: ArrowArray -> I64 -> Result ArrowError (Option I64)
 arr-int a i = case int-width a.kind of
   Some (width, is-signed) -> present a i (int-at a.values i width is-signed)
-  None -> None
+  None -> Err WrongType
 
 -- | `x` shifted right by `shift`, rounded to nearest, ties to even.
 round-shift: I64 -> I64 -> I64
@@ -382,26 +390,26 @@ f64-to-half f =
       if 53 < shift then sign
         else bit-or-i64 sign (round-shift (bit-or-i64 m 0x10000000000000) shift)
 
-arr-float: ArrowArray -> I64 -> Option F64
+arr-float: ArrowArray -> I64 -> Result ArrowError (Option F64)
 arr-float a i = case a.kind of
   TFloat width ->
     if eq-i64 width 64 then present a i (result/map f64-from-bits (rd-u64 a.values (wrapping-mul-i64 8 i)))
       else if eq-i64 width 32 then present a i (result/map (\v -> f32-to-f64 (f32-from-bits v)) (rd-u32 a.values (wrapping-mul-i64 4 i)))
       else present a i (result/map half-to-f64 (rd-u16 a.values (wrapping-mul-i64 2 i)))
-  _ -> None
+  _ -> Err WrongType
 
-arr-bool: ArrowArray -> I64 -> Option Bool
+arr-bool: ArrowArray -> I64 -> Result ArrowError (Option Bool)
 arr-bool a i = case a.kind of
-  TBool -> present a i (Ok (bit-at a.values i))
-  _ -> None
+  TBool -> present a i (bit-at a.values i)
+  _ -> Err WrongType
 
 -- | Slot `i` of a fixed-width array as a view of its bytes: how a decimal
 -- (a little-endian two's-complement integer of `scale` decimal places) or an
 -- interval is read.
-arr-fixed: ArrowArray -> I64 -> Option Buf
+arr-fixed: ArrowArray -> I64 -> Result ArrowError (Option Buf)
 arr-fixed a i =
   let w = fixed-bytes a.kind in
-  if eq-i64 w 0 then None else present a i (buf-slice a.values (wrapping-mul-i64 i w) w)
+  if eq-i64 w 0 then Err WrongType else present a i (buf-slice a.values (wrapping-mul-i64 i w) w)
 
 -- | Offset `i` of an array with offsets, 32-bit or 64-bit as its type says.
 arr-offset: ArrowArray -> I64 -> Result ArrowError I64
@@ -443,22 +451,23 @@ range-within: (0 <= s, s <= e, e <= n) => (n: I64) -> (s: I64) -> (e: I64) -> (I
 range-within n s e = (s, e)
 
 -- | A range as `slot-range` read it, when it lies in `a`'s first child.
-in-first-child: ArrowArray -> (I64, I64) -> Option (I64, I64)
+in-first-child: ArrowArray -> (I64, I64) -> Result ArrowError (Option (I64, I64))
 in-first-child a r =
   let n = (case a.children of
     ArraysCons c _ -> c.len
     ArraysEnd -> 0) in
   let (s, e) = r in
-  if 0 <= s && s <= e && e <= n then Some (range-within n s e) else None
+  if 0 <= s && s <= e && e <= n then Ok (Some (range-within n s e)) else Err (Malformed "a list slot outside its child")
 
-child-range: ArrowArray -> I64 -> Option (I64, I64)
+child-range: ArrowArray -> I64 -> Result ArrowError (Option (I64, I64))
 child-range a i = case present a i (slot-range a i) of
-  Some r -> in-first-child a r
-  None -> None
+  Err e -> Err e
+  Ok None -> Ok None
+  Ok (Some r) -> in-first-child a r
 
 -- | The child range of slot `i` of a list, large list, list view, fixed-size
--- list or map; `None` for a null slot, a range outside the child or another type.
-arr-range: ArrowArray -> I64 -> Option (I64, I64)
+-- list or map.
+arr-range: ArrowArray -> I64 -> Result ArrowError (Option (I64, I64))
 arr-range a i = case a.kind of
   TList _ -> child-range a i
   TLargeList _ -> child-range a i
@@ -466,7 +475,7 @@ arr-range a i = case a.kind of
   TLargeListView _ -> child-range a i
   TFixedList _ _ -> child-range a i
   TMap _ _ -> child-range a i
-  _ -> None
+  _ -> Err WrongType
 
 -- | Variadic buffer `k`.
 variadic-at: ArrowArray -> I64 -> Result ArrowError Buf
@@ -516,16 +525,17 @@ is-text t = case t of
   TUtf8View -> True
   _ -> False
 
--- | String `i` as a `String`, which copies its bytes out.
-arr-utf8: ArrowArray -> I64 -> Option String
-arr-utf8 a i = if is-text a.kind then present a i (utf8-at a i) else None
+-- | String `i` as a `String`, which copies its bytes out; `Err BadUtf8` when they are not UTF-8,
+-- which opening a file does not check.
+arr-utf8: ArrowArray -> I64 -> Result ArrowError (Option String)
+arr-utf8 a i = if is-text a.kind then present a i (utf8-at a i) else Err WrongType
 
 -- | String `i` as a view of its UTF-8 bytes, with no copy and no UTF-8 check.
-arr-utf8-raw: ArrowArray -> I64 -> Option Buf
-arr-utf8-raw a i = if is-text a.kind then present a i (utf8-raw a i) else None
+arr-utf8-raw: ArrowArray -> I64 -> Result ArrowError (Option Buf)
+arr-utf8-raw a i = if is-text a.kind then present a i (utf8-raw a i) else Err WrongType
 
 -- | Value `i` of any string or binary type, as a view of its bytes.
-arr-binary: ArrowArray -> I64 -> Option Buf
+arr-binary: ArrowArray -> I64 -> Result ArrowError (Option Buf)
 arr-binary a i = case a.kind of
   TFixedBinary width -> present a i (buf-slice a.values (wrapping-mul-i64 i width) width)
   TBinary -> present a i (utf8-raw a i)
@@ -546,42 +556,47 @@ id-position ids tid k = case ids of
   Cons x rest -> if eq-i64 x tid then Some k else id-position rest tid (wrapping-add-i64 k 1)
 
 -- | Slot `i` of a union as (child position, slot in that child): a sparse
--- union's children are as long as it, a dense union's offsets say where.
-arr-union: ArrowArray -> I64 -> Option (I64, I64)
+-- union's children are as long as it, a dense union's offsets say where. A union slot is
+-- never null itself.
+arr-union: ArrowArray -> I64 -> Result ArrowError (I64, I64)
 arr-union a i = case a.kind of
   TUnion mode ids _ ->
-    if i < 0 || a.len <= i then None
-      else case (rd-u8 a.values i, mode) of
-        (Ok tid, Sparse) -> option/map (\p -> (p, i)) (union-position ids (sign-extend True 8 (u8-to-i64 tid)))
-        (Ok tid, Dense) -> case (union-position ids (sign-extend True 8 (u8-to-i64 tid)), rd-i32 a.offsets (wrapping-mul-i64 4 i)) of
-          (Some p, Ok off) -> Some (p, off)
-          _ -> None
-        _ -> None
-  _ -> None
+    if i < 0 || a.len <= i then Err (OutOfRange i)
+      else do
+        tid <-? rd-u8 a.values i
+        case union-position ids (sign-extend True 8 (u8-to-i64 tid)) of
+          None -> Err (Malformed "union type id names no child")
+          Some p -> case mode of
+            Sparse -> Ok (p, i)
+            Dense -> result/map (\off -> (p, off)) (rd-i32 a.offsets (wrapping-mul-i64 4 i))
+  _ -> Err WrongType
 
 -- | The first run whose end passes `i`, searched in [lo, hi) of `ends`.
-run-search: ArrowArray -> I64 -> I64 -> I64 -> Nat -> Option I64
+run-search: ArrowArray -> I64 -> I64 -> I64 -> Nat -> Result ArrowError I64
 run-search ends i lo hi fuel =
-  if fuel == 0 || hi <= lo then (if lo < ends.len then Some lo else None)
+  if fuel == 0 || hi <= lo then (if lo < ends.len then Ok lo else Err (Malformed "runs end before the array"))
     else
       let mid = wrapping-add-i64 lo (wrapping-shr-i64 (wrapping-sub-i64 hi lo) 1) in
       case arr-int ends mid of
-        None -> None
-        Some e -> if i < e then run-search ends i lo mid (fuel - 1) else run-search ends i (wrapping-add-i64 mid 1) hi (fuel - 1)
+        Err e -> Err e
+        Ok None -> Err (Malformed "null run end")
+        Ok (Some e) -> if i < e then run-search ends i lo mid (fuel - 1) else run-search ends i (wrapping-add-i64 mid 1) hi (fuel - 1)
 
 -- | Slot `i` of a run-end-encoded array as the index of its run, which is
--- the slot of the values child holding it; `None` when that child has no such slot.
-arr-run: ArrowArray -> I64 -> Option I64
+-- the slot of the values child holding it, null or not.
+arr-run: ArrowArray -> I64 -> Result ArrowError I64
 arr-run a i = case (a.kind, arr-children a) of
   (TRunEnd _ _, Cons ends (Cons vals _)) ->
-    if i < 0 || a.len <= i then None else run-value vals.len (run-search ends i 0 ends.len 64)
-  _ -> None
+    if i < 0 || a.len <= i then Err (OutOfRange i)
+      else do
+        k <-? run-search ends i 0 ends.len 64
+        run-value vals.len k
+  (TRunEnd _ _, _) -> Err (Malformed "run-end-encoded array needs two children")
+  _ -> Err WrongType
 
--- | Run `r` as a slot of a values child of `n`.
-run-value: I64 -> Option I64 -> Option I64
-run-value n r = case r of
-  Some k -> if 0 <= k && k < n then Some (slot-within n k) else None
-  None -> None
+-- | Run `k` as a slot of a values child of `n`.
+run-value: I64 -> I64 -> Result ArrowError I64
+run-value n k = if 0 <= k && k < n then Ok (slot-within n k) else Err (Malformed "fewer run values than runs")
 
 -- | Entry `k` of a dictionary held as chunks.
 chunk-slot: Arrays -> I64 -> Option (ArrowArray, I64)
@@ -592,13 +607,18 @@ chunk-slot cs k = case cs of
     if 0 <= k && k < n then Some (c, slot-within n k) else chunk-slot rest (wrapping-sub-i64 k n)
 
 -- | Slot `i` of a dictionary-encoded array as the dictionary chunk and slot
--- holding its value; `None` for a null slot or a bad index.
-arr-dict-slot: ArrowArray -> I64 -> Option (ArrowArray, I64)
+-- holding its value, which may itself be null.
+arr-dict-slot: ArrowArray -> I64 -> Result ArrowError (Option (ArrowArray, I64))
 arr-dict-slot a i = case a.dict of
-  NoDict -> None
+  NoDict -> Err WrongType
   DictChunks cs -> case arr-int a i of
-    None -> None
-    Some k -> if k < 0 then None else chunk-slot cs k
+    Err e -> Err e
+    Ok None -> Ok None
+    Ok (Some k) ->
+      if k < 0 then Err (Malformed "dictionary index out of range")
+        else case chunk-slot cs k of
+          None -> Err (Malformed "dictionary index out of range")
+          Some at -> Ok (Some at)
 
 -- | How deep fields may nest: 64, the limit Arrow C++'s IPC reader sets
 -- (`kMaxNestingDepth`). Each reader that walks fields out of a file counts it
@@ -668,11 +688,10 @@ with-children a kids = ArrowArray { kind = a.kind, len = a.len, nulls = a.nulls,
 
 -- | Every valid index lies within a dictionary of `size` entries.
 check-indices: ArrowArray -> I64 -> Result ArrowError Unit
-check-indices a size = each-slot a.len (\i ->
-  if not (arr-valid a i) then Ok ()
-    else case arr-int a i of
-      Some k -> if 0 <= k && k < size then Ok () else Err (Malformed "dictionary index out of range")
-      None -> Err (Malformed "dictionary index unreadable"))
+check-indices a size = each-slot a.len (\i -> case arr-int a i of
+  Err _ -> Err (Malformed "dictionary index unreadable")
+  Ok None -> Ok ()
+  Ok (Some k) -> if 0 <= k && k < size then Ok () else Err (Malformed "dictionary index out of range"))
 
 -- | Give each dictionary-encoded array within `a` its dictionary. It
 -- descends `a.children` itself, which the termination checker follows.
@@ -806,29 +825,54 @@ table-rows: Table -> I64
 table-rows t = list/foldl (\acc b -> wrapping-add-i64 b.rows acc) 0 t.batches
 
 -- | Add slots i, i+1, ... (k of them) to `acc`, counting a null as zero.
-sum-ints: ArrowArray -> Nat -> I64 -> I64 -> I64
+sum-ints: ArrowArray -> Nat -> I64 -> I64 -> Result ArrowError I64
 sum-ints a k i acc =
-  if k == 0 then acc
-    else sum-ints a (k - 1) (wrapping-add-i64 i 1) (wrapping-add-i64 acc (option/from 0 (arr-int a i)))
+  if k == 0 then Ok acc
+    else case arr-int a i of
+      Err e -> Err e
+      Ok v -> sum-ints a (k - 1) (wrapping-add-i64 i 1) (wrapping-add-i64 acc (option/from 0 v))
 
--- | The sum of an integer array's non-null values, through `buf-sum-ints`.
--- A non-integer array, or one whose buffers are too short, sums to 0.
-array-sum: ArrowArray -> I64
-array-sum a = case int-width a.kind of
-  None -> 0
-  Some (width, is-signed) ->
-    case buf-sum-ints a.values a.validity (not (eq-i64 a.nulls 0)) width is-signed a.len of
-      Ok v -> v
-      Err _ -> 0
+-- | Whether `a` holds its integers itself: a dictionary-encoded array holds indices, which
+-- are not its values.
+holds-ints: ArrowArray -> Bool
+holds-ints a = case (int-width a.kind, a.dict) of
+  (Some _, NoDict) -> True
+  _ -> False
+
+-- | The sum of an integer array's non-null values, through `buf-sum-ints`, in wrapping
+-- 64-bit arithmetic. `WrongType` for any other array, a dictionary-encoded one included.
+array-sum: ArrowArray -> Result ArrowError I64
+array-sum a = case (int-width a.kind, a.dict) of
+  (Some (width, is-signed), NoDict) -> buf-sum-ints a.values a.validity (not (eq-i64 a.nulls 0)) width is-signed a.len
+  _ -> Err WrongType
 
 -- | The sum of the non-null values of integer column `col` across every batch.
-column-sum: Table -> Nat -> I64
+column-sum: Table -> Nat -> Result ArrowError I64
 column-sum t col = sum-batches array-sum t col
 
--- | `column-sum` read slot by slot through `arr-int`: the reference the
+-- | `array-sum` read slot by slot through `arr-int`: the reference the
 -- kernel is checked against.
-column-sum-slots: Table -> Nat -> I64
-column-sum-slots t col = sum-batches (\a -> sum-ints a (nat-of a.len) 0 0) t col
+array-sum-slots: ArrowArray -> Result ArrowError I64
+array-sum-slots a = if holds-ints a then sum-ints a (nat-of a.len) 0 0 else Err WrongType
+
+column-sum-slots: Table -> Nat -> Result ArrowError I64
+column-sum-slots t col = sum-batches array-sum-slots t col
+
+-- | Every integer column of `t` summed by `f` (`array-sum` or its two twins) and added up;
+-- columns of other types are passed over, and an error in any integer column is the answer.
+sum-columns: (ArrowArray -> Result ArrowError I64) -> Table -> Result ArrowError I64
+sum-columns f t = list/foldl (\acc b -> sum-arrays f b.columns acc) (Ok 0) t.batches
+
+-- One pass over a batch's columns, so a table of many costs one step each.
+sum-arrays: (ArrowArray -> Result ArrowError I64) -> List ArrowArray -> Result ArrowError I64 -> Result ArrowError I64
+sum-arrays f columns acc = case acc of
+  Err e -> Err e
+  Ok n -> case columns of
+    Nil -> Ok n
+    Cons a rest -> case f a of
+      Ok v -> sum-arrays f rest (Ok (wrapping-add-i64 n v))
+      Err WrongType -> sum-arrays f rest (Ok n)
+      Err e -> Err e
 
 -- | `k` given a view of integer array `a`'s slots (`int-slot-of`, `sum-int-view`)
 -- that enters its mappings once, where a read through `arr-int` enters them per slot
@@ -867,13 +911,28 @@ with-str-array a k = case a.kind of
   TLargeBinary -> with-str-slots a.offsets a.values a.validity (masked-of a) 8 a.len k
   _ -> k None
 
--- | `column-sum` read slot by slot through `with-int-array`, or `arr-int` where that
+-- | `array-sum` read slot by slot through `with-int-array`, or `arr-int` where that
 -- gives no reader.
-column-sum-reader: Table -> Nat -> I64
-column-sum-reader t col = sum-batches (\a -> with-int-array a (\r -> case r of
-  Some s -> sum-int-view s
-  None -> sum-ints a (nat-of a.len) 0 0)) t col
+array-sum-reader: ArrowArray -> Result ArrowError I64
+array-sum-reader a = if holds-ints a then with-int-array a (\r -> case r of
+  Some s -> Ok (sum-int-view s)
+  None -> sum-ints a (nat-of a.len) 0 0) else Err WrongType
 
-sum-batches: (ArrowArray -> I64) -> Table -> Nat -> I64
-sum-batches f t col =
-  list/foldl (\acc b -> wrapping-add-i64 acc (option/from 0 (option/map f (nth col b.columns)))) 0 t.batches
+column-sum-reader: Table -> Nat -> Result ArrowError I64
+column-sum-reader t col = sum-batches array-sum-reader t col
+
+-- | `f` over column `col` of every batch, added up. The schema is asked first, so a table of no
+-- batches answers for its columns too.
+sum-batches: (ArrowArray -> Result ArrowError I64) -> Table -> Nat -> Result ArrowError I64
+sum-batches f t col = case nth col t.schema of
+  None -> Err (Malformed "no such column")
+  Some fd -> case (int-width fd.atype, fd.dict) of
+    (Some _, None) -> list/foldl (add-batch f col) (Ok 0) t.batches
+    _ -> Err WrongType
+
+add-batch: (ArrowArray -> Result ArrowError I64) -> Nat -> Result ArrowError I64 -> Batch -> Result ArrowError I64
+add-batch f col acc b = case acc of
+  Err e -> Err e
+  Ok n -> case nth col b.columns of
+    None -> Err (Malformed "a batch without the column")
+    Some a -> result/map (\v -> wrapping-add-i64 n v) (f a)

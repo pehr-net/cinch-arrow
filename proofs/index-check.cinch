@@ -8,7 +8,7 @@ import arrow/buf (le32)
 import data/bytes as bytes
 import data/bytes/build as build
 import data/bool (not)
-import data/core (Cons, List, Nil, None, Option, Some)
+import data/core (Cons, List, Nil, None, Ok, Option, Some)
 import proofs/twins (twins-hold)
 
 -- | Whether slot 0 of a list of 2 items has a range in a child of `items`.
@@ -18,8 +18,8 @@ given items =
   let e = bytes/new 0 in
   let a = arr-build t 1 None (build/concat [le32 0, le32 2]) e e Nil [arr-from-ints items] NoDict in
   case arr-range a 0 of
-    Some _ -> True
-    None -> False
+    Ok (Some _) -> True
+    _ -> False
 
 main: Int
 main =

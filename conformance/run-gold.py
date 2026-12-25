@@ -177,9 +177,9 @@ def main():
                     continue
                 verdict, detail = run_case(driver, gold_dir, case, Path(tmp), writer, arrow_rs, args.show)
                 counts[verdict] += 1
-                part = sections.setdefault(gold_dir.name, {"cases": 0, "failed": 0})
-                part["cases"] += 1
-                part["failed"] += verdict != "pass"
+                part = sections.setdefault(gold_dir.name, {"passed": 0, "total": 0})
+                part["passed"] += verdict == "pass"
+                part["total"] += 1
                 print(f"{verdict:12} {gold_dir.name}/{case}  {detail}".rstrip())
         words = kernel_words(driver, Path(tmp))
     if words:

@@ -1,0 +1,147 @@
+-- | What each accessor answers for a value, a null, and a slot it cannot read: values built here,
+-- and text and nulls read back from a file. A failed check prints its name.
+--
+-- Exit status: 0 every answer as it should be; 1 one was not.
+
+import arrow/array (arr-binary, arr-bool, arr-build, arr-dict-slot, arr-fixed, arr-float, arr-from-bools, arr-from-ints, arr-from-strings, arr-int, arr-range, arr-run, arr-union, arr-utf8, arr-utf8-raw, arr-valid, array-sum, arrays-of, ArrowArray, Batch, column-sum, column-sum-reader, column-sum-slots, DictChunks, Field, field, NoDict, sum-columns, Table, TInt, TList, TUtf8, with-dict)
+import arrow/buf (ArrowError, BadUtf8, buf-len, i64-text, le32, le64, Malformed, OutOfRange, Truncated, WrongType)
+import arrow/ipc (ipc-read, ipc-write)
+import data/bytes as bytes
+import data/bytes/build as build
+import data/core (Cons, Err, List, Nil, None, Ok, Option, Result, Some)
+import data/string as string
+
+-- | An answer in one word, `show` saying a value.
+answer: forall a. (a -> String) -> Result ArrowError (Option a) -> String
+answer show r = case r of
+  Ok (Some v) -> show v
+  Ok None -> "null"
+  Err e -> refusal e
+
+one: forall a. (a -> String) -> Result ArrowError a -> String
+one show r = case r of
+  Ok v -> show v
+  Err e -> refusal e
+
+refusal: ArrowError -> String
+refusal e = case e of
+  BadUtf8 -> "bad text"
+  Truncated _ -> "truncated"
+  OutOfRange _ -> "no slot"
+  WrongType -> "wrong type"
+  Malformed _ -> "malformed"
+  _ -> "another error"
+
+same: String -> String
+same s = s
+
+pair: (I64, I64) -> String
+pair p = let (a, b) = p in string/concat (i64-text a) (string/concat "," (i64-text b))
+
+yes-no: Bool -> String
+yes-no b = if b then "yes" else "no"
+
+empty: Unit -> Bytes
+empty _ = bytes/new 0
+
+-- | "a", the byte 0xff, "b". The three bytes and a spare are 0x0062ff61, low byte first.
+bad-text: Option (List Bool) -> ArrowArray
+bad-text valid =
+  arr-build TUtf8 3 valid (build/concat [le32 0, le32 1, le32 2, le32 3]) (le32 6487905) (empty ()) Nil Nil NoDict
+
+-- | A list of one slot, 0 to 2, over a child of `items`.
+one-list: List (Option I64) -> ArrowArray
+one-list items =
+  arr-build (TList (field "item" True (TInt 64 True))) 1 None (build/concat [le32 0, le32 2]) (empty ()) (empty ()) Nil [arr-from-ints items] NoDict
+
+one-column: Field -> I64 -> ArrowArray -> Table
+one-column f n a = Table { schema = [f], metadata = Nil, batches = [Batch { rows = n, columns = [a] }] }
+
+-- | The one column of a table written and read back.
+back: Table -> Option ArrowArray
+back t = case ipc-read (ipc-write t) of
+  Ok r -> (case r.batches of
+    Cons b _ -> (case b.columns of
+      Cons a _ -> Some a
+      Nil -> None)
+    Nil -> None)
+  Err _ -> None
+
+-- | Slot `i` of text column `a`, once written to a file and read.
+through-file: ArrowArray -> I64 -> String
+through-file a i = case back (one-column (field "text" True TUtf8) 3 a) of
+  None -> "unread"
+  Some b -> answer same (arr-utf8 b i)
+
+-- | Each check: its name, what came, what should have.
+checks: Unit -> List (String, String, String)
+checks _ =
+  let ints = arr-from-ints [Some 7, None, Some 9]
+      flags = arr-from-bools [Some True, None]
+      names = arr-from-strings [Some "alpha", None]
+      short = arr-build (TInt 64 True) 3 None (empty ()) (le64 7) (empty ()) Nil Nil NoDict
+      coded = with-dict (arr-from-ints [Some 1, None, Some 5]) (DictChunks (arrays-of [arr-from-strings [Some "x"], arr-from-strings [Some "y"]]))
+      sized = (\a -> i64-text (buf-len a))
+      ints-table = one-column (field "n" True (TInt 64 True)) 3 ints
+      text-table = one-column (field "text" True TUtf8) 2 names
+      short-table = one-column (field "n" True (TInt 64 True)) 3 short
+  in [ ("int value", answer i64-text (arr-int ints 0), "7")
+     , ("int null", answer i64-text (arr-int ints 1), "null")
+     , ("int past the end", answer i64-text (arr-int ints 3), "no slot")
+     , ("int before the start", answer i64-text (arr-int ints (wrapping-sub-i64 0 1)), "no slot")
+     , ("int of text", answer i64-text (arr-int names 0), "wrong type")
+     , ("int in a short buffer", answer i64-text (arr-int short 1), "truncated")
+     , ("bool value", answer yes-no (arr-bool flags 0), "yes")
+     , ("bool null", answer yes-no (arr-bool flags 1), "null")
+     , ("bool of ints", answer yes-no (arr-bool ints 0), "wrong type")
+     , ("float of ints", answer (\_ -> "a float") (arr-float ints 0), "wrong type")
+     , ("fixed of text", answer sized (arr-fixed names 0), "wrong type")
+     , ("text value", answer same (arr-utf8 names 0), "alpha")
+     , ("text null", answer same (arr-utf8 names 1), "null")
+     , ("text of ints", answer same (arr-utf8 ints 0), "wrong type")
+     , ("bad text", answer same (arr-utf8 (bad-text None) 1), "bad text")
+     , ("bad text's neighbour", answer same (arr-utf8 (bad-text None) 2), "b")
+     , ("bad text, as bytes", answer sized (arr-utf8-raw (bad-text None) 1), "1")
+     , ("bad text from a file", through-file (bad-text None) 1, "bad text")
+     , ("bad text under a null", through-file (bad-text (Some [True, False, True])) 1, "null")
+     , ("binary of ints", answer sized (arr-binary ints 0), "wrong type")
+     , ("range", answer pair (arr-range (one-list [Some 1, Some 2]) 0), "0,2")
+     , ("range outside its child", answer pair (arr-range (one-list [Some 1]) 0), "malformed")
+     , ("range of ints", answer pair (arr-range ints 0), "wrong type")
+     , ("dictionary slot", answer (\at -> let (c, k) = at in answer same (arr-utf8 c k)) (arr-dict-slot coded 0), "y")
+     , ("dictionary null", answer (\_ -> "a slot") (arr-dict-slot coded 1), "null")
+     , ("dictionary index past the end", answer (\_ -> "a slot") (arr-dict-slot coded 2), "malformed")
+     , ("dictionary slot of ints", answer (\_ -> "a slot") (arr-dict-slot ints 0), "wrong type")
+     , ("union of ints", one pair (arr-union ints 0), "wrong type")
+     , ("run of ints", one i64-text (arr-run ints 0), "wrong type")
+     , ("valid", one yes-no (arr-valid ints 0), "yes")
+     , ("not valid", one yes-no (arr-valid ints 1), "no")
+     , ("valid past the end", one yes-no (arr-valid ints 3), "no slot")
+     , ("sum", one i64-text (column-sum ints-table 0), "16")
+     , ("sum by slots", one i64-text (column-sum-slots ints-table 0), "16")
+     , ("sum by a reader", one i64-text (column-sum-reader ints-table 0), "16")
+     , ("sum of text", one i64-text (column-sum text-table 0), "wrong type")
+     , ("sum of indices", one i64-text (column-sum (one-column (field "n" True (TInt 64 True)) 3 coded) 0), "wrong type")
+     , ("sum of a short buffer", one i64-text (column-sum short-table 0), "truncated")
+     , ("sum by slots of a short buffer", one i64-text (column-sum-slots short-table 0), "truncated")
+     , ("sum of no column", one i64-text (column-sum ints-table 1), "malformed")
+     , ("sum of a table with none", one i64-text (sum-columns array-sum text-table), "0")
+     , ("sum of a table that fails", one i64-text (sum-columns array-sum short-table), "truncated")
+     ]
+
+say: String -> [IO] Unit
+say s = ioWrite (string/to-bytes (string/concat s "\n"))
+
+report: List (String, String, String) -> I64 -> I64 -> [IO] Int
+report cs passed failed = case cs of
+  Nil -> do
+    _ <- say (string/concat (i64-text passed) (string/concat " answers as they should be, " (string/concat (i64-text failed) " not")))
+    if eq-i64 failed 0 then 0 else 1
+  Cons (name, came, want) rest ->
+    if came == want then report rest (wrapping-add-i64 passed 1) failed
+      else do
+        _ <- say (string/concat name (string/concat ": " (string/concat came (string/concat ", not " want))))
+        report rest passed (wrapping-add-i64 failed 1)
+
+main: [IO] Int
+main = report (checks ()) 0 0

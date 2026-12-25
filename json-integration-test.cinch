@@ -28,7 +28,7 @@
 -- skips such cases by name); 64 a bad command line.
 
 import arrow/array (arr-binary, arr-bool, arr-float, arr-int, ArrowArray, Batch, column-sum, column-sum-reader, column-sum-slots, Table, with-bool-array, with-float-array, with-int-array, with-str-array)
-import arrow/buf (ArrowError, BadMagic, BadUtf8, bool-slot-of, BoolSlots, Buf, buf-len, count-i64, float-slot-of, FloatSlots, i64-text, int-slot-of, IntSlots, Malformed, nat-of, OsError, rd-u8, str-byte-of, str-slot-of, StrSlots, TooLarge, Truncated, Unsupported)
+import arrow/buf (ArrowError, BadMagic, BadUtf8, bool-slot-of, BoolSlots, Buf, buf-len, count-i64, float-slot-of, FloatSlots, i64-text, int-slot-of, IntSlots, Malformed, nat-of, OsError, OutOfRange, rd-u8, str-byte-of, str-slot-of, StrSlots, TooLarge, Truncated, Unsupported, WrongType)
 import arrow/compress (ipc-read-buf-compressed)
 import arrow/integration (json-table, table-diff)
 import arrow/ipc (ipc-write)
@@ -84,6 +84,8 @@ error-text e = case e of
   Malformed what -> string/concat "malformed: " what
   OsError call errno -> string/concat call (string/concat " failed, errno " (i64-text errno))
   TooLarge limit -> string/concat (string/concat "decodes to more than " (i64-text limit)) " bytes"
+  OutOfRange i -> string/concat "no slot " (i64-text i)
+  WrongType -> "an array of another type"
 
 -- | Report `e` and choose its exit status.
 fail-with: ArrowError -> [IO] Int
@@ -160,10 +162,10 @@ array-views-agree a =
     None -> True)
 
 -- | Whether an accessor's answer and a view's agree: both null, or both the same value.
-same-slot: forall a. (a -> a -> Bool) -> Option a -> Option a -> Bool
+same-slot: forall a. (a -> a -> Bool) -> Result ArrowError (Option a) -> Option a -> Bool
 same-slot eq x y = case (x, y) of
-  (None, None) -> True
-  (Some v, Some w) -> eq v w
+  (Ok None, None) -> True
+  (Ok (Some v), Some w) -> eq v w
   _ -> False
 
 #[decreases(k)]
@@ -194,8 +196,8 @@ str-view-agrees a rd k i =
   if k == 0 then True
     else
       let same = case (arr-binary a i, str-slot-of rd i) of
-                   (None, None) -> True
-                   (Some b, Some (start, end)) ->
+                   (Ok None, None) -> True
+                   (Ok (Some b), Some (start, end)) ->
                      eq-i64 (buf-len b) (wrapping-sub-i64 end start) && bytes-agree b rd start (nat-of (buf-len b)) 0
                    _ -> False in
       if same then str-view-agrees a rd (k - 1) (wrapping-add-i64 i 1) else False
@@ -209,13 +211,26 @@ bytes-agree b rd start k j =
       (Ok v, Some w) -> if eq-i64 (u8-to-i64 v) w then bytes-agree b rd start (k - 1) (wrapping-add-i64 j 1) else False
       _ -> False
 
+-- | Whether two sums agree: the same number, or both of a column that is not integers. Any
+-- other error differs, whatever it is beside.
+same-sum: Result ArrowError I64 -> Result ArrowError I64 -> Bool
+same-sum x y = case (x, y) of
+  (Ok p, Ok q) -> eq-i64 p q
+  (Err WrongType, Err WrongType) -> True
+  _ -> False
+
+sum-text: Result ArrowError I64 -> String
+sum-text r = case r of
+  Ok total -> i64-text total
+  Err e -> error-text e
+
 -- | The first of columns k-1 .. 0 whose two sums differ, with its number
 -- as `at`, which counts down beside `k`.
 sums-differ: Table -> Nat -> I64 -> Option (Nat, I64)
 sums-differ t k at =
   if k == 0 then None
-    else if eq-i64 (column-sum t (k - 1)) (column-sum-slots t (k - 1))
-              && eq-i64 (column-sum-reader t (k - 1)) (column-sum-slots t (k - 1)) then sums-differ t (k - 1) (wrapping-sub-i64 at 1)
+    else if same-sum (column-sum t (k - 1)) (column-sum-slots t (k - 1))
+              && same-sum (column-sum-reader t (k - 1)) (column-sum-slots t (k - 1)) then sums-differ t (k - 1) (wrapping-sub-i64 at 1)
     else Some (k - 1, wrapping-sub-i64 at 1)
 
 sums: Args -> [IO] Int
@@ -233,9 +248,9 @@ sums a = do
             1
           Some (k, at) -> do
             _ <- say (string/concat "column " (string/concat (i64-text at)
-                       (string/concat ": kernel " (string/concat (i64-text (column-sum t k))
-                         (string/concat ", reader " (string/concat (i64-text (column-sum-reader t k))
-                           (string/concat ", slots " (i64-text (column-sum-slots t k)))))))))
+                       (string/concat ": kernel " (string/concat (sum-text (column-sum t k))
+                         (string/concat ", reader " (string/concat (sum-text (column-sum-reader t k))
+                           (string/concat ", slots " (sum-text (column-sum-slots t k)))))))))
             1
 
 run: Args -> [IO] Int

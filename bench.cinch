@@ -15,15 +15,14 @@
 -- counted in I64 rather than the Nat a termination proof needs. Prints the
 -- rows read and the sum.
 --
--- Exit status: 0 done; 2 the file could not be mapped or read; 64 a bad
+-- Exit status: 0 done; 2 the file could not be mapped, read or summed; 64 a bad
 -- command line.
 
-import arrow/array (ArrowArray, Batch, column-sum, column-sum-reader, column-sum-slots, Table, table-rows)
+import arrow/array (array-sum, array-sum-reader, array-sum-slots, ArrowArray, Batch, sum-columns, table-rows)
 import arrow/buf (ArrowError, Buf, buf-sum-i64, buf-sum-i64-unproved, i64-text, nat-of, rd-i64)
 import arrow/ipc (ipc-read-buf)
 import arrow/mapped (map-file)
 import data/core (Cons, Err, List, Nil, Ok, Result)
-import data/list as list
 import data/nat as nat
 import data/option as option
 import data/path as path
@@ -33,12 +32,6 @@ import effect/process as process
 
 say: String -> [IO] Unit
 say s = ioWrite (string/to-bytes (string/concat s "\n"))
-
--- | The sum of columns 0 .. k-1 by `f`, null slots counting as zero.
-sum-columns: (Table -> Nat -> I64) -> Table -> Nat -> I64 -> I64
-sum-columns f t k acc =
-  if k == 0 then acc
-    else sum-columns f t (k - 1) (wrapping-add-i64 acc (f t (k - 1)))
 
 -- | Slots i .. i+k-1 of an int64 values buffer, one `rd-i64` each.
 sum-reads: Buf -> Nat -> I64 -> I64 -> I64
@@ -74,13 +67,16 @@ report mode mapped = case mapped of
   Ok file -> case ipc-read-buf file of
     Err _ -> 2
     Ok t -> do
-      let total = if mode == "sum" then sum-columns column-sum t (list/length-nat t.schema) 0
-                  else if mode == "slots" then sum-columns column-sum-slots t (list/length-nat t.schema) 0
-                  else if mode == "reader" then sum-columns column-sum-reader t (list/length-nat t.schema) 0
-                  else if mode == "values" || mode == "bulk" || mode == "bulk64" then sum-buffers mode t.batches 0
-                  else 0
-      _ <- say (string/concat (i64-text (table-rows t)) (string/concat " " (i64-text total)))
-      0
+      let total = if mode == "sum" then sum-columns array-sum t
+                  else if mode == "slots" then sum-columns array-sum-slots t
+                  else if mode == "reader" then sum-columns array-sum-reader t
+                  else if mode == "values" || mode == "bulk" || mode == "bulk64" then Ok (sum-buffers mode t.batches 0)
+                  else Ok 0
+      case total of
+        Err _ -> 2
+        Ok n -> do
+          _ <- say (string/concat (i64-text (table-rows t)) (string/concat " " (i64-text n)))
+          0
 
 main: [IO] Int
 main = do

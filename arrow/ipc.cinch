@@ -557,21 +557,20 @@ check-list-view a = do
   offsets-long <-? items-at-least "offsets" a.offsets a.len w
   sizes-long <-? items-at-least "sizes" a.sizes a.len w
   child <-? first-child a
-  each-slot a.len (\i ->
-    if not (arr-valid a i) then Ok ()
-      else case slot-range a i of
-        Ok (start, stop) -> if 0 <= start && start <= stop && stop <= child.len then Ok () else bad "list view slot outside its child"
-        Err _ -> bad "list view slot unreadable")
+  each-slot a.len (\i -> case arr-valid a i of
+    Err e -> Err e
+    Ok False -> Ok ()
+    Ok True -> case slot-range a i of
+      Ok (start, stop) -> if 0 <= start && start <= stop && stop <= child.len then Ok () else bad "list view slot outside its child"
+      Err _ -> bad "list view slot unreadable")
 
 -- | Each view of an out-of-line value names a variadic buffer and lies in it.
 check-views: ArrowArray -> Result ArrowError Unit
 check-views a = do
   views-long <-? items-at-least "views" a.values a.len 16
-  each-slot a.len (\i ->
-    if not (arr-valid a i) then Ok ()
-      else case arr-binary a i of
-        Some _ -> Ok ()
-        None -> bad "view outside its data")
+  each-slot a.len (\i -> case arr-binary a i of
+    Ok _ -> Ok ()
+    Err _ -> bad "view outside its data")
 
 -- | Every type id names a child, and each slot lies within that child.
 check-union: ArrowArray -> Result ArrowError Unit
@@ -583,8 +582,8 @@ check-union a = case a.kind of
                         Sparse -> Ok ())
     let kids = arr-children a
     each-slot a.len (\i -> case arr-union a i of
-      None -> bad "union type id names no child"
-      Some (p, j) -> case nth (to-nat p) kids of
+      Err e -> Err e
+      Ok (p, j) -> case nth (to-nat p) kids of
         None -> bad "union type id names no child"
         Some c -> if 0 <= j && j < c.len then Ok () else bad "union slot outside its child")
   _ -> Ok ()
@@ -596,13 +595,13 @@ check-run-end a = case arr-children a of
   Cons ends (Cons vals Nil) -> do
     no-nulls <-? refuse-if (ne-i64 ends.nulls 0) (Malformed "null run end")
     enough <-? refuse-if (vals.len < ends.len) (Malformed "fewer run values than runs")
-    rising <-? each-slot ends.len (\i -> case (arr-int ends i, (if eq-i64 i 0 then Some 0 else arr-int ends (wrapping-sub-i64 i 1))) of
-      (Some e, Some p) -> if p < e then Ok () else bad "run ends do not rise"
+    rising <-? each-slot ends.len (\i -> case (arr-int ends i, (if eq-i64 i 0 then Ok (Some 0) else arr-int ends (wrapping-sub-i64 i 1))) of
+      (Ok (Some e), Ok (Some p)) -> if p < e then Ok () else bad "run ends do not rise"
       _ -> bad "run end unreadable")
     if eq-i64 a.len 0 then Ok ()
       else case arr-int ends (wrapping-sub-i64 ends.len 1) of
-        Some last -> if a.len <= last then Ok () else bad "runs end before the array"
-        None -> bad "no runs for a non-empty array"
+        Ok (Some last) -> if a.len <= last then Ok () else bad "runs end before the array"
+        _ -> bad "no runs for a non-empty array"
   _ -> bad "run-end-encoded array needs two children"
 
 check-values: ArrowArray -> Result ArrowError Unit

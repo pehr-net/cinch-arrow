@@ -57,7 +57,6 @@ import data/json (JArr, JBool, JFloat, JNum, JObj, Json, JStr)
 import data/list as list
 import data/machine (bit-and-i64, f32-bits, f64-bits)
 import data/nat as nat
-import data/option as option
 import data/result as result
 import data/string as string
 import text/hex as hex
@@ -758,20 +757,29 @@ is-dict a = case a.dict of
   NoDict -> False
   DictChunks _ -> True
 
+-- | Two slots as accessors read them: both null, or values `eq` accepts. A slot that cannot
+-- be read equals nothing, itself included.
+read-eq: forall a. (a -> a -> Bool) -> Result ArrowError (Option a) -> Result ArrowError (Option a) -> Bool
+read-eq eq x y = case (x, y) of
+  (Ok p, Ok q) -> opt-eq eq p q
+  _ -> False
+
 -- | Slot `i` of `a` and slot `j` of `b`, two arrays of the same field:
 -- validity, then the value. The indices differ inside lists, unions, runs
 -- and dictionaries. The comparison descends `a.children` and `a.dict`
 -- themselves, never a list made from them, which is what the termination
 -- checker follows.
 slot-eq: ArrowArray -> I64 -> ArrowArray -> I64 -> Bool
-slot-eq a i b j =
-  if not (arr-valid a i == arr-valid b j) then False
-    else if not (arr-valid a i) then True
-    else if is-dict a || is-dict b then
-      case (a.dict, b.dict, arr-int a i, arr-int b j) of
-        (DictChunks ca, DictChunks cb, Some k, Some m) -> 0 <= k && 0 <= m && entry-eq ca k cb m
-        _ -> False
-    else value-eq a i b j
+slot-eq a i b j = case (arr-valid a i, arr-valid b j) of
+  (Ok p, Ok q) ->
+    if not (p == q) then False
+      else if not p then True
+      else if is-dict a || is-dict b then
+        case (a.dict, b.dict, arr-int a i, arr-int b j) of
+          (DictChunks ca, DictChunks cb, Ok (Some k), Ok (Some m)) -> 0 <= k && 0 <= m && entry-eq ca k cb m
+          _ -> False
+      else value-eq a i b j
+  _ -> False
 
 -- | Entry `k` of the dictionary chunks `ca` against entry `m` of `cb`.
 entry-eq: Arrays -> I64 -> Arrays -> I64 -> Bool
@@ -789,10 +797,10 @@ entry-eq-in c k cb m = case cb of
 
 value-eq: ArrowArray -> I64 -> ArrowArray -> I64 -> Bool
 value-eq a i b j = case int-width a.kind of
-  Some _ -> opt-eq (\x y -> eq-i64 x y) (arr-int a i) (arr-int b j)
+  Some _ -> read-eq (\x y -> eq-i64 x y) (arr-int a i) (arr-int b j)
   None -> case a.kind of
-    TFloat _ -> opt-eq (\x y -> eq-u64 x y) (option/map f64-bits (arr-float a i)) (option/map f64-bits (arr-float b j))
-    TBool -> opt-eq (\p q -> p == q) (arr-bool a i) (arr-bool b j)
+    TFloat _ -> read-eq (\x y -> eq-u64 (f64-bits x) (f64-bits y)) (arr-float a i) (arr-float b j)
+    TBool -> read-eq (\p q -> p == q) (arr-bool a i) (arr-bool b j)
     TStruct _ -> kids-eq a.children i b.children j
     TList _ -> range-eq a i b j
     TLargeList _ -> range-eq a i b j
@@ -804,8 +812,8 @@ value-eq a i b j = case int-width a.kind of
     TRunEnd _ _ -> run-value-eq a i b j
     TNull -> True
     t ->
-      if 0 < fixed-bytes t then opt-eq (\p q -> buf-bytes p == buf-bytes q) (arr-fixed a i) (arr-fixed b j)
-        else opt-eq (\p q -> buf-bytes p == buf-bytes q) (arr-binary a i) (arr-binary b j)
+      if 0 < fixed-bytes t then read-eq (\p q -> buf-bytes p == buf-bytes q) (arr-fixed a i) (arr-fixed b j)
+        else read-eq (\p q -> buf-bytes p == buf-bytes q) (arr-binary a i) (arr-binary b j)
 
 -- | A struct slot: every child at the same slot.
 kids-eq: Arrays -> I64 -> Arrays -> I64 -> Bool
@@ -817,7 +825,7 @@ kids-eq xs i ys j = case (xs, ys) of
 -- | A list slot: runs of child slots of the same length and the same slots.
 range-eq: ArrowArray -> I64 -> ArrowArray -> I64 -> Bool
 range-eq a i b j = case (arr-range a i, arr-range b j, a.children, b.children) of
-  (Some (s, e), Some (t, u), ArraysCons ca _, ArraysCons cb _) ->
+  (Ok (Some (s, e)), Ok (Some (t, u)), ArraysCons ca _, ArraysCons cb _) ->
     let n = wrapping-sub-i64 e s in
     eq-i64 n (wrapping-sub-i64 u t) && every-step (nat-of n) s t (\x y -> slot-eq ca x cb y)
   _ -> False
@@ -831,7 +839,7 @@ every-step k s t p =
 -- | A union slot: the same child, and that child's slots equal.
 union-eq: ArrowArray -> I64 -> ArrowArray -> I64 -> Bool
 union-eq a i b j = case (arr-union a i, arr-union b j) of
-  (Some (p, x), Some (q, y)) -> eq-i64 p q && child-eq p a.children x b.children y
+  (Ok (p, x), Ok (q, y)) -> eq-i64 p q && child-eq p a.children x b.children y
   _ -> False
 
 -- | Slot `x` of child `p` of `xs` against slot `y` of child `p` of `ys`.
@@ -844,7 +852,7 @@ child-eq p xs x ys y = case (xs, ys) of
 -- | A run-end-encoded slot: its runs' values equal.
 run-value-eq: ArrowArray -> I64 -> ArrowArray -> I64 -> Bool
 run-value-eq a i b j = case (arr-run a i, arr-run b j, a.children, b.children) of
-  (Some x, Some y, ArraysCons _ (ArraysCons va _), ArraysCons _ (ArraysCons vb _)) -> slot-eq va x vb y
+  (Ok x, Ok y, ArraysCons _ (ArraysCons va _), ArraysCons _ (ArraysCons vb _)) -> slot-eq va x vb y
   _ -> False
 
 -- | The first slot from `i` (k slots) where the arrays differ.

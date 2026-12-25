@@ -24,14 +24,13 @@
 -- Exit status: 0 done; 3 pyarrow could not be imported; 64 a bad command line.
 -- A library that fails prints its sum as the most negative I64.
 
-import arrow/array (column-sum, Table)
+import arrow/array (array-sum, sum-columns)
 import arrow/buf (i64-text)
 import arrow/ipc (ipc-read-buf)
 import arrow/mapped (map-file)
 import data/bytes (bytes-data)
 import data/bytes as bytes
 import data/core (Cons, Err, Nil, Ok)
-import data/list as list
 import data/machine as machine
 import data/nat as nat
 import data/path as path
@@ -73,12 +72,6 @@ rounds-default = 21
 say: String -> [IO] Unit
 say s = ioWrite (string/to-bytes (string/concat s "\n"))
 
--- | The sum of columns 0 .. k-1 by `f`, null slots counting as zero.
-sum-columns: (Table -> Nat -> I64) -> Table -> Nat -> I64 -> I64
-sum-columns f t k acc =
-  if k == 0 then acc
-    else sum-columns f t (k - 1) (wrapping-add-i64 acc (f t (k - 1)))
-
 cinch-sum: String -> [IO] I64
 cinch-sum path = do
   mapped <- map-file (path/from-string path)
@@ -86,7 +79,9 @@ cinch-sum path = do
     Err _ -> failed-i64
     Ok file -> case ipc-read-buf file of
       Err _ -> failed-i64
-      Ok t -> sum-columns column-sum t (list/length-nat t.schema) 0
+      Ok t -> case sum-columns array-sum t of
+        Err _ -> failed-i64
+        Ok total -> total
 
 arrow-rs-sum: String -> [IO] I64
 arrow-rs-sum path = with-text path (\p -> route-arrow-rs-sum p)
