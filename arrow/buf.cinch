@@ -25,6 +25,7 @@ import data/result as result
 import data/string as string
 import data/int as int
 
+export map-list, filter-list, append, every, some
 export ArrowError (..), count-i64, i64-text, nat-of, pair-one, pair-two, le32, le64, zeros, fits, bitmap-bytes
 export Buf, buf-of, buf-mapped, buf-len, buf-slice, buf-bytes, buf-pinned, buf-equals
 export rd-u8, rd-u16, rd-u32, rd-i32, rd-u64, rd-i64, sign-extend, buf-sum-ints, buf-sum-i64, buf-sum-i64-unproved
@@ -43,9 +44,26 @@ data ArrowError
   | TooLarge I64      -- decoded, it would pass this many bytes, the caller's limit
 
 count-i64: forall a. List a -> I64
-count-i64 xs = case xs of
-  Nil -> 0
-  Cons _ rest -> wrapping-add-i64 1 (count-i64 rest)
+count-i64 xs = list/foldl (\n _ -> wrapping-add-i64 n 1) 0 xs
+
+-- Lists as long as a file says. The library's `map`, `filter`, `all` and `any` and an `append` written
+-- the short way keep a stack frame an element, and a function called from Rust or Python runs on its
+-- caller's stack, 2 MiB on a Rust thread. These are loops over `list/foldl`, which keeps none.
+
+map-list: forall a b. (a -> b) -> List a -> List b
+map-list f xs = list/reverse (list/foldl (\acc x -> Cons (f x) acc) Nil xs)
+
+filter-list: forall a. (a -> Bool) -> List a -> List a
+filter-list p xs = list/reverse (list/foldl (\acc x -> if p x then Cons x acc else acc) Nil xs)
+
+append: forall a. List a -> List a -> List a
+append xs ys = list/foldl (\acc x -> Cons x acc) ys (list/reverse xs)
+
+every: forall a. (a -> Bool) -> List a -> Bool
+every p xs = list/foldl (\ok x -> ok && p x) True xs
+
+some: forall a. (a -> Bool) -> List a -> Bool
+some p xs = list/foldl (\found x -> found || p x) False xs
 
 -- | `x` as a `Nat`; a negative `x` is 0. Every caller has already refused a
 -- negative length or index, so the clamp never changes a value it reads.

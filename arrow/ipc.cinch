@@ -51,8 +51,8 @@
 -- stream format over a pipe, shared memory, the C data interface) is out of
 -- scope here.
 
-import arrow/array (add-dict, append, arr-binary, arr-children, arr-int, arr-offset, arr-union, arr-valid, array-buffers, Arrays, arrays-list, ArraysCons, ArraysEnd, ArrowArray, ArrowType, attach, attach-all, Batch, child-fields, DayTime, Dense, dict-fields, DictChunks, DictEncoding, Dicts, each-slot, Field, Fields, fields-list, fields-of, FieldsCons, FieldsEnd, fixed-bytes, has-validity, id-lookup, IntervalUnit, is-view, layout, layout-type, max-depth, Meta, Micro, Milli, MonthDayNano, Nano, NoDict, offset-width, Part, plain-field, POffsets, PSizes, PValidity, PValues, Second, slot-range, Sparse, Table, TBinary, TBinaryView, TBool, TDate, TDecimal, TDuration, TFixedBinary, TFixedList, TFloat, TimeUnit, TInt, TInterval, TLargeBinary, TLargeList, TLargeListView, TLargeUtf8, TList, TListView, TMap, TNull, too-deep, TRunEnd, TStruct, TTime, TTimestamp, TUnion, TUtf8, TUtf8View, UnionMode, with-children, YearMonth)
-import arrow/buf (ArrowError, BadMagic, bitmap-bytes, Buf, buf-bytes, buf-equals, buf-len, buf-of, buf-slice, count-i64, fits, i64-text, le32, le64, Malformed, nat-of, pair-one, pair-two, rd-i32, rd-u32, Unsupported, zeros)
+import arrow/array (add-dict, arr-binary, arr-children, arr-int, arr-offset, arr-union, arr-valid, array-buffers, Arrays, arrays-list, ArraysCons, ArraysEnd, ArrowArray, ArrowType, attach, attach-all, Batch, child-fields, DayTime, Dense, dict-fields, DictChunks, DictEncoding, Dicts, each-slot, Field, Fields, fields-list, fields-of, FieldsCons, FieldsEnd, fixed-bytes, has-validity, id-lookup, IntervalUnit, is-view, layout, layout-type, max-depth, Meta, Micro, Milli, MonthDayNano, Nano, NoDict, offset-width, Part, plain-field, POffsets, PSizes, PValidity, PValues, Second, slot-range, Sparse, Table, TBinary, TBinaryView, TBool, TDate, TDecimal, TDuration, TFixedBinary, TFixedList, TFloat, TimeUnit, TInt, TInterval, TLargeBinary, TLargeList, TLargeListView, TLargeUtf8, TList, TListView, TMap, TNull, too-deep, TRunEnd, TStruct, TTime, TTimestamp, TUnion, TUtf8, TUtf8View, UnionMode, with-children, YearMonth)
+import arrow/buf (append, every, filter-list, map-list, some, ArrowError, BadMagic, bitmap-bytes, Buf, buf-bytes, buf-equals, buf-len, buf-of, buf-slice, count-i64, fits, i64-text, le32, le64, Malformed, nat-of, pair-one, pair-two, rd-i32, rd-u32, Unsupported, zeros)
 import arrow/endian (to-little)
 import flatbuffers/build (Builder, builder-new, field-slot, start-table, end-table, slot-bool, slot-u8, slot-i16, slot-i32, slot-i64, slot-offset, create-string, create-vector-offsets, create-vector-structs, create-vector-scalars, finish, finished-data)
 import arrow/metadata (fb-bool, fb-i32, fb-i64, fb-string, fb-table, fb-u16, fb-u8, fb-vector, FbTable, footer-open, message-open, vec-count, vec-i32, vec-i64, vec-table)
@@ -255,7 +255,7 @@ read-union kids tb = do
   let ids = read-i32s tb 1
   mode <-? (if eq-i64 code 0 then Ok Sparse else if eq-i64 code 1 then Ok Dense else Err (Malformed "union mode"))
   count-ok <-? refuse-if (is-cons ids && ne-i64 (count-i64 ids) (count-i64 kids)) (Malformed "union typeIds do not match its children")
-  range-ok <-? refuse-if (not (all (\i -> 0 <= i && i <= 127) ids)) (Malformed "union type id out of range")
+  range-ok <-? refuse-if (not (every (\i -> 0 <= i && i <= 127) ids)) (Malformed "union type id out of range")
   kids-ok <-? refuse-if (is-nil ids && 128 < count-i64 kids) (Malformed "union with more than 128 children")
   Ok (TUnion mode ids (fields-of kids))
 
@@ -615,7 +615,7 @@ check-values a =
       TBinaryView -> check-views a
       TUnion _ _ _ -> check-union a
       TRunEnd _ _ -> check-run-end a
-      TStruct _ -> if all (\c -> a.len <= c.len) (arr-children a) then Ok () else bad "struct child shorter than the struct"
+      TStruct _ -> if every (\c -> a.len <= c.len) (arr-children a) then Ok () else bad "struct child shorter than the struct"
       TFixedList _ size -> do
         c <-? first-child a
         if fits a.len size c.len then Ok () else bad "fixed-size list child too short"
@@ -874,7 +874,7 @@ assemble-batch: Bool -> List Field -> Dicts -> Body -> Result ArrowError Batch
 assemble-batch big fields ds b = do
   got <-? read-arrays big b fields
   let rows = pair-one got
-  same-length <-? refuse-if (rows < 0 || not (all (\c -> eq-i64 c.len rows) (pair-two got)))
+  same-length <-? refuse-if (rows < 0 || not (every (\c -> eq-i64 c.len rows) (pair-two got)))
                     (Malformed "a column's length is not the batch's")
   columns <-? attach-all ds fields (pair-two got) Nil
   Ok (Batch { rows = rows, columns = columns })
@@ -1203,7 +1203,7 @@ all-buffers arrays =
 
 -- | One entry per view-typed array: how many data buffers it has.
 variadic-counts: List ArrowArray -> List I64
-variadic-counts arrays = map (\a -> count-i64 a.variadic) (filter (\a -> is-view a.kind) (flat-arrays arrays))
+variadic-counts arrays = map-list (\a -> count-i64 a.variadic) (filter-list (\a -> is-view a.kind) (flat-arrays arrays))
 
 -- | RecordBatch: its buffers, nodes (one FieldNode per array, depth first)
 -- and variadicBufferCounts (absent when no array has variadic buffers)
@@ -1211,7 +1211,7 @@ variadic-counts arrays = map (\a -> count-i64 a.variadic) (filter (\a -> is-view
 -- absent.
 build-record-batch: I64 -> List ArrowArray -> List Bytes -> Builder -> (Builder, I64)
 build-record-batch rows arrays specs b =
-  let nodes = map (\a -> build/concat [le64 a.len, le64 a.nulls]) (flat-arrays arrays) in
+  let nodes = map-list (\a -> build/concat [le64 a.len, le64 a.nulls]) (flat-arrays arrays) in
   let (b1, buffer-vec) = create-vector-structs b 16 8 specs in
   let (b2, node-vec) = create-vector-structs b1 16 8 nodes in
   let (b3, counts) = (case variadic-counts arrays of
@@ -1291,7 +1291,7 @@ unique-ids: List (I64, Field) -> List I64 -> List I64
 unique-ids dfs seen = case dfs of
   Nil -> reverse seen
   Cons d rest ->
-    if any (\s -> eq-i64 s (pair-one d)) seen then unique-ids rest seen else unique-ids rest (Cons (pair-one d) seen)
+    if some (\s -> eq-i64 s (pair-one d)) seen then unique-ids rest seen else unique-ids rest (Cons (pair-one d) seen)
 
 -- | Dictionary messages for every id, inner dictionaries first: the first
 -- chunk as the dictionary, the rest as deltas. Each is taken from the last
@@ -1302,13 +1302,13 @@ dict-msgs t =
   let chunks-of = \did -> find-map (\b -> find-dict did t.schema b.columns) later-first in
   reverse (list/foldl (\acc did -> case chunks-of did of
                          None -> acc
-                         Some cs -> list/foldl (\ms m -> Cons m ms) acc (chunk-msgs did cs True)) Nil
+                         Some cs -> list/foldl (\ms m -> Cons m ms) acc (chunk-msgs did cs)) Nil
             (unique-ids (dict-fields t.schema) Nil))
 
-chunk-msgs: I64 -> List ArrowArray -> Bool -> List Msg
-chunk-msgs did cs first = case cs of
+chunk-msgs: I64 -> List ArrowArray -> List Msg
+chunk-msgs did cs = case cs of
   Nil -> Nil
-  Cons c rest -> Cons (DictMsg did (not first) c) (chunk-msgs did rest False)
+  Cons first rest -> Cons (DictMsg did False first) (map-list (\c -> DictMsg did True c) rest)
 
 -- | Footer: its Block vectors and schema built, then version, schema,
 -- dictionaries, recordBatches.
@@ -1325,7 +1325,7 @@ ipc-write t =
   let opening = build/concat [magic (), zeros 2] in
   let schema-msg = message header-schema (\b -> build-schema b t.schema t.metadata) 0 in
   let dicts = write-msgs (dict-msgs t) (wrapping-add-i64 8 (bytes/len-i64 schema-msg)) Nil Nil in
-  let batches = write-msgs (map BatchMsg t.batches) dicts.pos Nil Nil in
+  let batches = write-msgs (map-list BatchMsg t.batches) dicts.pos Nil Nil in
   let end-of-stream = build/concat [le32 continuation, le32 0] in
   let footer = footer-bytes t dicts.blocks batches.blocks in
   build/concat (Cons opening (Cons schema-msg
