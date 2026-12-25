@@ -26,6 +26,31 @@ price the counter a termination proof needs. Getting there
 took a list of fixes the documentation did not prepare us for; the friction log
 gives each, with the change to Cinch or its docs that would have saved it.
 
+## Known faults
+
+Found on 2026-12-25 and not repaired yet. The first three give wrong data without an error, so do
+not use this library on files you did not make.
+
+- **A bad value reads as a null.** Opening a file checks its lengths, offsets and indexes, but
+  not that its text is UTF-8. `arr-utf8` returns `None` for a string that is not UTF-8, exactly as
+  it does for a null. The other accessors (`arr-int`, `arr-range` and the rest) turn every failed
+  read into `None` too: they meet one on an array you built yourself, or on a mapped file that
+  changed after it was opened. `None` is also the answer for a slot past the end and for a column
+  of another type.
+- **A null can read as a value.** A column's stated count of nulls is not compared with its
+  validity bits. When a file states 0, the bits are never looked at, and a slot they mark as null
+  comes back as whatever its bytes hold.
+- **A sum of 0 can mean there was no sum.** `column-sum` counts a column that is not of integers,
+  or cannot be read, as 0. Test the column's type first.
+- **A small file can use up the memory.** Buffers that all name the same bytes, or a footer that
+  lists one batch many times, are each copied where the file is byte-swapped or written again.
+  The process ends when memory runs out.
+- **A caller cannot limit the memory a compressed file takes.** A buffer's stated length is held only
+  to what its codec can reach, 65,536 times the stored bytes for Zstandard and 256 times for LZ4,
+  and each buffer is allocated at that length. A 1 MB file can ask for 64 GB.
+- **Writing a table of very many buffers can overflow the stack**, at some hundreds of
+  thousands by our estimate, since the writer takes a stack frame for each.
+
 ## Part of the Cinch projects
 
 cinch-arrow is one of the Cinch Ports, one of our three Cinch projects. Each project has a page
@@ -44,7 +69,8 @@ Cinch Patch Series.
 | IPC | File and stream formats, told apart by the file's opening magic; V5 metadata, and V4 from before Arrow 1.0 (unions with a validity bitmap); reads pre-0.15 unprefixed messages; reads big-endian files, swapping to little-endian; reads LZ4 and Zstandard bodies through Rust codecs | Writing streams, writing big-endian, writing compressed bodies |
 | Memory | Arrow layout; read arrays are views into the file, held in memory or mapped (Linux), the mapping living as long as any view | The C data interface |
 
-Anything refused comes back as `Err (Unsupported ...)`, never as wrong data.
+A type or feature this table lists as refused comes back as `Err (Unsupported ...)`. A bad value inside a
+file can still come back as a null: see [Known faults](#known-faults).
 
 ## Files
 
@@ -105,15 +131,16 @@ Anything refused comes back as `Err (Unsupported ...)`, never as wrong data.
 - **The in-memory form is the IPC form.** An `Array` holds its validity bitmap, offsets
   and values exactly as Arrow lays them out, so writing is serialising buffers, not
   converting. An empty validity buffer means no nulls, as the format allows.
-- **Every read is checked.** Each byte the reader loads carries a proved bound, and a read
+- **Every read is checked for its place, not its value.** Each byte the reader loads carries a proved bound, and a read
   outside its buffer returns `Err` (`proofs` in `port.json` states what is proved and what
   is trusted; the column kernels below load by address after one check). A length from the
   file is multiplied exactly, so one whose size passes 2^63 is too long rather than small. A
   reader also refuses any buffer too short for its array's length, offsets that fall
   or overrun, a view outside its data buffer, a list view or union slot outside its
   child, run ends that do not rise or do not cover the array, and a dictionary index
-  outside its dictionary, so a malformed file fails at read time rather than showing up
-  later as nulls. A batch's row count must be each of its columns' length, and a compressed
+  outside its dictionary, so a file malformed in one of these ways fails at read time. Two things
+  are not checked: that text is UTF-8, and that a stated null count agrees with the validity
+  bits ([Known faults](#known-faults)). A batch's row count must be each of its columns' length, and a compressed
   buffer's stated length at most what its codec can expand to. `malformed.cinch` holds a file
   for each, and `conformance/malformed.py` changes one stated size at a time in others. Accessors test an index or range
   again where they use it, since a mapped file can change after it was read.
