@@ -1,0 +1,210 @@
+-- | One compute verb over the columns of Arrow files, for conformance/compute/judge.py:
+--
+--   verbs mapped|memory VERB OUT DATA START LEN [OTHER START LEN]
+--
+-- DATA's one batch is first cut to LEN rows from START, and so is OTHER's, whose first column is the
+-- mask or the row numbers. `filter`, `take` and `slice` write the columns they answer to OUT;
+-- `aggregate` prints a line for each column. The files are read in place from a mapping or from bytes
+-- in memory.
+--
+-- Exit status: 0 answered; 1 the verb refused, and why; 2 a file can't be read or written; 64 a bad
+-- command line.
+
+import arrow/array (ArrowArray, Batch, Field, int-width, Table, TFloat)
+import arrow/buf (ArrowError, Buf, buf-of, i64-text, Malformed, OutOfRange, rd-u8, Truncated, Unsupported, WrongType)
+import arrow/ipc (ipc-read-buf, ipc-write)
+import arrow/mapped (map-file)
+import compute/aggregate (count, max, max-float, min, min-float, sum, sum-checked)
+import compute/select (filter, slice, take)
+import data/bytes as bytes
+import data/core (Cons, Err, List, Nil, None, Ok, Option, Result, Some)
+import data/float (f64-bits)
+import data/path as path
+import data/string as string
+import effect/fs as fs
+import effect/process as process
+
+say: String -> [IO] Unit
+say s = ioWrite (string/to-bytes (string/concat s "\n"))
+
+why: ArrowError -> String
+why e = case e of
+  WrongType -> "wrong type"
+  OutOfRange n -> string/concat "out of range: " (i64-text n)
+  Unsupported s -> string/concat "unsupported: " s
+  Truncated n -> string/concat "truncated at " (i64-text n)
+  Malformed s -> s
+  _ -> "another error"
+
+-- | The number `bs` spells from byte `i`, k digits of it.
+digits: Buf -> Nat -> I64 -> I64 -> Option I64
+digits bs k i acc =
+  if k == 0 then Some acc
+    else case rd-u8 bs i of
+      Err _ -> None
+      Ok c ->
+        let d = wrapping-sub-i64 (u8-to-i64 c) 48 in
+        if d < 0 || 9 < d then None
+          else digits bs (k - 1) (wrapping-add-i64 i 1) (wrapping-add-i64 (wrapping-mul-i64 acc 10) d)
+
+number: String -> Option I64
+number s =
+  let bs = string/to-bytes s in
+  digits (buf-of bs) (bytes/len bs) 0 0
+
+-- | A file's columns, `len` rows from `start`.
+data Cut = { name: String, start: I64, rows: I64 }
+
+cut-of: String -> String -> String -> Option Cut
+cut-of name start rows = case (number start, number rows) of
+  (Some s, Some n) -> Some (Cut { name = name, start = s, rows = n })
+  _ -> None
+
+open-buf: Bool -> String -> [IO] Result ArrowError Buf
+open-buf mapped name =
+  if mapped then map-file (path/from-string name)
+    else do
+      got <- fs/read (path/from-string name)
+      case got of
+        Ok b -> Ok (buf-of b)
+        Err _ -> Err (Malformed "no such file")
+
+open-table: Bool -> Cut -> [IO] Result ArrowError Table
+open-table mapped c = do
+  got <- open-buf mapped c.name
+  case got of
+    Err e -> Err e
+    Ok b -> ipc-read-buf b
+
+columns-of: Table -> List ArrowArray
+columns-of t = case t.batches of
+  Cons b _ -> b.columns
+  Nil -> Nil
+
+each: (ArrowArray -> Result ArrowError ArrowArray) -> List ArrowArray -> Result ArrowError (List ArrowArray)
+each f xs = case xs of
+  Nil -> Ok Nil
+  Cons x rest -> do
+    y <-? f x
+    ys <-? each f rest
+    Ok (Cons y ys)
+
+cut: Cut -> Table -> Result ArrowError (List ArrowArray)
+cut c t = each (\a -> slice a c.start c.rows) (columns-of t)
+
+rows-of: List ArrowArray -> I64
+rows-of xs = case xs of
+  Cons a _ -> a.len
+  Nil -> 0
+
+-- | What a verb answered: columns to write, or lines to print.
+data Answer
+  | Columns (List ArrowArray)
+  | Lines (List String)
+
+run-verb: String -> List ArrowArray -> List ArrowArray -> Result ArrowError Answer
+run-verb verb xs others = case others of
+  Cons o _ ->
+    if verb == "filter" then columns (each (\a -> filter a o) xs)
+      else if verb == "take" then columns (each (\a -> take a o) xs)
+      else Err (Malformed "no such verb of two files")
+  Nil ->
+    if verb == "slice" then Ok (Columns xs)
+      else if verb == "aggregate" then Ok (Lines (totals xs 0))
+      else Err (Malformed "no such verb of one file")
+
+columns: Result ArrowError (List ArrowArray) -> Result ArrowError Answer
+columns r = case r of
+  Ok xs -> Ok (Columns xs)
+  Err e -> Err e
+
+shown: Result ArrowError (Option I64) -> String
+shown r = case r of
+  Ok (Some x) -> i64-text x
+  Ok None -> "none"
+  Err _ -> "refused"
+
+shown-float: Result ArrowError (Option F64) -> String
+shown-float r = case r of
+  Ok (Some x) -> i64-text (wrapping-u64-to-i64 (f64-bits x))
+  Ok None -> "none"
+  Err _ -> "refused"
+
+counted: Result ArrowError I64 -> Result ArrowError (Option I64)
+counted r = case r of
+  Ok n -> Ok (Some n)
+  Err e -> Err e
+
+joined: List String -> String
+joined xs = case xs of
+  Nil -> ""
+  Cons x Nil -> x
+  Cons x rest -> string/concat x (string/concat " " (joined rest))
+
+-- | A line for each column: its place, count, then sum, checked sum, min and max of integers, or
+-- min and max of floating-point numbers as the bits of a double.
+totals: List ArrowArray -> I64 -> List String
+totals xs i = case xs of
+  Nil -> Nil
+  Cons a rest ->
+    let more = totals rest (wrapping-add-i64 i 1) in
+    let n = shown (counted (count a)) in
+    let numbers = case a.kind of
+          TFloat _ -> [shown-float (min-float a), shown-float (max-float a)]
+          _ -> (case int-width a.kind of
+            Some _ -> [shown (sum a), shown (sum-checked a), shown (min a), shown (max a)]
+            None -> Nil) in
+    Cons (joined (Cons (i64-text i) (Cons n numbers))) more
+
+say-all: List String -> [IO] Unit
+say-all xs = case xs of
+  Nil -> ()
+  Cons x rest -> do
+    _ <- say x
+    say-all rest
+
+answer: String -> List Field -> Result ArrowError Answer -> [IO] Int
+answer out schema r = case r of
+  Err e -> do
+    _ <- say (why e)
+    1
+  Ok (Lines xs) -> do
+    _ <- say-all xs
+    0
+  Ok (Columns xs) -> do
+    let t = Table { schema = schema, metadata = Nil, batches = [Batch { rows = rows-of xs, columns = xs }] }
+    wrote <- fs/write (path/from-string out) (ipc-write t)
+    case wrote of
+      Ok _ -> 0
+      Err _ -> 2
+
+run: Bool -> String -> String -> Cut -> Option Cut -> [IO] Int
+run mapped verb out data-cut other-cut = do
+  got <- open-table mapped data-cut
+  case got of
+    Err _ -> 2
+    Ok t -> (case other-cut of
+      None -> answer out t.schema (case cut data-cut t of
+        Err e -> Err e
+        Ok xs -> run-verb verb xs Nil)
+      Some oc -> do
+        other <- open-table mapped oc
+        case other of
+          Err _ -> 2
+          Ok o -> answer out t.schema (case (cut data-cut t, cut oc o) of
+            (Ok xs, Ok os) -> run-verb verb xs os
+            (Err e, _) -> Err e
+            (_, Err e) -> Err e))
+
+main: [IO] Int
+main = do
+  words <- process/args
+  case words of
+    Ok (Cons place (Cons verb (Cons out (Cons d (Cons s (Cons n rest)))))) ->
+      (case (cut-of d s n, rest) of
+        (Some c, Nil) -> run (place == "mapped") verb out c None
+        (Some c, Cons o (Cons os (Cons on Nil))) -> (case cut-of o os on of
+          Some oc -> run (place == "mapped") verb out c (Some oc)
+          None -> 64)
+        _ -> 64)
+    _ -> 64

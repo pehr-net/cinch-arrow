@@ -1,0 +1,59 @@
+-- | The true twin of each program in proofs/false/compute-*: the same code with its one fault put
+-- right, under the program's name, as proofs/twins.cinch does for the reader's.
+
+import data/bytes as bytes
+import data/core
+import data/nat as nat
+
+export compute-twins-hold
+
+slot-at: (0 <= i, i < n) => (n: I64) -> (a: I64) -> (i: I64) -> I64
+slot-at n a i = wrapping-add-i64 a i
+
+word-at: (0 <= i, i + 8 <= size) => (size: I64) -> (a: I64) -> (i: I64) -> I64
+word-at size a i = wrapping-add-i64 a i
+
+load-slot: I64 -> I64 -> I64 -> I64
+load-slot n a i = if 0 <= i && i < n then slot-at n a i else 0
+
+load-negative: I64 -> I64 -> I64 -> I64
+load-negative n a i = if 0 <= i && i < n then slot-at n a i else 0
+
+bitmap-word: I64 -> I64 -> I64 -> I64
+bitmap-word size a p =
+  if 0 <= p && 0 <= size && 8 <= size && nat/from-i64 p <= nat/from-i64 size - 8 then word-at size a p else 0
+
+out-limit: (b: Bytes) -> { lim: I64 | lim + 8 <= bytes/len-i64 b }
+out-limit b =
+  let n = bytes/len-i64 b in
+  if 8 <= n then
+      let lim-n = nat/from-i64 n - 8 in
+      nat/to-i64 lim-n
+    else (-8)
+
+put-word: (b: Bytes) -> (lim: { l: I64 | l + 8 <= bytes/len-i64 b }) -> I64 -> I64 -> Unit
+put-word b lim p v = if 0 <= p && p <= lim then bytes/store-le64-at b p (wrapping-i64-to-u64 v) else ()
+
+result-size: I64 -> Nat
+result-size size = if 0 <= size then nat/from-i64 size + 8 else 8
+
+short-bitmap: I64 -> I64 -> Bool
+short-bitmap size p = 0 <= p && 0 <= size && 8 <= size && nat/from-i64 p <= nat/from-i64 size - 8
+
+#[decreases(k)]
+kept-ones: (k: Nat) -> U64 -> I64 -> I64
+kept-ones k m p =
+  if k == 0 || eq-u64 m 0 then p
+    else kept-ones (k - 1) (bit-and-u64 m (wrapping-sub-u64 m 1)) (wrapping-add-i64 p 1)
+
+#[decreases(k)]
+row-count: (k: Nat) -> I64 -> I64
+row-count k p = if k == 0 then p else row-count (k - 1) (wrapping-add-i64 p 8)
+
+compute-twins-hold: Unit -> Bool
+compute-twins-hold _ =
+  let b = bytes/new 16 in
+  let lim = out-limit b in
+  let _ = put-word b lim 0 1 in
+  eq-i64 lim 8 && eq-i64 (load-slot 4 0 1) 1 && eq-i64 (load-negative 4 0 1) 1 && eq-i64 (bitmap-word 16 0 8) 8
+    && result-size 8 == 16 && short-bitmap 16 8 && eq-i64 (kept-ones 3 5 0) 2 && eq-i64 (row-count 3 0) 24

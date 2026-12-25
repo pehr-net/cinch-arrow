@@ -29,7 +29,7 @@ import foreign/managed (with-alive)
 
 export map-list, filter-list, append, every, some
 export ArrowError (..), count-i64, i64-text, nat-of, pair-one, pair-two, le32, le64, zeros, fits, bitmap-bytes
-export Buf, buf-of, buf-mapped, buf-len, buf-slice, buf-bytes, buf-pinned, buf-equals
+export Buf, buf-of, buf-mapped, buf-len, buf-slice, buf-bytes, buf-pinned, buf-equals, with-base
 export rd-u8, rd-u16, rd-u32, rd-i32, rd-u64, rd-i64, sign-extend, buf-sum-ints, buf-sum-i64, buf-sum-i64-unproved
 export IntSlots, with-int-slots, int-slots-len, int-slots-kind, int-slot-of, uint-slot-of, sum-int-view
 export FloatSlots, with-float-slots, float-slots-len, float-slots-width, float-slot-of, half-to-f64

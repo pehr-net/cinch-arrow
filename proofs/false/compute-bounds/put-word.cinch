@@ -1,0 +1,17 @@
+-- | False bounds: compute/slots.cinch's `put-word`, a word whose last byte may pass the result's end
+-- (`p <= lim + 1`).
+import data/bytes as bytes
+import data/core
+
+put-word: (b: Bytes) -> (lim: { l: I64 | l + 8 <= bytes/len-i64 b }) -> I64 -> I64 -> Unit
+put-word b lim p v = if 0 <= p && p <= wrapping-add-i64 lim 1 then bytes/store-le64-at b p (wrapping-i64-to-u64 v) else ()
+
+main: Int
+main =
+  let b = bytes/new 16 in
+  let n = bytes/len-i64 b in
+  if 8 <= n then
+      let lim = 0 in
+      let _ = put-word b lim 0 1 in
+      0
+    else 1

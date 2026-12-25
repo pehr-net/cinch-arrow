@@ -1,0 +1,300 @@
+-- | Choosing rows: `filter`, `take` and `slice`, as arrow-rs 60.2.0's arrow-select and arrow-array
+-- have them (docs/verbs.md, "Selection").
+--
+-- Every fixed-width type of 1, 2, 4 or 8 bytes, and Bool; a dictionary-encoded array by its indices, its
+-- dictionary shared. Other types are `Unsupported`.
+
+#![deny(undeclared-diverges)]
+
+import arrow/array (arrays-of, ArrowArray, ArrowType, fixed-bytes, int-width, TBool, TNull)
+import arrow/buf (ArrowError, bitmap-bytes, Buf, buf-len, buf-of, buf-slice, Malformed, nat-of, OutOfRange, Truncated, Unsupported, with-base, WrongType)
+import compute/slots (bit-set, bits-buf, bits-hold, bits-word, count-bits, count-set, drop-one, first-one, holds, load-int, load-slot, new-out, ones, out-buf, out-limit, put-word, rows-word, with-bits, words-of)
+import data/bytes as bytes
+import data/bool (not)
+import data/core (Err, Nil, None, Ok, Option, Result, Some)
+
+export filter, take, slice
+
+-- Layouts ---------------------------------------------------------------------
+
+-- | How a type's slots are held: none, bits, or words of so many bytes.
+data Held
+  | Nothing
+  | Bits
+  | Words I64
+
+held: ArrowType -> Result ArrowError Held
+held t = case t of
+  TNull -> Ok Nothing
+  TBool -> Ok Bits
+  _ ->
+    let w = fixed-bytes t in
+    if eq-i64 w 1 || eq-i64 w 2 || eq-i64 w 4 || eq-i64 w 8 then Ok (Words w)
+      else Err (Unsupported "a verb over this type")
+
+-- | Whether an array's buffers hold the slots it states.
+sound: ArrowArray -> Held -> Bool
+sound a h = bits-hold a.validity a.len && (case h of
+  Nothing -> 0 <= a.len
+  Bits -> 0 <= a.len && bitmap-bytes a.len <= buf-len a.values
+  Words w -> holds a.values a.len w)
+
+-- | `a`'s type and dictionary over `n` new slots.
+rebuilt: ArrowArray -> I64 -> Buf -> Buf -> ArrowArray
+rebuilt a n validity values =
+  let (bits, nulls) = bits-buf validity n in
+  let e = buf-of (bytes/new 0) in
+  let count = case a.kind of
+        TNull -> n
+        _ -> nulls
+  in
+  ArrowArray { kind = a.kind, len = n, nulls = count, validity = bits, offsets = e, values = values, sizes = e,
+          variadic = Nil, children = arrays-of Nil, dict = a.dict }
+
+-- Filter ----------------------------------------------------------------------
+
+-- | The rows of `a` whose slot in `mask` is true: a null in the mask drops the row. A mask shorter
+-- than `a` drops the rows past its end; a longer one is refused.
+filter: ArrowArray -> ArrowArray -> Result ArrowError ArrowArray
+filter a mask = case mask.kind of
+  TBool -> (case held a.kind of
+    Err e -> Err e
+    Ok h ->
+      if not (sound a h) then Err (Truncated a.len)
+        else if not (sound mask Bits) then Err (Truncated mask.len)
+        else if a.len < mask.len then Err (Malformed "a mask longer than its array")
+        else filter-as h a mask)
+  _ -> Err WrongType
+
+filter-as: Held -> ArrowArray -> ArrowArray -> Result ArrowError ArrowArray
+filter-as h a mask =
+  let n = mask.len in
+  let size = bitmap-bytes n in
+  with-bits mask.values (\mv -> with-bits mask.validity (\mn ->
+    let kept = count-set n size mv mn (words-of n) 0 0 in
+    if eq-i64 kept a.len then Ok (rebuilt a a.len a.validity a.values)
+      else do
+        values <-? (case h of
+          Nothing -> Ok a.values
+          Bits -> filter-bits a.values a.len n mv mn kept
+          Words w -> filter-words a.values a.len w n mv mn kept)
+        validity <-? (if eq-i64 (buf-len a.validity) 0 then Ok a.validity else filter-bits a.validity a.len n mv mn kept)
+        Ok (rebuilt a kept validity values)))
+
+filter-words: Buf -> I64 -> I64 -> I64 -> I64 -> I64 -> I64 -> Result ArrowError Buf
+filter-words values len w n mv mn kept =
+  let size = wrapping-mul-i64 kept w in
+  let out = new-out size in
+  let lim = out-limit out in
+  let reached = with-base values (\a -> keep-words out lim len w a n (bitmap-bytes n) mv mn (words-of n) 0 0) in
+  out-buf out size reached
+
+-- | The kept slots of mask word `j` onward, `k` words, written from byte `p`: the byte after the last.
+#[decreases(k)]
+keep-words: (out: Bytes) -> (lim: { l: I64 | l + 8 <= bytes/len-i64 out }) -> I64 -> I64 -> I64 -> I64 -> I64 -> I64 -> I64 -> (k: Nat) -> I64 -> I64 -> I64
+keep-words out lim len w a n size mv mn k j p =
+  if k == 0 then p
+    else
+      let m = rows-word n size mv mn j in
+      let base = wrapping-shl-i64 j 6 in
+      let q = if eq-u64 m 0 then p
+                else if eq-u64 m ones then keep-run out lim len w a 64 base p
+                else keep-ones out lim len w a (nat-of (count-bits m)) m base p in
+      keep-words out lim len w a n size mv mn (k - 1) (wrapping-add-i64 j 1) q
+
+-- | Slots `i` onward, `k` of them.
+#[decreases(k)]
+keep-run: (out: Bytes) -> (lim: { l: I64 | l + 8 <= bytes/len-i64 out }) -> I64 -> I64 -> I64 -> (k: Nat) -> I64 -> I64 -> I64
+keep-run out lim len w a k i p =
+  if k == 0 then p
+    else
+      let _ = put-word out lim p (load-slot len w a i) in
+      let q = wrapping-add-i64 p w in
+      keep-run out lim len w a (k - 1) (wrapping-add-i64 i 1) q
+
+-- | The slots at `base` and the places of `m`'s set bits, `k` of them.
+#[decreases(k)]
+keep-ones: (out: Bytes) -> (lim: { l: I64 | l + 8 <= bytes/len-i64 out }) -> I64 -> I64 -> I64 -> (k: Nat) -> U64 -> I64 -> I64 -> I64
+keep-ones out lim len w a k m base p =
+  if k == 0 then p
+    else
+      let i = wrapping-add-i64 base (first-one m) in
+      let _ = put-word out lim p (load-slot len w a i) in
+      let q = wrapping-add-i64 p w in
+      keep-ones out lim len w a (k - 1) (drop-one m) base q
+
+-- | The kept bits of a bitmap of `len` bits.
+filter-bits: Buf -> I64 -> I64 -> I64 -> I64 -> I64 -> Result ArrowError Buf
+filter-bits bits len n mv mn kept =
+  let size = bitmap-bytes kept in
+  let out = new-out size in
+  let lim = out-limit out in
+  let reached = with-bits bits (\a -> keep-bits out lim (bitmap-bytes len) a n (bitmap-bytes n) mv mn (words-of n) 0 0 0) in
+  out-buf out size (if eq-i64 reached kept then size else (-1))
+
+-- | The kept bits of mask word `j` onward, `k` words. `q` bits are placed, the last `q mod 64` of
+-- them in `acc` and not yet written; the answer is how many were placed in all.
+#[decreases(k)]
+keep-bits: (out: Bytes) -> (lim: { l: I64 | l + 8 <= bytes/len-i64 out }) -> I64 -> I64 -> I64 -> I64 -> I64 -> I64 -> (k: Nat) -> I64 -> I64 -> U64 -> I64
+keep-bits out lim alen a n size mv mn k j q acc =
+  let p = wrapping-shl-i64 (wrapping-shr-i64 q 6) 3 in
+  if k == 0 then
+      let _ = put-word out lim p (wrapping-u64-to-i64 acc) in
+      q
+    else
+      let m = rows-word n size mv mn j in
+      let c = count-bits m in
+      let x = pack (nat-of c) m (bits-word alen a j) 0 0 in
+      let b = bit-and-i64 q 63 in
+      let full = bit-or-u64 acc (wrapping-shl-u64 x (wrapping-i64-to-u32 b)) in
+      let next = if wrapping-add-i64 b c < 64 then full
+                   else
+                     let _ = put-word out lim p (wrapping-u64-to-i64 full) in
+                     if eq-i64 b 0 then 0 else wrapping-shr-u64 x (wrapping-i64-to-u32 (wrapping-sub-i64 64 b)) in
+      keep-bits out lim alen a n size mv mn (k - 1) (wrapping-add-i64 j 1) (wrapping-add-i64 q c) next
+
+-- | The bits of `x` at the places of `m`'s set bits, `k` of them, side by side from bit `s`.
+#[decreases(k)]
+pack: (k: Nat) -> U64 -> U64 -> U32 -> U64 -> U64
+pack k m x s acc =
+  if eq-u64 m ones then x
+    else if k == 0 then acc
+    else
+      let bit = bit-and-u64 (wrapping-shr-u64 x (wrapping-i64-to-u32 (first-one m))) 1 in
+      let acc2 = bit-or-u64 acc (wrapping-shl-u64 bit s) in
+      pack (k - 1) (drop-one m) x (wrapping-add-u32 s 1) acc2
+
+-- Take ------------------------------------------------------------------------
+
+-- | The slots of `a` that `indices` name, in their order, repeats allowed. `indices` is of any integer
+-- type; a null one gives a null, whatever number lies under it. One outside `a` is refused.
+take: ArrowArray -> ArrowArray -> Result ArrowError ArrowArray
+take a indices = case int-width indices.kind of
+  None -> Err WrongType
+  Some (width, is-signed) -> case held a.kind of
+    Err e -> Err e
+    Ok h ->
+      let iw = wrapping-shr-i64 width 3 in
+      if not (sound a h) then Err (Truncated a.len)
+        else if not (sound indices (Words iw)) then Err (Truncated indices.len)
+        else with-base indices.values (\ia -> with-bits indices.validity (\iv ->
+          take-as h a (Rows { count = indices.len, width = iw, signed = is-signed, at = ia, valid = iv })))
+
+-- | The row numbers of a take: `count` integers of `width` bytes at `at`, and their validity bits.
+data Rows = { count: I64, width: I64, signed: Bool, at: I64, valid: I64 }
+
+take-as: Held -> ArrowArray -> Rows -> Result ArrowError ArrowArray
+take-as h a r =
+  let n = r.count in
+  let bad = first-outside a.len n r.width r.signed r.at (bitmap-bytes n) r.valid (nat-of n) 0 in
+  if 0 <= bad then Err (OutOfRange (load-int n r.width r.signed r.at bad))
+    else do
+      values <-? (case h of
+        Nothing -> Ok a.values
+        Bits -> take-bits a.values a.len r
+        Words w -> take-words a.values a.len w r)
+      validity <-? (if eq-i64 (buf-len a.validity) 0 && eq-i64 r.valid 0 then Ok a.validity
+                      else take-bits a.validity a.len r)
+      Ok (rebuilt a n validity values)
+
+-- | The first row number of `k` from `j` that is valid and outside `len`, or -1.
+#[decreases(k)]
+first-outside: I64 -> I64 -> I64 -> Bool -> I64 -> I64 -> I64 -> (k: Nat) -> I64 -> I64
+first-outside len n iw is-signed ia size iv k j =
+  if k == 0 then (-1)
+    else
+      let i = load-int n iw is-signed ia j in
+      if (i < 0 || len <= i) && bit-set size iv j then j
+        else first-outside len n iw is-signed ia size iv (k - 1) (wrapping-add-i64 j 1)
+
+take-words: Buf -> I64 -> I64 -> Rows -> Result ArrowError Buf
+take-words values len w r =
+  let n = r.count in
+  let size = wrapping-mul-i64 n w in
+  if n < 0 || 1152921504606846975 < n then Err (Malformed "too many rows to take")
+    else
+      let out = new-out size in
+      let lim = out-limit out in
+      let reached = with-base values (\a -> gather out lim len w a n r.width r.signed r.at (nat-of n) 0 0) in
+      out-buf out size reached
+
+-- | The slots the row numbers from `j` name, `k` of them, 0 for one outside `len`, which only a null has.
+#[decreases(k)]
+gather: (out: Bytes) -> (lim: { l: I64 | l + 8 <= bytes/len-i64 out }) -> I64 -> I64 -> I64 -> I64 -> I64 -> Bool -> I64 -> (k: Nat) -> I64 -> I64 -> I64
+gather out lim len w a n iw is-signed ia k j p =
+  if k == 0 then p
+    else
+      let _ = put-word out lim p (load-slot len w a (load-int n iw is-signed ia j)) in
+      let q = wrapping-add-i64 p w in
+      gather out lim len w a n iw is-signed ia (k - 1) (wrapping-add-i64 j 1) q
+
+take-bits: Buf -> I64 -> Rows -> Result ArrowError Buf
+take-bits bits len r =
+  let n = r.count in
+  let size = bitmap-bytes n in
+  let out = new-out size in
+  let lim = out-limit out in
+  let reached = with-bits bits (\a ->
+        gather-bits out lim (bitmap-bytes len) a n r.width r.signed r.at (bitmap-bytes n) r.valid (nat-of n) 0 0) in
+  out-buf out size (if eq-i64 reached n then size else (-1))
+
+-- | The bits the row numbers from `j` name, `k` of them, clear for a null; those since the last
+-- whole word are in `acc`.
+#[decreases(k)]
+gather-bits: (out: Bytes) -> (lim: { l: I64 | l + 8 <= bytes/len-i64 out }) -> I64 -> I64 -> I64 -> I64 -> Bool -> I64 -> I64 -> I64 -> (k: Nat) -> I64 -> U64 -> I64
+gather-bits out lim alen a n iw is-signed ia size iv k j acc =
+  let p = wrapping-shl-i64 (wrapping-shr-i64 j 6) 3 in
+  if k == 0 then
+      let _ = put-word out lim p (wrapping-u64-to-i64 acc) in
+      j
+    else
+      let on = bit-set size iv j && bit-set alen a (load-int n iw is-signed ia j) in
+      let b = bit-and-i64 j 63 in
+      let acc2 = if on then bit-or-u64 acc (wrapping-shl-u64 1 (wrapping-i64-to-u32 b)) else acc in
+      let next = if eq-i64 b 63 then
+                     let _ = put-word out lim p (wrapping-u64-to-i64 acc2) in
+                     0
+                   else acc2 in
+      gather-bits out lim alen a n iw is-signed ia size iv (k - 1) (wrapping-add-i64 j 1) next
+
+-- Slice -----------------------------------------------------------------------
+
+-- | `len` slots of `a` from `start`, sharing its values. A bitmap is shared when `start` is a
+-- multiple of 8 and copied otherwise, since an array has no starting bit.
+slice: ArrowArray -> I64 -> I64 -> Result ArrowError ArrowArray
+slice a start len = case held a.kind of
+  Err e -> Err e
+  Ok h ->
+    if not (sound a h) then Err (Truncated a.len)
+      else if start < 0 || len < 0 || a.len < start || wrapping-sub-i64 a.len start < len then Err (OutOfRange start)
+      else do
+        values <-? (case h of
+          Nothing -> Ok a.values
+          Bits -> slice-bits a.values a.len start len
+          Words w -> buf-slice a.values (wrapping-mul-i64 start w) (wrapping-mul-i64 len w))
+        validity <-? (if eq-i64 (buf-len a.validity) 0 then Ok a.validity else slice-bits a.validity a.len start len)
+        Ok (rebuilt a len validity values)
+
+slice-bits: Buf -> I64 -> I64 -> I64 -> Result ArrowError Buf
+slice-bits bits n start len =
+  let size = bitmap-bytes len in
+  if eq-i64 (bit-and-i64 start 7) 0 then buf-slice bits (wrapping-shr-i64 start 3) size
+    else
+      let out = new-out size in
+      let lim = out-limit out in
+      let words = words-of len in
+      let reached = with-bits bits (\a -> shift-bits out lim (bitmap-bytes n) a (wrapping-shr-i64 start 6) (bit-and-i64 start 63) words 0) in
+      out-buf out size (if len <= wrapping-shl-i64 reached 6 then size else (-1))
+
+-- | The bitmap's words from bit `64 from + by`, `k` of them, `by` being 1 to 63.
+#[decreases(k)]
+shift-bits: (out: Bytes) -> (lim: { l: I64 | l + 8 <= bytes/len-i64 out }) -> I64 -> I64 -> I64 -> I64 -> (k: Nat) -> I64 -> I64
+shift-bits out lim size a from by k j =
+  if k == 0 then j
+    else
+      let i = wrapping-add-i64 from j in
+      let lo = wrapping-shr-u64 (bits-word size a i) (wrapping-i64-to-u32 by) in
+      let hi = wrapping-shl-u64 (bits-word size a (wrapping-add-i64 i 1)) (wrapping-i64-to-u32 (wrapping-sub-i64 64 by)) in
+      let _ = put-word out lim (wrapping-shl-i64 j 3) (wrapping-u64-to-i64 (bit-or-u64 lo hi)) in
+      let next = wrapping-add-i64 j 1 in
+      shift-bits out lim size a from by (k - 1) next

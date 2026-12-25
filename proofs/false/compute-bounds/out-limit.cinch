@@ -1,0 +1,16 @@
+-- | False bounds: compute/slots.cinch's `out-limit` of a buffer too short for a word, giving 0
+-- where nothing may be stored.
+import data/bytes as bytes
+import data/core
+import data/nat as nat
+
+out-limit: (b: Bytes) -> { lim: I64 | lim + 8 <= bytes/len-i64 b }
+out-limit b =
+  let n = bytes/len-i64 b in
+  if 8 <= n then
+      let lim-n = nat/from-i64 n - 8 in
+      nat/to-i64 lim-n
+    else 0
+
+main: Int
+main = if eq-i64 (out-limit (bytes/new 16)) 8 then 0 else 1

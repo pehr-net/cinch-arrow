@@ -6,6 +6,7 @@
   "main.cinch",
   "malformed.cinch",
   "values.cinch",
+  "verbs.cinch",
   "read-file.cinch",
   "json-integration-test.cinch",
   "bench.cinch",
@@ -13,6 +14,7 @@
   "cinch-arrow.cinch",
   "embed.cinch",
   "arrow",
+  "compute",
   "codecs/Cargo.toml",
   "codecs/Cargo.lock",
   "codecs/src",
@@ -159,6 +161,76 @@
     "arrow/array.cinch"
    ],
    "false": "proofs/false/index-bounds"
+  },
+  "compute:effects/pure-core": {
+   "claim": "no export of compute/slots, select or aggregate has an effect in its type, and the source of every module they reach, the standard library apart, holds no foreign import and no axiom, and no prim or raw-layer import beyond those `trusts` names: arrow/buf's 7 prims and arrow/view's 3, each a load from an address its callers bound, and foreign/managed, which keeps an array's bytes or its mapped file alive while a verb reads them by address. arrow/view's view-mapped, which none of the three calls, is [IO]. A store into a Bytes, the caller's included, shows in no type, so this says nothing of it",
+   "entry": "proofs/compute-check.cinch",
+   "surface": [
+    "compute/slots.cinch",
+    "compute/select.cinch",
+    "compute/aggregate.cinch"
+   ],
+   "trusts": {
+    "arrow/view.raw-u8": "loads from a mapped file by address, which no Bytes function can; the reader's loads carry a proved bound (mapped-*), a view proves its position below a count checked once by hand, and the column kernels check their range once by hand",
+    "arrow/view.raw-le32": "loads from a mapped file by address, which no Bytes function can; the reader's loads carry a proved bound (mapped-*), a view proves its position below a count checked once by hand, and the column kernels check their range once by hand",
+    "arrow/view.raw-le64": "loads from a mapped file by address, which no Bytes function can; the reader's loads carry a proved bound (mapped-*), a view proves its position below a count checked once by hand, and the column kernels check their range once by hand",
+    "arrow/buf.slot-s8": "loads one slot of a mapped column by address, for speed; the whole range is checked once, by hand, and a view also proves the slot below its count",
+    "arrow/buf.slot-u8": "loads one slot of a mapped column by address, for speed; the whole range is checked once, by hand, and a view also proves the slot below its count",
+    "arrow/buf.slot-s16": "loads one slot of a mapped column by address, for speed; the whole range is checked once, by hand, and a view also proves the slot below its count",
+    "arrow/buf.slot-u16": "loads one slot of a mapped column by address, for speed; the whole range is checked once, by hand, and a view also proves the slot below its count",
+    "arrow/buf.slot-s32": "loads one slot of a mapped column by address, for speed; the whole range is checked once, by hand, and a view also proves the slot below its count",
+    "arrow/buf.slot-u32": "loads one slot of a mapped column by address, for speed; the whole range is checked once, by hand, and a view also proves the slot below its count",
+    "arrow/buf.slot-i64": "loads one slot of a mapped column by address, for speed; the whole range is checked once, by hand, and a view also proves the slot below its count",
+    "foreign/managed": "keeps an array's bytes, or its mapped file, alive while a slice of it is read by address"
+   },
+   "false": "proofs/false/effects-ambient"
+  },
+  "compute:effects/foreign-listed": {
+   "claim": "compute/slots, select and aggregate reach no C symbol, by a foreign import or from a prim; what the standard library calls is the compiler's",
+   "entry": "proofs/compute-check.cinch",
+   "surface": [
+    "compute/slots.cinch",
+    "compute/select.cinch",
+    "compute/aggregate.cinch"
+   ],
+   "foreign": [],
+   "false": "proofs/false/effects-foreign"
+  },
+  "compute:kernel/bounds": {
+   "claim": "in filter, take, slice, count, sum, sum-checked, min and max (compute/slots, select and aggregate), every slot, byte and word is loaded inside the count or size its loop is given, whatever the mask, the row numbers or the stated lengths say, and every store is inside the result's own buffer, by the bound data/bytes asks for. Not proved, and in this key: that the count and size given are those of the address loaded from. By reading, they are: each verb tests once, by an exact product, that a buffer holds the slots its array states, takes the address from that buffer, and passes both on together. Outside the claim: whether an answer is right, which the step compute tests against arrow-rs and pyarrow",
+   "status": "partial",
+   "tested": "that a buffer's address and its size go together: by reading compute/slots' `holds`, `bits-hold` and their callers",
+   "check": "proofs/compute-check.cinch",
+   "proved": [
+    "compute/slots.cinch",
+    "compute/select.cinch",
+    "compute/aggregate.cinch"
+   ],
+   "false": "proofs/false/compute-bounds"
+  },
+  "compute:kernel/no-overflow": {
+   "claim": "no trap is reachable from any array in compute/slots, select and aggregate: every nat/from-i64 carries its 0 <= x evidence, every Nat subtraction its bound, nothing divides, and every other machine operation is a total wrapping or checked form. Outside the claim: running out of memory, a take's result being as large as its row numbers ask, and the loads by address, as in compute:kernel/bounds",
+   "status": "partial",
+   "tested": "that a load by address cannot fault, which rests on its address and size as in compute:kernel/bounds",
+   "check": "proofs/compute-check.cinch",
+   "proved": [
+    "compute/slots.cinch",
+    "compute/select.cinch",
+    "compute/aggregate.cinch"
+   ],
+   "false": "proofs/false/compute-no-fault"
+  },
+  "compute:kernel/bounded-output": {
+   "claim": "every loop in compute/slots, select and aggregate ends on every input, by a count that falls at each turn: the words, rows or set bits left. Each of the three carries `deny(undeclared-diverges)`, so a call that can reach a definition marked as possibly endless is refused; nothing checks that a module keeps the line. Termination is the proved half of this key; the size of a result is not proved",
+   "status": "partial",
+   "tested": "that a result is as large as the rows kept or asked for and no larger: the step compute compares every result's length with arrow-rs and pyarrow",
+   "check": "proofs/compute-check.cinch",
+   "proved": [
+    "compute/slots.cinch",
+    "compute/select.cinch",
+    "compute/aggregate.cinch"
+   ],
+   "false": "proofs/false/compute-terminates"
   }
  },
  "steps": {
@@ -215,6 +287,18 @@
     {
      "from": "result.json",
      "to": "conformance/result.json",
+     "as": "file"
+    }
+   ]
+  },
+  "compute": {
+   "help": "the compute verbs built by Stage 3, over generated columns, against arrow-rs and pyarrow; arguments: judge.py's (--show)",
+   "sandbox": "build",
+   "script": "steps/compute.sh",
+   "bring_back": [
+    {
+     "from": "result.json",
+     "to": "conformance/compute/result.json",
      "as": "file"
     }
    ]
@@ -509,6 +593,192 @@
    "memory-exhaustion": {
     "open": "the runtime stops the program. A plain file's arrays are views of it; a compressed buffer is given the length it states, up to 65,536 times the bytes stored",
     "not_shown": "how much memory a file needs"
+   }
+  },
+  "compute:trusted-base": {
+   "obligation-generation": {
+    "relied_on_by": "every claim"
+   },
+   "arithmetic-checker": {
+    "relied_on_by": [
+     "kernel/bounds",
+     "kernel/no-overflow",
+     "kernel/bounded-output"
+    ]
+   },
+   "source-meaning": {
+    "relied_on_by": "every claim"
+   },
+   "termination-checker": {
+    "relied_on_by": [
+     "kernel/bounds",
+     "kernel/no-overflow",
+     "kernel/bounded-output"
+    ]
+   },
+   "new-buffer-is-zero": {
+    "not_relied_on": "no claim here is about a value. By reading, a verb writes its result's bytes whole, and answers an error if its loop stopped short"
+   },
+   "bit-vector-checker": {
+    "not_relied_on": "no proof here is by bv_decide"
+   },
+   "sat-checker": {
+    "not_relied_on": "no prim the port reaches carries a body marked justify verify; arrow/buf's and arrow/view's prims are trusted, in the row raw-loads"
+   },
+   "core-recheck": {
+    "relied_on_by": "every claim"
+   },
+   "compiler-build": {
+    "relied_on_by": "every claim"
+   },
+   "lowering": {
+    "relied_on_by": "every claim"
+   },
+   "runtime": {
+    "relied_on_by": [
+     "kernel/bounds",
+     "kernel/no-overflow",
+     "kernel/bounded-output"
+    ]
+   },
+   "declared-preconditions": {
+    "relied_on_by": [
+     "kernel/bounds",
+     "kernel/no-overflow"
+    ]
+   },
+   "foreign-code": {
+    "relied_on_by": [
+     "kernel/bounds",
+     "kernel/no-overflow",
+     "effects/pure-core"
+    ]
+   },
+   "effect-checker": {
+    "assumed": "a function whose type shows no effect has none, the ways past the checker that the kit's source check knows aside",
+    "relied_on_by": [
+     "effects/pure-core",
+     "effects/foreign-listed"
+    ],
+    "tested": "four false programs, each taking one of those ways, are refused",
+    "note": "the soundness of Cinch's effect checker is under audit; a way nobody has found would be missed"
+   },
+   "raw-loads": {
+    "assumed": "arrow/buf's 7 prims and arrow/view's 3 load the byte or word at the address they are given, and nothing else",
+    "relied_on_by": [
+     "kernel/bounds",
+     "kernel/no-overflow",
+     "effects/pure-core"
+    ],
+    "prims": [
+     "arrow/view.cinch:raw-u8",
+     "arrow/view.cinch:raw-le32",
+     "arrow/view.cinch:raw-le64",
+     "arrow/buf.cinch:slot-s8",
+     "arrow/buf.cinch:slot-u8",
+     "arrow/buf.cinch:slot-s16",
+     "arrow/buf.cinch:slot-u16",
+     "arrow/buf.cinch:slot-s32",
+     "arrow/buf.cinch:slot-u32",
+     "arrow/buf.cinch:slot-i64"
+    ],
+    "tested": "the step compute, which runs every case over a mapping and over bytes in memory and requires one answer"
+   },
+   "length-of-its-address": {
+    "assumed": "the count or size a load is proved against is that of the address it loads from",
+    "relied_on_by": [
+     "kernel/bounds",
+     "kernel/no-overflow"
+    ],
+    "tested": "nothing",
+    "note": "by reading: each verb tests a buffer's length, takes the address from that buffer and passes both on together. The checker accepts a pair that does not match, so no false program can show it"
+   },
+   "held-while-read": {
+    "assumed": "bytes in memory stay where they are, and a mapping stays mapped, until the function given their address returns (arrow/buf's with-base, on foreign/managed and arrow/view's with-view)",
+    "relied_on_by": [
+     "kernel/bounds",
+     "kernel/no-overflow"
+    ],
+    "tested": "the step compute, over both"
+   },
+   "memory-and-stack": {
+    "assumed": "memory and stack suffice: running out of either is outside every claim",
+    "relied_on_by": "every claim",
+    "tested": "nothing",
+    "note": "a take's result is as large as its row numbers ask"
+   },
+   "platform": {
+    "assumed": "64-bit little-endian Linux",
+    "relied_on_by": "every claim",
+    "tested": "the suites, on the x86-64 test machines only",
+    "note": "a big-endian build stops at the raw loads, which are declared for little-endian targets"
+   }
+  },
+  "compute:isolation": {
+   "files": {
+    "excluded_by": [
+     "effects/pure-core"
+    ]
+   },
+   "standard-streams": {
+    "excluded_by": [
+     "effects/pure-core"
+    ]
+   },
+   "network": {
+    "excluded_by": [
+     "effects/pure-core"
+    ]
+   },
+   "environment-variables": {
+    "excluded_by": [
+     "effects/pure-core"
+    ]
+   },
+   "processes": {
+    "excluded_by": [
+     "effects/pure-core"
+    ]
+   },
+   "clock": {
+    "excluded_by": [
+     "effects/pure-core"
+    ]
+   },
+   "randomness": {
+    "excluded_by": [
+     "effects/pure-core"
+    ]
+   },
+   "foreign-calls": {
+    "excluded_by": [
+     "effects/foreign-listed"
+    ],
+    "not_shown": "the runtime built-ins the standard library uses, which the list leaves out"
+   },
+   "raw-memory": {
+    "used": "compute/slots loads by address through arrow/view's 3 prims; each load is proved inside the count or size its loop is given",
+    "not_shown": "that this count or size is that of the address, as compute:kernel/bounds says. No prim here stores: a result is written through data/bytes"
+   },
+   "caller-buffers": {
+    "open": "read from the source: every store goes to a buffer the function has just made. The type cannot say so, since a store into a Bytes shows in no type",
+    "not_shown": "that no write reaches a buffer the caller holds"
+   },
+   "input-changed-by-task": {
+    "open": "not tried for this port; DEFLATE's owner found that plain dd48b4847 refuses a program handing one Bytes to two tasks",
+    "not_shown": "anything about these verbs: no claim here keeps that rule checked"
+   },
+   "input-changed-by-foreign-code": {
+    "open": "no Cinch proof can see it: a caller that shares the bytes with foreign code must not let it write while a verb reads them",
+    "not_shown": "that values stay the same between two reads: take reads its row numbers twice, and tests each again as it loads"
+   },
+   "input-changed-by-another-process": {
+    "open": "a mapped file can be changed by whatever else holds it open. Each row number, mask word and slot is tested or bounded again where it is used, and a filter whose mask changed answers an error",
+    "not_shown": "that values stay the same between two reads, or that the file is not cut short, which stops the program with a bus error"
+   },
+   "memory-exhaustion": {
+    "open": "the runtime stops the program. A filter's or a slice's result is no larger than its array; a take's is as large as its row numbers ask",
+    "not_shown": "how much memory a verb needs"
    }
   }
  }

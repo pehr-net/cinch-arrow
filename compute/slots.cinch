@@ -1,0 +1,171 @@
+-- | What every verb reads and writes with: the slots of a fixed-width buffer and the bits of a
+-- bitmap by address, and the bytes of a result.
+--
+-- A verb tests once that each buffer holds the slots its array states (`holds`, `bits-hold`), then
+-- enters it (`with-base`). Each load below proves its slot inside the count or the size it is
+-- given; that the count is the one tested for that address is by reading. Stores go to a `Bytes`
+-- made here, below a limit whose type names that buffer.
+--
+-- A bitmap's address is 0 when the array has none, and then every bit is set. An array's stated null
+-- count is not read: a result's is counted from its bits.
+
+#![deny(undeclared-diverges)]
+
+import arrow/array (ArrowArray)
+import arrow/buf (ArrowError, bitmap-bytes, Buf, buf-len, buf-of, buf-slice, fits, Malformed, nat-of, Truncated, with-base)
+import arrow/view (raw-le32, raw-le64, raw-u8)
+import data/bytes as bytes
+import data/core (Err, Ok, Result)
+import data/machine (count-ones-u64, trailing-zeros-u64)
+import data/nat as nat
+
+export holds, bits-hold, with-bits, new-out, out-limit, put-word, out-buf, bits-buf
+export load-slot, load-int, bit-set, bits-word, rows-word, low-bits, ones, count-bits, words-of, first-one, drop-one, count-set
+
+-- Buffers ---------------------------------------------------------------------
+
+-- | Whether a buffer has `n` slots of `w` bytes, and a bitmap `n` bits or none at all.
+holds: Buf -> I64 -> I64 -> Bool
+holds b n w = 0 <= n && fits n w (buf-len b)
+
+bits-hold: Buf -> I64 -> Bool
+bits-hold b n = 0 <= n && (eq-i64 (buf-len b) 0 || bitmap-bytes n <= buf-len b)
+
+-- | `k` given a bitmap's address, 0 when it has no bytes.
+with-bits: forall r. Buf -> (I64 -> r) -> r
+with-bits b k = if eq-i64 (buf-len b) 0 then k 0 else with-base b k
+
+-- Loads -----------------------------------------------------------------------
+
+byte-at: (0 <= i, i < size) => (size: I64) -> (a: I64) -> (i: I64) -> I64
+byte-at size a i = u8-to-i64 (raw-u8 a i)
+
+word-at: (0 <= i, i + 8 <= size) => (size: I64) -> (a: I64) -> (i: I64) -> U64
+word-at size a i = raw-le64 a i
+
+-- | Slot `i` of the `n` slots of `w` bytes at `a`, `w` being 1, 2, 4 or 8, its bits zero-extended.
+slot-at: (0 <= i, i < n) => (n: I64) -> (w: I64) -> (a: I64) -> (i: I64) -> I64
+slot-at n w a i =
+  if eq-i64 w 8 then wrapping-u64-to-i64 (raw-le64 a (wrapping-shl-i64 i 3))
+    else if eq-i64 w 4 then u32-to-i64 (raw-le32 a (wrapping-shl-i64 i 2))
+    else if eq-i64 w 2 then
+      let p = wrapping-shl-i64 i 1 in
+      bit-or-i64 (u8-to-i64 (raw-u8 a p)) (wrapping-shl-i64 (u8-to-i64 (raw-u8 a (wrapping-add-i64 p 1))) 8)
+    else u8-to-i64 (raw-u8 a i)
+
+-- | Slot `i`, or 0 outside the `n`.
+#[inline(always)]
+load-slot: I64 -> I64 -> I64 -> I64 -> I64
+load-slot n w a i = if 0 <= i && i < n then slot-at n w a i else 0
+
+-- | Slot `i` as an integer of `w` bytes, sign-extended when `is-signed`. A uint64 above the largest I64
+-- reads as a negative.
+#[inline(always)]
+load-int: I64 -> I64 -> Bool -> I64 -> I64 -> I64
+load-int n w is-signed a i =
+  let v = load-slot n w a i in
+  if is-signed && w < 8 then
+      let up = wrapping-i64-to-u32 (wrapping-sub-i64 64 (wrapping-shl-i64 w 3)) in
+      wrapping-shr-i64 (wrapping-shl-i64 v up) up
+    else v
+
+-- | Bit `i` of the bitmap of `size` bytes at `a`: set when there is no bitmap, clear past its end.
+#[inline(always)]
+bit-set: I64 -> I64 -> I64 -> Bool
+bit-set size a i =
+  if eq-i64 a 0 then True
+    else
+      let j = wrapping-shr-i64 i 3 in
+      let byte = if 0 <= j && j < size then byte-at size a j else 0 in
+      eq-i64 (bit-and-i64 (wrapping-shr-i64 byte (wrapping-i64-to-u32 (bit-and-i64 i 7))) 1) 1
+
+ones: U64
+ones = 0xffffffffffffffff
+
+-- | Word `j` of a bitmap: bits `64j` to `64j + 63`, those past its last byte clear.
+bits-word: I64 -> I64 -> I64 -> U64
+bits-word size a j =
+  if eq-i64 a 0 then ones
+    else
+      let p = wrapping-shl-i64 j 3 in
+      if 0 <= p && 0 <= size && 8 <= size && nat/from-i64 p <= nat/from-i64 size - 8 then word-at size a p
+        else tail-bits size a 8 p 0 0
+
+-- | The bytes from `p`, `k` of them at most, as the low bytes of a word.
+#[decreases(k)]
+tail-bits: I64 -> I64 -> (k: Nat) -> I64 -> U32 -> U64 -> U64
+tail-bits size a k p up acc =
+  if k == 0 then acc
+    else
+      let byte = if 0 <= p && p < size then byte-at size a p else 0 in
+      let acc2 = bit-or-u64 acc (wrapping-shl-u64 (wrapping-i64-to-u64 byte) up) in
+      tail-bits size a (k - 1) (wrapping-add-i64 p 1) (wrapping-add-u32 up 8) acc2
+
+-- | The low `n` bits of `w`, all 64 of them when `n` is 64 or more.
+low-bits: U64 -> I64 -> U64
+low-bits w n =
+  if 64 <= n then w
+    else if n <= 0 then 0
+    else bit-and-u64 w (wrapping-sub-u64 (wrapping-shl-u64 1 (wrapping-i64-to-u32 n)) 1)
+
+-- | Word `j` of two bitmaps of `n` rows and `size` bytes, where both are set, no bit past row `n`.
+#[inline(always)]
+rows-word: I64 -> I64 -> I64 -> I64 -> I64 -> U64
+rows-word n size a b j =
+  low-bits (bit-and-u64 (bits-word size a j) (bits-word size b j)) (wrapping-sub-i64 n (wrapping-shl-i64 j 6))
+
+-- | How many words cover `n` bits.
+words-of: I64 -> Nat
+words-of n = nat-of (wrapping-add-i64 (wrapping-shr-i64 n 6) (if eq-i64 (bit-and-i64 n 63) 0 then 0 else 1))
+
+count-bits: U64 -> I64
+count-bits w = u32-to-i64 (count-ones-u64 w)
+
+-- | The place of the lowest set bit, and the word without it.
+first-one: U64 -> I64
+first-one w = u32-to-i64 (trailing-zeros-u64 w)
+
+drop-one: U64 -> U64
+drop-one w = bit-and-u64 w (wrapping-sub-u64 w 1)
+
+-- | The rows of `n` where both bitmaps are set, from word `j`, `k` words.
+#[decreases(k)]
+count-set: I64 -> I64 -> I64 -> I64 -> (k: Nat) -> I64 -> I64 -> I64
+count-set n size a b k j acc =
+  if k == 0 then acc
+    else
+      let acc2 = wrapping-add-i64 acc (count-bits (rows-word n size a b j)) in
+      count-set n size a b (k - 1) (wrapping-add-i64 j 1) acc2
+
+-- Results ---------------------------------------------------------------------
+
+-- | Room for `size` bytes of a result, and a word more: every store is of a whole word, so the
+-- last slot's may pass the end.
+new-out: I64 -> Bytes
+new-out size = bytes/new (nat-of size + 8)
+
+out-limit: (b: Bytes) -> { lim: I64 | lim + 8 <= bytes/len-i64 b }
+out-limit b =
+  let n = bytes/len-i64 b in
+  if 8 <= n then
+      let lim-n = nat/from-i64 n - 8 in
+      nat/to-i64 lim-n
+    else (-8)
+
+-- | The word `v` at byte `p`, nothing past the limit.
+#[inline(always)]
+put-word: (b: Bytes) -> (lim: { l: I64 | l + 8 <= bytes/len-i64 b }) -> I64 -> I64 -> Unit
+put-word b lim p v = if 0 <= p && p <= lim then bytes/store-le64-at b p (wrapping-i64-to-u64 v) else ()
+
+-- | The first `size` bytes of a result, once the loop that wrote it says it reached `size`.
+out-buf: Bytes -> I64 -> I64 -> Result ArrowError Buf
+out-buf b size reached =
+  if eq-i64 reached size then buf-slice (buf-of b) 0 size
+    else Err (Malformed "a verb wrote fewer slots than it counted")
+
+-- | A result's validity: its bitmap of `n` bits and how many are clear, no bitmap when none is.
+bits-buf: Buf -> I64 -> (Buf, I64)
+bits-buf b n =
+  let size = bitmap-bytes n in
+  let nulls = wrapping-sub-i64 n (with-bits b (\a -> count-set n size a 0 (words-of n) 0 0)) in
+  if eq-i64 nulls 0 then (buf-of (bytes/new 0), 0) else (b, nulls)

@@ -1,0 +1,189 @@
+-- | One value from a column: `count`, `sum`, `sum-checked`, `min` and `max`, as arrow-rs 60.2.0's
+-- arrow-arith has them (docs/verbs.md, "Aggregates"). Nulls are skipped, and a column with no valid slot
+-- answers `None`.
+--
+-- An integer answer is the column's own value in an I64; a uint64's is its 64 bits, which read as a
+-- negative above the largest I64.
+
+#![deny(undeclared-diverges)]
+
+import arrow/array (ArrowArray, int-width, TFloat, TNull)
+import arrow/buf (ArrowError, bitmap-bytes, Buf, half-to-f64, Malformed, nat-of, Truncated, with-base, WrongType)
+import compute/slots (bit-set, bits-hold, count-bits, count-set, drop-one, first-one, holds, load-int, ones, rows-word, with-bits, words-of)
+import data/bool (not)
+import data/core (Err, None, Ok, Option, Result, Some)
+import data/machine (bit-and-i64, bit-xor-i64, bit-xor-u64, checked-add-i64, checked-add-u64, f32-from-bits, f64-from-bits)
+
+export count, sum, sum-checked, min, max, min-float, max-float
+
+-- Columns ---------------------------------------------------------------------
+
+-- | A column of numbers entered for reading: `rows` slots of `width` bytes at `at`, its validity
+-- bits at `valid` (0 when it has none).
+data Column = { rows: I64, width: I64, signed: Bool, at: I64, valid: I64 }
+
+-- | `k` given an array's column of `bits`-bit numbers, once its buffers are found to hold its slots.
+with-column: forall r. ArrowArray -> I64 -> Bool -> (Column -> Result ArrowError r) -> Result ArrowError r
+with-column a bits is-signed k =
+  let w = wrapping-shr-i64 bits 3 in
+  if not (holds a.values a.len w && bits-hold a.validity a.len) then Err (Truncated a.len)
+    else with-base a.values (\at -> with-bits a.validity (\v ->
+      k (Column { rows = a.len, width = w, signed = is-signed, at = at, valid = v })))
+
+with-ints: forall r. ArrowArray -> (Column -> Result ArrowError r) -> Result ArrowError r
+with-ints a k = case int-width a.kind of
+  Some (bits, is-signed) -> with-column a bits is-signed k
+  None -> Err WrongType
+
+valid-rows: Column -> I64
+valid-rows c = count-set c.rows (bitmap-bytes c.rows) c.valid 0 (words-of c.rows) 0 0
+
+-- Count -----------------------------------------------------------------------
+
+-- | How many slots are not null, counted from the bitmap.
+count: ArrowArray -> Result ArrowError I64
+count a =
+  if not (bits-hold a.validity a.len) then Err (Truncated a.len)
+    else case a.kind of
+      TNull -> Ok 0
+      _ -> Ok (with-bits a.validity (\v -> count-set a.len (bitmap-bytes a.len) v 0 (words-of a.len) 0 0))
+
+-- Sums ------------------------------------------------------------------------
+
+-- | The sum of an integer column, wrapping at the column's own width.
+sum: ArrowArray -> Result ArrowError (Option I64)
+sum a = with-ints a (\c ->
+  if eq-i64 (valid-rows c) 0 then Ok None
+    else
+      let total = sum-words c.rows c.width c.signed c.at (bitmap-bytes c.rows) c.valid (words-of c.rows) 0 0 in
+      Ok (Some (narrow c.width c.signed total)))
+
+-- | The low `w` bytes of `x` as an integer of that width.
+narrow: I64 -> Bool -> I64 -> I64
+narrow w is-signed x =
+  if 8 <= w then x
+    else
+      let up = wrapping-i64-to-u32 (wrapping-sub-i64 64 (wrapping-shl-i64 w 3)) in
+      let high = wrapping-shl-i64 x up in
+      if is-signed then wrapping-shr-i64 high up
+        else wrapping-u64-to-i64 (wrapping-shr-u64 (wrapping-i64-to-u64 high) up)
+
+-- | The valid slots of row words `j` onward, `k` words, added to `acc` modulo 2^64.
+#[decreases(k)]
+sum-words: I64 -> I64 -> Bool -> I64 -> I64 -> I64 -> (k: Nat) -> I64 -> I64 -> I64
+sum-words n w is-signed a size v k j acc =
+  if k == 0 then acc
+    else
+      let m = rows-word n size v 0 j in
+      let base = wrapping-shl-i64 j 6 in
+      let acc2 = if eq-u64 m ones then sum-run n w is-signed a 64 base acc
+                   else sum-ones n w is-signed a (nat-of (count-bits m)) m base acc in
+      sum-words n w is-signed a size v (k - 1) (wrapping-add-i64 j 1) acc2
+
+#[decreases(k)]
+sum-run: I64 -> I64 -> Bool -> I64 -> (k: Nat) -> I64 -> I64 -> I64
+sum-run n w is-signed a k i acc =
+  if k == 0 then acc
+    else
+      let acc2 = wrapping-add-i64 acc (load-int n w is-signed a i) in
+      sum-run n w is-signed a (k - 1) (wrapping-add-i64 i 1) acc2
+
+#[decreases(k)]
+sum-ones: I64 -> I64 -> Bool -> I64 -> (k: Nat) -> U64 -> I64 -> I64 -> I64
+sum-ones n w is-signed a k m base acc =
+  if k == 0 then acc
+    else
+      let acc2 = wrapping-add-i64 acc (load-int n w is-signed a (wrapping-add-i64 base (first-one m))) in
+      sum-ones n w is-signed a (k - 1) (drop-one m) base acc2
+
+-- | The sum of an integer column, an error where any addition, in slot order, leaves the
+-- column's own type.
+sum-checked: ArrowArray -> Result ArrowError (Option I64)
+sum-checked a = with-ints a (\c ->
+  if eq-i64 (valid-rows c) 0 then Ok None
+    else case sum-exact c.rows c.width c.signed c.at (bitmap-bytes c.rows) c.valid (nat-of c.rows) 0 0 of
+      Some total -> Ok (Some total)
+      None -> Err (Malformed "a sum past its column's type"))
+
+#[decreases(k)]
+sum-exact: I64 -> I64 -> Bool -> I64 -> I64 -> I64 -> (k: Nat) -> I64 -> I64 -> Option I64
+sum-exact n w is-signed a size v k i acc =
+  if k == 0 then Some acc
+    else
+      let next = wrapping-add-i64 i 1 in
+      if bit-set size v i then (case add-within w is-signed acc (load-int n w is-signed a i) of
+          Some acc2 -> sum-exact n w is-signed a size v (k - 1) next acc2
+          None -> None)
+        else sum-exact n w is-signed a size v (k - 1) next acc
+
+-- | `x + y` in an integer type of `w` bytes, `None` when it doesn't fit.
+add-within: I64 -> Bool -> I64 -> I64 -> Option I64
+add-within w is-signed x y =
+  if w < 8 then
+      let s = wrapping-add-i64 x y in
+      if eq-i64 (narrow w is-signed s) s then Some s else None
+    else if is-signed then checked-add-i64 x y
+    else (case checked-add-u64 (wrapping-i64-to-u64 x) (wrapping-i64-to-u64 y) of
+      Some s -> Some (wrapping-u64-to-i64 s)
+      None -> None)
+
+-- Least and greatest ----------------------------------------------------------
+
+-- | The least and the greatest value of an integer column.
+min: ArrowArray -> Result ArrowError (Option I64)
+min a = with-ints a (\c -> best (if eq-i64 c.width 8 && not c.signed then Flipped else Plain) True c)
+
+max: ArrowArray -> Result ArrowError (Option I64)
+max a = with-ints a (\c -> best (if eq-i64 c.width 8 && not c.signed then Flipped else Plain) False c)
+
+-- | The same of a floating-point column, by IEEE 754's totalOrder: -0 below 0, a positive NaN above
+-- every number and a negative one below.
+min-float: ArrowArray -> Result ArrowError (Option F64)
+min-float a = best-float True a
+
+max-float: ArrowArray -> Result ArrowError (Option F64)
+max-float a = best-float False a
+
+best-float: Bool -> ArrowArray -> Result ArrowError (Option F64)
+best-float least a = case a.kind of
+  TFloat bits -> (case with-column a bits True (\c -> best Total least c) of
+    Err e -> Err e
+    Ok None -> Ok None
+    Ok (Some x) -> Ok (Some (float-of bits x)))
+  _ -> Err WrongType
+
+float-of: I64 -> I64 -> F64
+float-of bits x =
+  if eq-i64 bits 64 then f64-from-bits (wrapping-i64-to-u64 x)
+    else if eq-i64 bits 32 then f32-to-f64 (f32-from-bits (wrapping-i64-to-u32 x))
+    else half-to-f64 (bit-and-i64 x 65535)
+
+-- | How a slot's 64 bits become a number whose signed order is the column's: as they are, with
+-- the top bit flipped (uint64), or with the bits below the sign flipped when it is set
+-- (totalOrder of sign-extended floating-point bits). Each undoes itself.
+data Order
+  | Plain
+  | Flipped
+  | Total
+
+key: Order -> I64 -> I64
+key o x = case o of
+  Plain -> x
+  Flipped -> wrapping-u64-to-i64 (bit-xor-u64 (wrapping-i64-to-u64 x) 0x8000000000000000)
+  Total -> bit-xor-i64 x (bit-and-i64 (wrapping-shr-i64 x 63) 9223372036854775807)
+
+best: Order -> Bool -> Column -> Result ArrowError (Option I64)
+best o least c =
+  if eq-i64 (valid-rows c) 0 then Ok None
+    else
+      let start = if least then 9223372036854775807 else (-9223372036854775808) in
+      Ok (Some (key o (best-rows o least c.rows c.width c.signed c.at (bitmap-bytes c.rows) c.valid (nat-of c.rows) 0 start)))
+
+#[decreases(k)]
+best-rows: Order -> Bool -> I64 -> I64 -> Bool -> I64 -> I64 -> I64 -> (k: Nat) -> I64 -> I64 -> I64
+best-rows o least n w is-signed a size v k i acc =
+  if k == 0 then acc
+    else
+      let x = if bit-set size v i then key o (load-int n w is-signed a i) else acc in
+      let acc2 = if least then (if x < acc then x else acc) else (if acc < x then x else acc) in
+      best-rows o least n w is-signed a size v (k - 1) (wrapping-add-i64 i 1) acc2

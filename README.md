@@ -100,6 +100,28 @@ is dictionary-encoded. `sum-columns` adds up a table's integer columns and passe
 A type or feature this table lists as refused comes back as `Err (Unsupported ...)`. A bad value inside a
 file can still come back as a null: see [Known faults](#known-faults).
 
+## Compute
+
+Arrow's calculations, in modules of their own under `compute/`, as arrow-rs has them. Written so far:
+
+| Verb | Of what | Not yet |
+|---|---|---|
+| `filter`, `take`, `slice` | integers, floats, dates, times, timestamps, durations, 32-bit and 64-bit decimals, booleans, nulls, and dictionary columns by their indices | text, wider decimals, lists, structs |
+| `count` | any array with its own validity | |
+| `sum`, `sum-checked`, `min`, `max` | integers, dates and times | sums of floats and decimals; the least and greatest boolean or text |
+| `min-float`, `max-float` | floats of 16, 32 and 64 bits | |
+
+- A result has the array's own type. Nulls are counted from the bitmap, never taken from the count a file states.
+- `filter` drops a row whose mask is null. A mask shorter than the array drops the rest, as in arrow-rs;
+  a longer one is refused.
+- `take` gives a null for a null row number, whatever number lies under it, and refuses one outside the array.
+- `slice` shares the array's values. It copies the bitmaps when it starts off a byte, one bit a row.
+- No loop keeps stack for a row: the step `compute` runs every case on a 2 MiB stack, columns of 8,000,000
+  rows among them. Every result's size is known before its buffer is made.
+- `sum` wraps at the column's own width, and is `None` where nothing is valid. `sum-checked` refuses an
+  overflow. A `uint64` answer is its 64 bits in an `I64`.
+- The least and greatest float go by IEEE 754's totalOrder, so a NaN counts, by its sign.
+
 ## What is proved, and what is tested
 
 `run.py prove` has Stage 3 check six claims, and refuse at least one false version of each
@@ -706,6 +728,8 @@ Cinch generally, and every port adds to them. The items this port met and cites:
 | `arrow/validate.cinch` | `ipc-read-valid`, the reader that checks every value ([Checking every value](#checking-every-value)), and `validate-array` for one array |
 | `arrow/compress.cinch` | `ipc-read-buf-compressed`: a scan's LZ4 and Zstandard buffers decoded through the codecs library, the one module with foreign code. One file may decode to 1 GiB (`default-max-out`); past that it is refused with `TooLarge` before the memory is taken. `ipc-read-buf-compressed-within` takes a limit of the caller's |
 | `codecs/` | The codecs library, Rust: one C-ABI function, `cinch_arrow_decompress`, over lz4_flex and ruzstd |
+| `compute/slots.cinch`, `compute/select.cinch`, `compute/aggregate.cinch` | [Compute](#compute): how a slot, a bitmap word and a result are read and made; `filter`, `take` and `slice`; the count, sums, least and greatest |
+| `verbs.cinch`, `conformance/compute/judge.py` | The verbs run over a file's columns, and their comparison with arrow-rs and pyarrow |
 | `arrow/integration.cinch` | Arrow's JSON integration format read into a `Table`, and `table-diff`, the comparison Arrow's validators make |
 | `malformed.cinch` | Malformed files, each refused when read for its own reason, one of them mapped |
 | `read-file.cinch`, `conformance/malformed.py` | One file read by path, and such files given to cinch-arrow, arrow-rs and pyarrow side by side |
