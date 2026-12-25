@@ -13,7 +13,7 @@ import data/bytes as bytes
 import data/bool (not)
 import data/core (Err, Nil, None, Ok, Option, Result, Some)
 
-export filter, take, slice
+export Mask, mask-of, filter-with, filter, take, slice
 
 -- Layouts ---------------------------------------------------------------------
 
@@ -56,22 +56,35 @@ rebuilt a n validity values =
 -- | The rows of `a` whose slot in `mask` is true: a null in the mask drops the row. A mask shorter
 -- than `a` drops the rows past its end; a longer one is refused.
 filter: ArrowArray -> ArrowArray -> Result ArrowError ArrowArray
-filter a mask = case mask.kind of
-  TBool -> (case held a.kind of
-    Err e -> Err e
-    Ok h ->
-      if not (sound a h) then Err (Truncated a.len)
-        else if not (sound mask Bits) then Err (Truncated mask.len)
-        else if a.len < mask.len then Err (Malformed "a mask longer than its array")
-        else filter-as h a mask)
+filter a mask = do
+  m <-? mask-of mask
+  filter-with m a
+
+-- | A mask found sound and its kept rows counted, once for all the columns it filters.
+data Mask = { slots: ArrowArray, kept: I64 }
+
+mask-of: ArrowArray -> Result ArrowError Mask
+mask-of mask = case mask.kind of
+  TBool ->
+    if not (sound mask Bits) then Err (Truncated mask.len)
+      else
+        let n = mask.len in
+        let kept = with-bits mask.values (\mv -> with-bits mask.validity (\mn -> count-set n (bitmap-bytes n) mv mn (words-of n) 0 0)) in
+        Ok (Mask { slots = mask, kept = kept })
   _ -> Err WrongType
 
-filter-as: Held -> ArrowArray -> ArrowArray -> Result ArrowError ArrowArray
-filter-as h a mask =
+filter-with: Mask -> ArrowArray -> Result ArrowError ArrowArray
+filter-with m a = case held a.kind of
+  Err e -> Err e
+  Ok h ->
+    if not (sound a h) then Err (Truncated a.len)
+      else if a.len < m.slots.len then Err (Malformed "a mask longer than its array")
+      else filter-as h a m.slots m.kept
+
+filter-as: Held -> ArrowArray -> ArrowArray -> I64 -> Result ArrowError ArrowArray
+filter-as h a mask kept =
   let n = mask.len in
-  let size = bitmap-bytes n in
   with-bits mask.values (\mv -> with-bits mask.validity (\mn ->
-    let kept = count-set n size mv mn (words-of n) 0 0 in
     if eq-i64 kept a.len then Ok (rebuilt a a.len a.validity a.values)
       else do
         values <-? (case h of

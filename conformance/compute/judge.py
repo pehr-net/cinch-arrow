@@ -185,6 +185,9 @@ def tables(folder):
     out = []
     low = folder / "low.arrow"
     save(low, pa.record_batch([pa.array([0, None, 127], pa.int8())], names=["x"]))
+    wanted = folder / "wanted.arrow"
+    save(wanted, pa.record_batch([pa.array([3, 0, 2, 1, 4, -1], pa.int64())], names=["places"]))
+    chosen = [("3, 0", 0, 2), ("2", 2, 1), ("all, out of order", 0, 4), ("past the end", 1, 4), ("-1", 5, 1)]
     shapes = {"no batch": [], "one empty": [0], "a few": [3, 0, 200, 65, 0], "none valid": [70], "many": [7] * 3000, "large": [300_000, 1, 300_000]}
     for name, sizes in shapes.items():
         data = folder / f"table-{len(out)}.arrow"
@@ -196,6 +199,7 @@ def tables(folder):
             for b in batches:
                 f.write_batch(b)
         out += [Case(f"filter_table {name}, above row {row}", "filter_table", data, (0, 0), low, (row, 1)) for row in range(3)]
+        out += [Case(f"project {name}, columns {some}", "project", data, (0, 0), wanted, (at, n)) for some, at, n in chosen]
     return out
 
 
@@ -275,6 +279,8 @@ def run(program, words, out):
         return REFUSED
     if done.returncode != 0:
         return f"exit {done.returncode}: {(done.stdout + done.stderr)[-300:]}"
+    if words[0] == "project":
+        return all_batches(out)
     if words[0] == "filter_table":
         return done.stdout.split(), all_batches(out)
     return done.stdout.splitlines() if words[0] == "aggregate" else load(out)
@@ -282,6 +288,12 @@ def run(program, words, out):
 
 def python(case):
     """pyarrow's answer, None where it has another rule."""
+    if case.verb == "project":
+        places = load(case.other).slice(*case.other_cut).column(0).to_pylist()
+        batches = all_batches(case.data)
+        if not all(0 <= i < len(pa.ipc.open_file(case.data).schema) for i in places):
+            return REFUSED
+        return [b.select(places) for b in batches]
     if case.verb == "filter_table":
         low = load(case.other).slice(*case.other_cut).column(0)[0]
         return [b.filter(pc.greater(b.column(0), low)) for b in all_batches(case.data)]

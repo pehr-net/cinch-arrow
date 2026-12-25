@@ -113,7 +113,8 @@ Arrow's calculations, in modules of their own under `compute/`, as arrow-rs has 
 | `min-float`, `max-float` | floats of 16, 32 and 64 bits | |
 | `eq`, `neq`, `lt`, `lt-eq`, `gt`, `gt-eq` | a column with one value of its own type: integers, floats, dates, times, timestamps, durations, 32-bit and 64-bit decimals | two columns; booleans, text, dictionaries |
 | `and`, `or`, `not`, `and-kleene`, `or-kleene` | booleans | |
-| `filter-batch` | every column of a batch, of the types `filter` takes | |
+| `filter-batch` | every column of a batch, the mask counted once for all; a column `filter` does not take is an error, not dropped | text, as `filter` |
+| `project` | a table with chosen columns, by place, in any order | |
 | `map-batches`, `fold-batches` | a table's batches, one after another, up to the first error | |
 
 - A result has the array's own type. Nulls are counted from the bitmap, never taken from the count a file states.

@@ -48,6 +48,17 @@ fn filter_table(out: &str, data: &str, low: &RecordBatch) -> Result<(), ArrowErr
     w.finish()
 }
 
+/// Every batch of DATA with the columns at the places OTHER lists.
+fn project(out: &str, data: &str, places: &RecordBatch) -> Result<(), ArrowError> {
+    let places: Vec<usize> = places.column(0).as_primitive::<Int64Type>().values().iter().map(|&i| i as usize).collect();
+    let reader = FileReader::try_new(File::open(data).unwrap(), None)?;
+    let mut w = FileWriter::try_new(File::create(out).unwrap(), &reader.schema().project(&places)?)?;
+    for batch in reader {
+        w.write(&batch?.project(&places)?)?;
+    }
+    w.finish()
+}
+
 fn write(out: &str, schema: SchemaRef, columns: Vec<ArrayRef>) -> Result<(), ArrowError> {
     let batch = RecordBatch::try_new(schema.clone(), columns)?;
     let mut w = FileWriter::try_new(File::create(out).unwrap(), &schema)?;
@@ -102,6 +113,9 @@ fn totals(a: &dyn Array) -> String {
 
 fn run(words: &[&str]) -> Result<(), ArrowError> {
     let (verb, out) = (words[0], words[1]);
+    if verb == "project" {
+        return project(out, words[2], &open(words[5], words[6], words[7])?);
+    }
     if verb == "filter_table" {
         return filter_table(out, words[2], &open(words[5], words[6], words[7])?);
     }

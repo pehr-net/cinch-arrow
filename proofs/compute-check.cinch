@@ -3,13 +3,13 @@
 -- compares a column of five slots, one null, and exits 0 when each answer is right, a row outside the column is
 -- refused, and every twin of a false program holds.
 
-import arrow/array (arr-from-bools, arr-from-ints, arr-int, ArrowArray, Batch, field, Table, TInt)
-import arrow/buf (ArrowError)
+import arrow/array (arr-from-bools, arr-from-ints, arr-from-strings, arr-int, ArrowArray, Batch, field, Table, TInt, TUtf8)
+import arrow/buf (ArrowError, Unsupported)
 import compute/aggregate (count, max, min, sum, sum-checked, sum-float)
 import compute/boolean as boolean
 import compute/compare (gt, lt-eq, scalar-float, scalar-int)
 import compute/select (filter, slice, take)
-import compute/table (filter-batch, fold-batches, map-batches)
+import compute/table (filter-batch, fold-batches, map-batches, project)
 import data/bool (not)
 import data/core (Cons, Err, List, Nil, None, Ok, Option, Result, Some)
 import proofs/compute-twins (compute-twins-hold)
@@ -50,6 +50,26 @@ rows-above a low =
     kept <-? map-batches (\x -> above-in low x) t
     fold-batches (\n x -> Ok (wrapping-add-i64 n x.rows)) 0 kept
 
+-- | A text column stops `filter-batch`, which drops none, and `project` leaves it out.
+text-refused: ArrowArray -> Bool
+text-refused a =
+  let names = arr-from-strings [Some "a", None, Some "b", Some "c", Some "d"] in
+  let t = Table { schema = [field "name" True TUtf8, field "x" True (TInt 64 True)], metadata = Nil,
+          batches = [Batch { rows = a.len, columns = [names, a] }] } in
+  let keep = \b -> filter-batch b (arr-from-bools [Some True, Some False, Some True, Some False, None]) in
+  let whole = case map-batches keep t of
+        Err (Unsupported _) -> True
+        _ -> False in
+  whole && (case (do
+      ints <-? project [1] t
+      map-batches keep ints) of
+    Ok k -> (case k.batches of
+      Cons b Nil -> eq-i64 b.rows 2 && (case b.columns of
+        Cons x Nil -> holds-only x 0 [Some 5, Some (-7)]
+        _ -> False)
+      _ -> False)
+    Err _ -> False)
+
 above-in: I64 -> Batch -> Result ArrowError Batch
 above-in low b = case b.columns of
   Nil -> Ok b
@@ -87,6 +107,7 @@ main =
     else if not (case rows-above a 2 of
         Ok n -> eq-i64 n 4
         Err _ -> False) then 14
+    else if not (text-refused a) then 15
     else (case count a of
       Ok n -> if eq-i64 n 4 then 0 else 10
       Err _ -> 11)

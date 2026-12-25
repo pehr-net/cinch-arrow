@@ -7,21 +7,22 @@
 -- the comparisons, of each column with the one row of OTHER's column beside it, and `and`, `or`, `not`
 -- and the Kleene forms; `aggregate` prints a line for each column. `filter_table` reads every batch of
 -- DATA, uncut, and writes each with the rows whose first column is above the one row of OTHER's, and
--- prints the rows kept and the last column's count and float64 sum over them all. The files are read in place from a mapping or from bytes
+-- prints the rows kept and the last column's count and float64 sum over them all. `project` writes
+-- every batch of DATA, uncut, with the columns at the places OTHER's first column lists. The files are read in place from a mapping or from bytes
 -- in memory.
 --
 -- Exit status: 0 answered; 1 the verb refused, and why; 2 a file can't be read or written; 64 a bad
 -- command line.
 
-import arrow/array (ArrowArray, Batch, Field, field, int-width, NoDict, Table, TBool, TFloat)
-import arrow/buf (ArrowError, Buf, buf-of, i64-text, Malformed, OutOfRange, rd-u8, Truncated, Unsupported, WrongType)
+import arrow/array (arr-int, ArrowArray, Batch, Field, field, int-width, NoDict, Table, TBool, TFloat)
+import arrow/buf (ArrowError, Buf, buf-of, i64-text, Malformed, nat-of, OutOfRange, rd-u8, Truncated, Unsupported, WrongType)
 import arrow/ipc (ipc-read-buf, ipc-write)
 import arrow/mapped (map-file)
 import compute/aggregate (count, max, max-float, min, min-float, sum, sum-checked, sum-float)
 import compute/boolean as boolean
 import compute/compare as compare
 import compute/select (filter, slice, take)
-import compute/table (filter-batch, fold-batches, map-batches)
+import compute/table (filter-batch, fold-batches, map-batches, project)
 import data/bytes as bytes
 import data/core (Cons, Err, List, Nil, None, Ok, Option, Result, Some)
 import data/float (f64-bits)
@@ -236,6 +237,24 @@ above low b = case b.columns of
     mask <-? compare/gt a low
     filter-batch b mask
 
+-- | The columns of `t`, every batch, at the places the first of `others` lists.
+projected: String -> Table -> List ArrowArray -> [IO] Int
+projected out t others = case others of
+  Nil -> 64
+  Cons places _ -> case int-values places (nat-of places.len) (wrapping-sub-i64 places.len 1) Nil of
+    None -> 64
+    Some is -> case project is t of
+      Err e -> answer out t.schema (Err e)
+      Ok some -> write-out out some
+
+-- | The `k` integers up to slot `i`.
+int-values: ArrowArray -> Nat -> I64 -> List I64 -> Option (List I64)
+int-values a k i acc =
+  if k == 0 then Some acc
+    else case arr-int a i of
+      Ok (Some x) -> int-values a (k - 1) (wrapping-sub-i64 i 1) (Cons x acc)
+      _ -> None
+
 filter-table: String -> Table -> List ArrowArray -> [IO] Int
 filter-table out t others = case others of
   Nil -> 64
@@ -272,7 +291,8 @@ run mapped verb out data-cut other-cut = do
         case other of
           Err _ -> 2
           Ok o ->
-            if verb == "filter_table" then (case cut oc o of
+            if verb == "project" then projected out t (columns-of o)
+              else if verb == "filter_table" then (case cut oc o of
               Err e -> answer out t.schema (Err e)
               Ok os -> filter-table out t os)
               else answer out t.schema (case (cut data-cut t, cut oc o) of

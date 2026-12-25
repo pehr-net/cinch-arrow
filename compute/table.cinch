@@ -1,30 +1,51 @@
--- | The verbs over a table's batches: `filter-batch`, as arrow-rs's `filter_record_batch`; `map-batches`,
+-- | The verbs over a table's batches: `filter-batch`, as arrow-rs's `filter_record_batch`; `project`, a
+-- table of chosen columns, as arrow-rs's `RecordBatch::project`; `map-batches`,
 -- which makes a table of what a function answers for each batch; and `fold-batches`, which carries a
 -- state from one to the next, in the file's order. The first error ends either.
 
 #![deny(undeclared-diverges)]
 
 import arrow/array (ArrowArray, Batch, Table)
-import arrow/buf (ArrowError)
-import compute/select (filter)
-import data/core (Cons, Err, List, Nil, Ok, Result)
+import arrow/buf (ArrowError, nat-of, OutOfRange)
+import compute/select (filter-with, Mask, mask-of)
+import data/core (Cons, Err, List, Nil, None, Ok, Result, Some)
+import data/list (nth)
 
-export filter-batch, map-batches, fold-batches
+export filter-batch, project, map-batches, fold-batches
 
--- | The rows of `b` whose slot in `mask` is true, in every column.
+-- | The rows of `b` whose slot in `mask` is true, in every column. A column of a type `filter` does not
+-- take, text among them, is an error: `project` the others first.
 filter-batch: Batch -> ArrowArray -> Result ArrowError Batch
-filter-batch b mask = case filter mask mask of
-  Err e -> Err e
-  Ok kept -> case filter-all b.columns mask Nil of
-    Err e -> Err e
-    Ok xs -> Ok (Batch { rows = kept.len, columns = xs })
+filter-batch b mask = do
+  m <-? mask-of mask
+  xs <-? filter-all b.columns m Nil
+  Ok (Batch { rows = m.kept, columns = xs })
 
-filter-all: List ArrowArray -> ArrowArray -> List ArrowArray -> Result ArrowError (List ArrowArray)
+filter-all: List ArrowArray -> Mask -> List ArrowArray -> Result ArrowError (List ArrowArray)
 filter-all xs mask acc = case xs of
   Nil -> Ok (reverse acc)
-  Cons x rest -> case filter x mask of
+  Cons x rest -> case filter-with mask x of
     Err e -> Err e
     Ok y -> filter-all rest mask (Cons y acc)
+
+-- | `t` with only the columns at `places`, counted from 0, in the order given. The columns are
+-- shared, not copied; a place outside the schema is an error.
+project: List I64 -> Table -> Result ArrowError Table
+project places t = do
+  fields <-? at-places places t.schema Nil
+  bs <-? each (\b -> do
+    xs <-? at-places places b.columns Nil
+    Ok (Batch { rows = b.rows, columns = xs })) t.batches Nil
+  Ok (Table { schema = fields, metadata = t.metadata, batches = bs })
+
+at-places: forall a. List I64 -> List a -> List a -> Result ArrowError (List a)
+at-places places xs acc = case places of
+  Nil -> Ok (reverse acc)
+  Cons i rest ->
+    if i < 0 then Err (OutOfRange i)
+      else (case nth (nat-of i) xs of
+        None -> Err (OutOfRange i)
+        Some x -> at-places rest xs (Cons x acc))
 
 -- | `t` with `f`'s answer in the place of each batch. `f` keeps the columns' types and their order,
 -- which nothing here checks.
