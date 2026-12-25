@@ -41,6 +41,7 @@ import argparse
 import datetime
 import gzip
 import json
+import os
 import shutil
 import subprocess
 import sys
@@ -185,9 +186,12 @@ def main():
         print(f"{words[0]:12} kernel words  {words[1]}".rstrip())
     print(f"\n{counts['pass']} passed, {counts['not covered']} not covered, {counts['FAIL']} failed")
     if args.result:
+        # the code the cases ran on; left out where the step was not given it
+        commit = os.environ.get("PORT_COMMIT")
         args.result.write_text(json.dumps({
             "suite": "arrow-testing's gold integration files", "passed": counts["pass"], "total": sum(counts.values()),
-            "date": datetime.date.today().isoformat(), "sections": sections}, indent=1) + "\n")
+            "date": datetime.date.today().isoformat(), **({"port_commit": commit} if commit else {}),
+            "sections": sections}, indent=1) + "\n")
     sys.exit(1 if counts["FAIL"] or (words and words[0] == "FAIL") else 0)
 
 

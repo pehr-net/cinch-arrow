@@ -1,18 +1,20 @@
--- | `read-file PATH`: map an Arrow IPC file, plain or compressed, and read it, for
+-- | `read-file PATH [MAX-OUT]`: map an Arrow IPC file, plain or compressed, and read it, its
+-- compressed buffers held to MAX-OUT decoded bytes (`default-max-out` when absent), for
 -- conformance/malformed.py. Prints `read, N rows` after summing every column, which loads
 -- from the mapping, or `refused` and why.
 --
 -- Exit status: 0 read; 1 refused; 10 the file could not be mapped; 64 a bad command line.
 
 import arrow/array (column-sum, Table, table-rows)
-import arrow/buf (ArrowError, i64-text, Malformed, Truncated, Unsupported)
-import arrow/compress (ipc-read-buf-compressed)
+import arrow/buf (ArrowError, Buf, buf-of, i64-text, Malformed, rd-u8, TooLarge, Truncated, Unsupported)
+import arrow/compress (default-max-out, ipc-read-buf-compressed-within)
 import arrow/mapped (map-file)
 import data/bytes as bytes
-import data/core (Cons, Err, Nil, Ok)
+import data/core (Cons, Err, List, Nil, None, Ok, Option, Some)
 import data/list as list
-import data/machine (wrapping-add-i64)
+import data/machine (u8-to-i64, wrapping-add-i64, wrapping-mul-i64, wrapping-sub-i64)
 import data/path as path
+import data/result as result
 import data/string as string
 import effect/process as process
 
@@ -21,6 +23,7 @@ why e = case e of
   Malformed s -> s
   Unsupported s -> string/concat "unsupported: " s
   Truncated n -> string/concat "truncated at " (i64-text n)
+  TooLarge n -> string/concat "decodes to more than " (i64-text n)
   _ -> "another error"
 
 say: String -> [IO] Unit
@@ -29,16 +32,37 @@ say s = ioWrite (string/to-bytes (string/concat s "\n"))
 sums: Table -> Nat -> I64 -> I64
 sums t k acc = if k == 0 then acc else sums t (k - 1) (wrapping-add-i64 acc (column-sum t (k - 1)))
 
+-- | The number `bs` spells from byte `i`, k digits of it.
+digits: Buf -> Nat -> I64 -> I64 -> Option I64
+digits bs k i acc =
+  if k == 0 then Some acc
+    else case rd-u8 bs i of
+      Err _ -> None
+      Ok c -> let d = wrapping-sub-i64 (u8-to-i64 c) 48 in
+        if d < 0 || 9 < d then None
+          else digits bs (k - 1) (wrapping-add-i64 i 1) (wrapping-add-i64 (wrapping-mul-i64 acc 10) d)
+
+-- | The file at `name` and the limit its last argument gives.
+asked: List String -> Option (String, I64)
+asked words = case words of
+  Cons name Nil -> Some (name, default-max-out)
+  Cons name (Cons n Nil) ->
+    let bs = string/to-bytes n in
+    case digits (buf-of bs) (bytes/len bs) 0 0 of
+      Some limit -> Some (name, limit)
+      None -> None
+  _ -> None
+
 main: [IO] Int
 main = do
   words <- process/args
-  case words of
-    Ok (Cons name Nil) -> do
+  case result/either (\_ -> None) asked words of
+    Some (name, limit) -> do
       mapped <- map-file (path/from-string name)
       case mapped of
         Err _ -> 10
         Ok b -> do
-          got <- ipc-read-buf-compressed b
+          got <- ipc-read-buf-compressed-within limit b
           case got of
             Err e -> do
               _ <- say (string/concat "refused: " (why e))

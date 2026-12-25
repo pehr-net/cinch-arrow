@@ -10,7 +10,7 @@ Sources, read 2026-12-19. Standard-library names are written as at the pin `0789
 upstream's qualified library names (`bytes/load-le32-at`, once `bytes-load-le32-at`); the
 `stdlib/...:LINE` references are to the library as read then, at `e5cec2255`:
 
-- arrow-rs 60.2.0 (commit 5d46410e4) at `~/src/github.com/arrow-rs`: arrow-buffer,
+- arrow-rs 60.2.0 (commit 5d46410e4): arrow-buffer,
   arrow-data, arrow-array, arrow-ipc, arrow-arith, arrow-select, arrow-cast, arrow-string,
   arrow-ord. Parquet, flight, pyarrow and object_store are out of scope.
 - Cinch at commit `19f6497a8f86`, the commit this repository pins, on the VM. Paths below

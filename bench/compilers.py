@@ -52,7 +52,7 @@ _spec.loader.exec_module(rb)
 
 ROUNDS = 21
 # Most CPUs, on average, that work other than this run may keep busy, before it and during it
-# (portbench's reviewed method: a run is timed only on a quiet chatg).
+# (portbench's reviewed method: a run is timed only on a quiet VM).
 QUIET_CPUS = 1.0
 # Largest share of CPU time the hypervisor may steal, likewise.
 QUIET_STEAL = 0.01

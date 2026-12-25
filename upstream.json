@@ -24,10 +24,11 @@
    "commit": "5d46410e46b2f5c09fc5dbdef856efcc28541c85",
    "licence": "Apache-2.0",
    "licence_file": "LICENSE.txt",
-   "roles": ["reference"],
+   "roles": ["ported-from", "reference"],
    "stable": "^(\\d+)\\.(\\d+)\\.(\\d+)$",
-   "note": "Followed for an interface and read for technique, not ported: the integration driver keeps its command line, and the docs cite its code by line at this commit.",
+   "note": "arrow/ipc.cinch's metadata writer is derived from convert.rs and writer.rs. The rest is reference: the integration driver keeps its command line, and the docs cite its code by line at this commit.",
    "modules": {
+    "arrow/ipc.cinch": ["arrow-ipc/src/convert.rs", "arrow-ipc/src/writer.rs"],
     "json-integration-test.cinch": ["arrow-integration-testing/src/bin/arrow-json-integration-test.rs"],
     "docs/performance-path.md": ["arrow-ipc/src/reader.rs", "arrow-buffer/src/alloc/mod.rs"],
     "docs/stdlib-for-arrow.md": ["arrow-ipc/src/reader.rs", "arrow-ipc/src/writer.rs"]

@@ -33,7 +33,7 @@
 -- index, or a buffer too short for the slot, so a bad array never reads out of
 -- bounds.
 
-import arrow/buf (ArrowError, BadUtf8, BoolSlots, Buf, buf-bytes, buf-of, buf-slice, buf-sum-ints, count-i64, FloatSlots, half-to-f64, i64-text, IntSlots, Malformed, nat-of, pair-one, pair-two, rd-i32, rd-i64, rd-u16, rd-u32, rd-u64, rd-u8, sign-extend, StrSlots, sum-int-view, Unsupported, with-bool-slots, with-float-slots, with-int-slots, with-str-slots)
+import arrow/buf (append, filter-list, map-list, ArrowError, BadUtf8, BoolSlots, Buf, buf-bytes, buf-of, buf-slice, buf-sum-ints, count-i64, FloatSlots, half-to-f64, i64-text, IntSlots, Malformed, nat-of, pair-one, pair-two, rd-i32, rd-i64, rd-u16, rd-u32, rd-u64, rd-u8, sign-extend, StrSlots, sum-int-view, Unsupported, with-bool-slots, with-float-slots, with-int-slots, with-str-slots)
 import data/bytes as bytes
 import data/bytes/build as build
 import data/bytes-builder (BytesBuilder, len)
@@ -50,13 +50,13 @@ import data/string as string
 export TimeUnit (..), IntervalUnit (..), UnionMode (..), Meta (..), DictEncoding (..)
 export ArrowType (..), Field (..), Fields (..), ArrowArray (..), Arrays (..), DictRef (..), Part (..)
 export Batch (..), Table (..)
-export field, fields-list, fields-of, arrays-list, arrays-of, arr-children, child-fields, append
+export field, fields-list, fields-of, arrays-list, arrays-of, arr-children, child-fields
 export layout, layout-type, has-validity, offset-width, fixed-bytes, is-view, int-width, part-buf, array-buffers
 export arr-valid, arr-int, arr-float, arr-bool, arr-fixed, arr-utf8, arr-utf8-raw, arr-binary
 export arr-offset, arr-range, slot-range, arr-union, arr-run, arr-dict-slot, union-position
 export f64-to-half
 export arr-from-ints, arr-from-bools, arr-from-strings, arr-build, bitmap
-export table-column, table-rows, column-sum, column-sum-slots, column-sum-reader, with-int-array
+export table-column, table-rows, array-sum, column-sum, column-sum-slots, column-sum-reader, with-int-array
 export with-float-array, with-bool-array, with-str-array
 export max-depth, too-deep
 export Dicts (..), dict-fields, plain-field, with-dict, with-children, attach, attach-all, add-dict, each-slot, id-lookup
@@ -167,32 +167,29 @@ field: String -> Bool -> ArrowType -> Field
 field name nullable t = Field { name = name, nullable = nullable, atype = t, dict = None, metadata = Nil }
 
 fields-list: Fields -> List Field
-fields-list fs = case fs of
-  FieldsEnd -> Nil
-  FieldsCons f rest -> Cons f (fields-list rest)
+fields-list fs = reverse (fields-back fs Nil)
+
+fields-back: Fields -> List Field -> List Field
+fields-back fs acc = case fs of
+  FieldsEnd -> acc
+  FieldsCons f rest -> fields-back rest (Cons f acc)
 
 fields-of: List Field -> Fields
-fields-of fs = case fs of
-  Nil -> FieldsEnd
-  Cons f rest -> FieldsCons f (fields-of rest)
+fields-of fs = list/foldl (\acc f -> FieldsCons f acc) FieldsEnd (reverse fs)
 
 arr-children: ArrowArray -> List ArrowArray
 arr-children a = arrays-list a.children
 
 arrays-list: Arrays -> List ArrowArray
-arrays-list xs = case xs of
-  ArraysEnd -> Nil
-  ArraysCons a rest -> Cons a (arrays-list rest)
+arrays-list xs = reverse (arrays-back xs Nil)
+
+arrays-back: Arrays -> List ArrowArray -> List ArrowArray
+arrays-back xs acc = case xs of
+  ArraysEnd -> acc
+  ArraysCons a rest -> arrays-back rest (Cons a acc)
 
 arrays-of: List ArrowArray -> Arrays
-arrays-of xs = case xs of
-  Nil -> ArraysEnd
-  Cons a rest -> ArraysCons a (arrays-of rest)
-
-append: forall a. List a -> List a -> List a
-append xs ys = case xs of
-  Nil -> ys
-  Cons x rest -> Cons x (append rest ys)
+arrays-of xs = list/foldl (\acc a -> ArraysCons a acc) ArraysEnd (reverse xs)
 
 -- Layout --------------------------------------------------------------------
 
@@ -307,7 +304,7 @@ part-buf a p = case p of
 
 -- | The buffers IPC carries for this array, in the order the format lists them.
 array-buffers: ArrowArray -> List Buf
-array-buffers a = append (map (part-buf a) (layout a.kind)) a.variadic
+array-buffers a = append (map-list (part-buf a) (layout a.kind)) a.variadic
 
 -- Reading -------------------------------------------------------------------
 
@@ -623,36 +620,40 @@ plain-field f = Field { name = f.name, nullable = f.nullable, atype = f.atype, d
 -- field's after those within its values, so a dictionary comes after any it
 -- depends on.
 dict-fields: List Field -> List (I64, Field)
-dict-fields fs = case fs of
-  Nil -> Nil
-  Cons f rest -> append (field-dicts f) (dict-fields rest)
+dict-fields fs = reverse (list-dicts fs Nil)
+
+list-dicts: List Field -> List (I64, Field) -> List (I64, Field)
+list-dicts fs acc = case fs of
+  Nil -> acc
+  Cons f rest -> list-dicts rest (field-dicts f acc)
 
 -- The walk descends `Field`, `ArrowType` and `Fields` themselves, never a list
--- made from them, which is what the termination checker follows.
-field-dicts: Field -> List (I64, Field)
-field-dicts f =
-  let inner = type-dicts f.atype in
+-- made from them, which is what the termination checker follows. What it finds goes in front of
+-- `acc`, so it recurses as deep as a type's nesting and not once a column.
+field-dicts: Field -> List (I64, Field) -> List (I64, Field)
+field-dicts f acc =
+  let inner = type-dicts f.atype acc in
   case f.dict of
-    Some d -> append inner (Cons (d.dict-id, plain-field f) Nil)
+    Some d -> Cons (d.dict-id, plain-field f) inner
     None -> inner
 
-type-dicts: ArrowType -> List (I64, Field)
-type-dicts t = case t of
-  TList g -> field-dicts g
-  TLargeList g -> field-dicts g
-  TListView g -> field-dicts g
-  TLargeListView g -> field-dicts g
-  TFixedList g _ -> field-dicts g
-  TMap g _ -> field-dicts g
-  TStruct fs -> fields-dicts fs
-  TUnion _ _ fs -> fields-dicts fs
-  TRunEnd r v -> append (field-dicts r) (field-dicts v)
-  _ -> Nil
+type-dicts: ArrowType -> List (I64, Field) -> List (I64, Field)
+type-dicts t acc = case t of
+  TList g -> field-dicts g acc
+  TLargeList g -> field-dicts g acc
+  TListView g -> field-dicts g acc
+  TLargeListView g -> field-dicts g acc
+  TFixedList g _ -> field-dicts g acc
+  TMap g _ -> field-dicts g acc
+  TStruct fs -> fields-dicts fs acc
+  TUnion _ _ fs -> fields-dicts fs acc
+  TRunEnd r v -> field-dicts v (field-dicts r acc)
+  _ -> acc
 
-fields-dicts: Fields -> List (I64, Field)
-fields-dicts fs = case fs of
-  FieldsEnd -> Nil
-  FieldsCons f rest -> append (field-dicts f) (fields-dicts rest)
+fields-dicts: Fields -> List (I64, Field) -> List (I64, Field)
+fields-dicts fs acc = case fs of
+  FieldsEnd -> acc
+  FieldsCons f rest -> fields-dicts rest (field-dicts f acc)
 
 -- | Each dictionary read so far: its id and its chunks in order.
 data Dicts = { known: List (I64, List ArrowArray) }
@@ -680,7 +681,7 @@ attach ds f a = case f.dict of
   Some d -> case id-lookup d.dict-id ds.known of
     None -> Err (Malformed (string/concat "no dictionary with id " (i64-text d.dict-id)))
     Some chunks -> do
-      ok <-? check-indices a (foldr (\c n -> wrapping-add-i64 c.len n) 0 chunks)
+      ok <-? check-indices a (list/foldl (\n c -> wrapping-add-i64 c.len n) 0 chunks)
       Ok (with-dict a (DictChunks (arrays-of chunks)))
   None -> case child-fields f.atype of
     Nil -> Ok a
@@ -708,7 +709,7 @@ add-dict ds did delta a = case (id-lookup did ds.known, delta) of
   (None, False) -> Ok (Dicts { known = append ds.known [(did, [a])] })
   (None, True) -> Err (Malformed "delta for a dictionary not yet read")
   (Some _, False) -> Err (Unsupported "dictionary replacement in a file")
-  (Some _, True) -> Ok (Dicts { known = map (\kv -> if eq-i64 (pair-one kv) did then (did, append (pair-two kv) [a]) else kv) ds.known })
+  (Some _, True) -> Ok (Dicts { known = map-list (\kv -> if eq-i64 (pair-one kv) did then (did, append (pair-two kv) [a]) else kv) ds.known })
 
 -- | `f i` for each slot i of [0, n), stopping at the first error.
 each-slot: I64 -> (I64 -> Result ArrowError Unit) -> Result ArrowError Unit
@@ -751,7 +752,7 @@ arr-build: ArrowType -> I64 -> Option (List Bool) -> Bytes -> Bytes -> Bytes -> 
 arr-build kind len valid offsets values sizes variadic kids dict =
   let nulls = case (kind, valid) of
         (TNull, _) -> len
-        (_, Some vs) -> count-i64 (filter not vs)
+        (_, Some vs) -> count-i64 (filter-list not vs)
         (_, None) -> 0
   in
   let vbuf = case valid of
@@ -760,10 +761,10 @@ arr-build kind len valid offsets values sizes variadic kids dict =
   in
   ArrowArray { kind = kind, len = len, nulls = nulls, validity = vbuf,
           offsets = buf-of offsets, values = buf-of values, sizes = buf-of sizes,
-          variadic = map buf-of variadic, children = arrays-of kids, dict = dict }
+          variadic = map-list buf-of variadic, children = arrays-of kids, dict = dict }
 
 slots-valid: forall x. List (Option x) -> Option (List Bool)
-slots-valid xs = Some (map is-some xs)
+slots-valid xs = Some (map-list is-some xs)
 
 push-ints: List (Option I64) -> BytesBuilder %1 -> BytesBuilder
 push-ints xs bb = case xs of
@@ -778,7 +779,7 @@ arr-from-ints xs =
 
 arr-from-bools: List (Option Bool) -> ArrowArray
 arr-from-bools xs =
-  arr-build TBool (count-i64 xs) (slots-valid xs) (bytes/new 0) (bitmap (map (option/from False) xs)) (bytes/new 0) Nil Nil NoDict
+  arr-build TBool (count-i64 xs) (slots-valid xs) (bytes/new 0) (bitmap (map-list (option/from False) xs)) (bytes/new 0) Nil Nil NoDict
 
 push-offsets: List Bytes -> I64 -> BytesBuilder %1 -> BytesBuilder
 push-offsets raws at bb = case raws of
@@ -789,7 +790,7 @@ push-offsets raws at bb = case raws of
 
 arr-from-strings: List (Option String) -> ArrowArray
 arr-from-strings xs =
-  let raws = map (\x -> string/to-bytes (option/from "" x)) xs in
+  let raws = map-list (\x -> string/to-bytes (option/from "" x)) xs in
   let n = count-i64 xs in
   let first = bytes-builder/push-u32-le (bytes-builder/with-capacity (wrapping-mul-i64 4 (wrapping-add-i64 n 1))) 0 in
   arr-build TUtf8 n (slots-valid xs) (bytes-builder/finish (push-offsets raws 0 first)) (build/concat raws) (bytes/new 0) Nil Nil NoDict
@@ -802,7 +803,7 @@ table-column t batch col = case nth batch t.batches of
   Some b -> nth col b.columns
 
 table-rows: Table -> I64
-table-rows t = foldr (\b acc -> wrapping-add-i64 b.rows acc) 0 t.batches
+table-rows t = list/foldl (\acc b -> wrapping-add-i64 b.rows acc) 0 t.batches
 
 -- | Add slots i, i+1, ... (k of them) to `acc`, counting a null as zero.
 sum-ints: ArrowArray -> Nat -> I64 -> I64 -> I64
@@ -875,4 +876,4 @@ column-sum-reader t col = sum-batches (\a -> with-int-array a (\r -> case r of
 
 sum-batches: (ArrowArray -> I64) -> Table -> Nat -> I64
 sum-batches f t col =
-  foldr (\b acc -> wrapping-add-i64 acc (option/from 0 (option/map f (nth col b.columns)))) 0 t.batches
+  list/foldl (\acc b -> wrapping-add-i64 acc (option/from 0 (option/map f (nth col b.columns)))) 0 t.batches

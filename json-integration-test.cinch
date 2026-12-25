@@ -17,7 +17,7 @@
 -- slot-by-slot reference. It also requires every top-level array's view (integer,
 -- float, boolean or string) to read each slot as the checked accessors do. The driver links the codecs'
 -- shared library, which it finds at run time through LD_LIBRARY_PATH
--- (the `gold` step, steps/gold.sh). The runner
+-- (the `conformance` step, steps/conformance.sh). The runner
 -- crosses implementations with these two modes: one writes a file from JSON,
 -- another validates it against the same JSON. Its gold files, written by
 -- Arrow's own releases, are checked with VALIDATE alone.
@@ -28,7 +28,7 @@
 -- skips such cases by name); 64 a bad command line.
 
 import arrow/array (arr-binary, arr-bool, arr-float, arr-int, ArrowArray, Batch, column-sum, column-sum-reader, column-sum-slots, Table, with-bool-array, with-float-array, with-int-array, with-str-array)
-import arrow/buf (ArrowError, BadMagic, BadUtf8, bool-slot-of, BoolSlots, Buf, buf-len, count-i64, float-slot-of, FloatSlots, i64-text, int-slot-of, IntSlots, Malformed, nat-of, OsError, rd-u8, str-byte-of, str-slot-of, StrSlots, Truncated, Unsupported)
+import arrow/buf (ArrowError, BadMagic, BadUtf8, bool-slot-of, BoolSlots, Buf, buf-len, count-i64, float-slot-of, FloatSlots, i64-text, int-slot-of, IntSlots, Malformed, nat-of, OsError, rd-u8, str-byte-of, str-slot-of, StrSlots, TooLarge, Truncated, Unsupported)
 import arrow/compress (ipc-read-buf-compressed)
 import arrow/integration (json-table, table-diff)
 import arrow/ipc (ipc-write)
@@ -83,6 +83,7 @@ error-text e = case e of
   Unsupported what -> string/concat "unsupported: " what
   Malformed what -> string/concat "malformed: " what
   OsError call errno -> string/concat call (string/concat " failed, errno " (i64-text errno))
+  TooLarge limit -> string/concat (string/concat "decodes to more than " (i64-text limit)) " bytes"
 
 -- | Report `e` and choose its exit status.
 fail-with: ArrowError -> [IO] Int

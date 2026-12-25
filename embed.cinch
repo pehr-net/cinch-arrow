@@ -1,0 +1,45 @@
+-- | The module the `embed` step times: `sum` over a mapped file, read in place, called from
+-- Rust and Python by cinch-bindings' bench/embed.py. steps/embed.sh builds it under the name
+-- cinch-arrow.cinch, the package its callers import. The packages users install are
+-- cinch-arrow.cinch's own, whose calls take bytes, and so a copy of them.
+--
+--   cmp_cinch_arrow_sum(path, path_len) -> int64
+--
+-- is the contract `competitors/src/lib.rs` states for its arrow-rs and pyarrow twins: the sum of
+-- every integer column of the Arrow IPC file at `path`, null slots counting as zero, in wrapping
+-- 64-bit arithmetic; on any failure the most negative int64.
+
+import arrow/array (column-sum, Table)
+import arrow/ipc (ipc-read-buf)
+import arrow/mapped (map-file)
+import data/core (Err, None, Ok, Some)
+import data/list as list
+import data/machine (wrapping-add-i64, wrapping-sub-i64)
+import data/path as path
+import data/string as string
+import route/lent (lent-bytes)
+
+failed: I64
+failed = wrapping-sub-i64 (wrapping-sub-i64 0 9223372036854775807) 1
+
+-- | The sum of columns 0 .. k-1.
+sum-columns: Table -> Nat -> I64 -> I64
+sum-columns t k acc =
+  if k == 0 then acc
+    else sum-columns t (k - 1) (wrapping-add-i64 acc (column-sum t (k - 1)))
+
+sum-file: String -> [IO] I64
+sum-file name = do
+  mapped <- map-file (path/from-string name)
+  case mapped of
+    Err _ -> failed
+    Ok file -> case ipc-read-buf file of
+      Err _ -> failed
+      Ok t -> sum-columns t (list/length-nat t.schema) 0
+
+sum: RawPtr U8 -> I64 -> [IO] I64
+sum path len = case string/from-bytes (lent-bytes path len) of
+  None -> failed
+  Some name -> sum-file name
+
+foreign export ccall "cmp_cinch_arrow_sum" sum: RawPtr U8 -> I64 -> [IO] I64

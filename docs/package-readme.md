@@ -1,51 +1,71 @@
 # cinch-arrow
 
-Apache Arrow IPC files read in place, from a library written in
+Checks Apache Arrow IPC data that came from somewhere else, from a library written in
 [Cinch](https://github.com/iand675/cinch) and called from Python or Rust as an ordinary
-package. The package carries the compiled library; nothing else is needed to call it, neither
-the Cinch compiler nor an Arrow library.
+package. The package carries the compiled library, so calling it needs no Cinch compiler and
+no Arrow library.
 
-It exists to judge Cinch as a systems language on a real format. Its one export today is a
-workload: the sum of every integer column of an Arrow IPC file.
+Use it beside pyarrow or arrow-rs: check the bytes here, then read them there.
 
 ## Python
-
-```bash
-pip install cinch-arrow
-```
 
 ```python
 import cinch_arrow
 
-total = cinch_arrow.sum("table.arrow")   # a str, bytes or path
+if cinch_arrow.check(data) == 0:          # bytes of an Arrow stream; a file works too
+    table = pyarrow.ipc.open_stream(data).read_all()
+
+fixed = cinch_arrow.to_ipc_file(data)     # the same table as a little-endian file, bytes
+total = cinch_arrow.sum(data)             # every integer column added up
 ```
 
 ## Rust
 
-```toml
-[dependencies]
-cinch-arrow = "0.1"
-```
-
 ```rust
-let total: i64 = cinch_arrow::sum("table.arrow");
+if cinch_arrow::check(&data) == 0 { /* read it with arrow-rs */ }
+let fixed: Vec<u8> = cinch_arrow::to_ipc_file(&data)?;
+let total: i64 = cinch_arrow::sum(&data);
 ```
 
-## What `sum` does
+## The calls
 
-It maps the Arrow IPC file at the path, reads its table in place and returns the sum of
-every integer column, null slots counting as zero, in wrapping 64-bit arithmetic. On any
-failure it returns the most negative 64-bit integer. The call runs on the caller's thread
-and may be made from several threads at once.
+Each takes bytes, opens no file and keeps nothing between calls.
 
-## Platforms
+- **`check`** gives 0 when the bytes are an Arrow file or stream that reads, and one of the
+  codes below when they are not. It checks that every buffer is as long as its column needs,
+  and that every offset, view, union slot, run end and dictionary index points at something
+  there.
+- **`to_ipc_file`** reads a file or a stream, of either byte order and from metadata version 4
+  on, and gives the same table as a little-endian file of version 5. Input it refuses raises
+  `cinch_arrow.CinchError` in Python and gives `Err` in Rust, each with the same `code`.
+- **`sum`** adds up every integer column, nulls as zero, in wrapping 64-bit arithmetic. On any
+  failure it gives the most negative 64-bit integer, which a sum can also be: call `check` first
+  to tell them apart.
 
-Linux on x86-64, glibc. The library is built for that target alone.
+## Codes
+
+| code | why the input was refused |
+| --- | --- |
+| 1 | it ends early, or a place it states lies outside it |
+| 2 | it opens as an Arrow file and does not end as one |
+| 3 | it is malformed: what it states does not hold together |
+| 4 | it uses something this library does not read, a compressed body among them |
+
+## Limits
+
+- Text is not checked to be UTF-8, and a column's stated count of nulls is not compared with
+  its validity bits.
+- Compressed files and streams are refused, with code 4.
+- Each call copies its input once from Rust, and once or twice from Python: twice when it is
+  given anything but `bytes`. `to_ipc_file` holds the input and its output together.
+  A file whose buffers overlap, or whose footer lists a message twice, is refused with code 3,
+  so a small file cannot ask for a large copy.
+- When memory runs out the process ends: there is no exception and no `Err`. The library's own
+  heap stops at 8 GiB unless the environment says otherwise. Check the size you can afford.
+- The built library is for Linux on x86-64, glibc.
 
 ## Licence
 
-cinch-arrow is Apache-2.0. The compiled library also carries Cinch's runtime and standard
-library (Apache-2.0 WITH LLVM-exception) and Rust's standard library (MIT, among the licences
-it offers); THIRD-PARTY-NOTICES.md in the package names each and its terms. Not affiliated
-with or endorsed by the Apache Software Foundation, the Apache Arrow project or the Cinch
-project. Apache Arrow and Arrow are trademarks of the Apache Software Foundation.
+cinch-arrow is Apache-2.0. Not affiliated with or endorsed by the Apache Software Foundation,
+the Apache Arrow project or the Cinch project. Apache Arrow and Arrow are trademarks of the
+Apache Software Foundation.

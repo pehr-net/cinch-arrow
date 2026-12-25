@@ -1,5 +1,5 @@
 # arrow-testing's gold files through the integration driver (conformance/run-gold.py), the driver
-# built by Stage 3 at --opt 2 and linked with the codecs (port.json, step "gold"). Arguments go to
+# built by Stage 3 at --opt 2 and linked with the codecs (port.json, step "conformance"). Arguments go to
 # run-gold.py, with `--arrow-rs` building conformance/arrow-rs's checker and handing it the path.
 set -eo pipefail
 . steps/env.sh

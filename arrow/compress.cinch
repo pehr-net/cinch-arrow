@@ -25,9 +25,12 @@
 -- The Rust side reads the stored bytes and writes the decoded ones into a
 -- buffer this module allocates at the stated length; it fails, and nothing is
 -- read from that buffer, when the data decodes to any other length.
+--
+-- A small file can state a great deal of decoded data, so one file's decoded buffers are held
+-- to a total: `max-out`, or `default-max-out` when the caller names none.
 
 import arrow/array (Table)
-import arrow/buf (ArrowError, Buf, buf-len, buf-of, buf-pinned, buf-slice, Malformed, nat-of, rd-i64, Unsupported)
+import arrow/buf (ArrowError, Buf, buf-len, buf-of, buf-pinned, buf-slice, Malformed, nat-of, rd-i64, TooLarge, Unsupported)
 import arrow/ipc (Body, Codec, DictBody, ipc-assemble, ipc-scan-any, Plain, Scan, Zstd)
 import data/bool as bool
 import data/bytes (bytes-data)
@@ -39,7 +42,7 @@ import data/nat as nat
 import data/result as result
 import data/string as string
 
-export decode-scan, ipc-read-compressed, ipc-read-buf-compressed
+export decode-scan, default-max-out, ipc-read-compressed, ipc-read-buf-compressed, ipc-read-buf-compressed-within
 
 -- | cinch_arrow_decompress(codec, src, src_len, dst, dst_len): decode
 -- `src_len` bytes at `src` into exactly `dst_len` bytes at `dst`. Codec 0 is an
@@ -83,77 +86,95 @@ expansion codec = case codec of
   Zstd -> 65536
   _ -> 256
 
--- | One buffer as stored, decoded: empty stays empty; otherwise its 8-byte
--- length, then its data.
-decode-buf: Codec -> Buf -> [IO] Result ArrowError Buf
-decode-buf codec b =
-  if eq-i64 (buf-len b) 0 then Ok b
+-- | The most bytes the buffers of one file may decode to when the caller names no limit: 1 GiB.
+default-max-out: I64
+default-max-out = 1073741824
+
+-- | One buffer as stored, decoded, and what is left of `left`, the bytes the file may still
+-- decode to: empty stays empty; otherwise its 8-byte length, then its data. `limit` is where
+-- `left` began, for the error. The length is read once and held to `left` before it is allocated.
+decode-buf: Codec -> I64 -> Buf -> I64 -> [IO] Result ArrowError (Buf, I64)
+decode-buf codec limit b left =
+  if eq-i64 (buf-len b) 0 then Ok (b, left)
     else case rd-i64 b 0 of
       Err e -> Err e
       Ok n -> case buf-slice b 8 (wrapping-sub-i64 (buf-len b) 8) of
         Err e -> Err e
         Ok rest ->
-          if eq-i64 n stored-as-is then Ok rest
+          if eq-i64 n stored-as-is then Ok (rest, left)
             else if n < 0 then Err (Malformed "negative uncompressed buffer length")
             else if wrapping-mul-i64 (expansion codec) (buf-len rest) < n then Err (Malformed "uncompressed buffer length past what its codec can reach")
-            else decompress codec rest n
+            else if left < n then Err (TooLarge limit)
+            else do
+              got <- decompress codec rest n
+              case got of
+                Err e -> Err e
+                Ok d -> Ok (d, wrapping-sub-i64 left n)
 
-decode-bufs: Codec -> List Buf -> List Buf -> [IO] Result ArrowError (List Buf)
-decode-bufs codec bufs acc = case bufs of
-  Nil -> Ok (reverse acc)
+decode-bufs: Codec -> I64 -> List Buf -> I64 -> List Buf -> [IO] Result ArrowError (List Buf, I64)
+decode-bufs codec limit bufs left acc = case bufs of
+  Nil -> Ok (reverse acc, left)
   Cons b rest -> do
-    got <- decode-buf codec b
+    got <- decode-buf codec limit b left
     case got of
       Err e -> Err e
-      Ok d -> decode-bufs codec rest (Cons d acc)
+      Ok (d, l) -> decode-bufs codec limit rest l (Cons d acc)
 
--- | A body with its buffers decoded, now stored plain.
-decode-body: Body -> [IO] Result ArrowError Body
-decode-body b = case b.bcodec of
-  Plain -> Ok b
+-- | A body with its buffers decoded, now stored plain, and what is left.
+decode-body: I64 -> Body -> I64 -> [IO] Result ArrowError (Body, I64)
+decode-body limit b left = case b.bcodec of
+  Plain -> Ok (b, left)
   _ -> do
-    got <- decode-bufs b.bcodec b.bbufs Nil
+    got <- decode-bufs b.bcodec limit b.bbufs left Nil
     case got of
       Err e -> Err e
-      Ok bufs -> Ok (Body { bversion = b.bversion, btable = b.btable, bcodec = Plain, bbufs = bufs })
+      Ok (bufs, l) -> Ok (Body { bversion = b.bversion, btable = b.btable, bcodec = Plain, bbufs = bufs }, l)
 
-decode-bodies: List Body -> List Body -> [IO] Result ArrowError (List Body)
-decode-bodies bodies acc = case bodies of
+decode-bodies: I64 -> List Body -> I64 -> List Body -> [IO] Result ArrowError (List Body)
+decode-bodies limit bodies left acc = case bodies of
   Nil -> Ok (reverse acc)
   Cons b rest -> do
-    got <- decode-body b
+    got <- decode-body limit b left
     case got of
       Err e -> Err e
-      Ok d -> decode-bodies rest (Cons d acc)
+      Ok (d, l) -> decode-bodies limit rest l (Cons d acc)
 
-decode-dicts: List DictBody -> List DictBody -> [IO] Result ArrowError (List DictBody)
-decode-dicts dicts acc = case dicts of
-  Nil -> Ok (reverse acc)
+decode-dicts: I64 -> List DictBody -> I64 -> List DictBody -> [IO] Result ArrowError (List DictBody, I64)
+decode-dicts limit dicts left acc = case dicts of
+  Nil -> Ok (reverse acc, left)
   Cons d rest -> do
-    got <- decode-body d.dbody
+    got <- decode-body limit d.dbody left
     case got of
       Err e -> Err e
-      Ok body -> decode-dicts rest (Cons (DictBody { dkey = d.dkey, ddelta = d.ddelta, dbody = body }) acc)
+      Ok (body, l) -> decode-dicts limit rest l (Cons (DictBody { dkey = d.dkey, ddelta = d.ddelta, dbody = body }) acc)
 
--- | Every body of the scan stored plain, ready for `ipc-assemble`.
-decode-scan: Scan -> [IO] Result ArrowError Scan
-decode-scan s = do
-  dicts <- decode-dicts s.sdicts Nil
-  batches <- decode-bodies s.sbatches Nil
-  case (dicts, batches) of
-    (Ok ds, Ok bs) -> Ok (Scan { sfields = s.sfields, smeta = s.smeta, sbig = s.sbig, sdicts = ds, sbatches = bs })
-    (Err e, _) -> Err e
-    (_, Err e) -> Err e
+-- | Every body of the scan stored plain, ready for `ipc-assemble`, or `TooLarge` before the first
+-- buffer that would take the file's decoded bytes past `max-out`. A negative `max-out` allows none.
+decode-scan: I64 -> Scan -> [IO] Result ArrowError Scan
+decode-scan max-out s = do
+  dicts <- decode-dicts max-out s.sdicts max-out Nil
+  case dicts of
+    Err e -> Err e
+    Ok (ds, left) -> do
+      batches <- decode-bodies max-out s.sbatches left Nil
+      case batches of
+        Err e -> Err e
+        Ok bs -> Ok (Scan { sfields = s.sfields, smeta = s.smeta, sbig = s.sbig, sdicts = ds, sbatches = bs })
 
--- | Read a file or a stream held in any `Buf`, compressed or not.
-ipc-read-buf-compressed: Buf -> [IO] Result ArrowError Table
-ipc-read-buf-compressed file = case ipc-scan-any file of
+-- | Read a file or a stream held in any `Buf`, compressed or not, whose compressed buffers
+-- decode to at most `max-out` bytes together.
+ipc-read-buf-compressed-within: I64 -> Buf -> [IO] Result ArrowError Table
+ipc-read-buf-compressed-within max-out file = case ipc-scan-any file of
   Err e -> Err e
   Ok s -> do
-    decoded <- decode-scan s
+    decoded <- decode-scan max-out s
     case decoded of
       Err e -> Err e
       Ok plain -> ipc-assemble plain
+
+-- | `ipc-read-buf-compressed-within` at `default-max-out`.
+ipc-read-buf-compressed: Buf -> [IO] Result ArrowError Table
+ipc-read-buf-compressed file = ipc-read-buf-compressed-within default-max-out file
 
 -- | Read a file held in memory, compressed or not.
 ipc-read-compressed: Bytes -> [IO] Result ArrowError Table
