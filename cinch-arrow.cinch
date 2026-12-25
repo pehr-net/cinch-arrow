@@ -1,10 +1,12 @@
 -- | cinch-arrow called from Rust and Python (cinch-ports' docs/callable.md): what a program
 -- wants of it beside its own Arrow library, through cinch-bindings' rust and python routes.
--- Each export is a thin wrapper over arrow/ipc, and opens no file: the caller lends the bytes,
--- which are copied once. embed.cinch maps a file instead.
+-- Each export is a thin wrapper over arrow/validate, whose reader checks every value, since the
+-- caller's bytes can come from anywhere. None opens a file: the caller lends the bytes, which are
+-- copied once. embed.cinch maps a file instead.
 --
 -- - `check`: whether bytes from elsewhere are an Arrow file or stream whose every offset,
---   index and length lies inside it, before a reader that trusts them opens it.
+--   index and length lies inside it and whose every value its type allows, its counts of nulls
+--   true, before a reader that trusts them opens it.
 -- - `to-ipc-file`: a file or a stream, of either byte order, as the little-endian file every
 --   Arrow library reads.
 -- - `sum`: every integer column added up, nulls as zero.
@@ -16,7 +18,7 @@
 --
 -- - 1 the bytes end early, or a place they state lies outside them;
 -- - 2 they open as an Arrow file and do not end as one;
--- - 3 malformed: what they state does not hold together;
+-- - 3 malformed: what they state does not hold together, or a value is one its type does not allow;
 -- - 4 something this library does not read, a compressed body among them, since the codecs
 --   are a library of their own (codecs/) that the packages do not carry;
 -- - 5 any other error, which reading bytes held in memory does not give.
@@ -28,8 +30,9 @@
 -- The Rust and Python bindings never pass one, for empty input either.
 
 import arrow/array (array-sum, sum-columns)
-import arrow/buf (ArrowError, BadMagic, Malformed, Truncated, Unsupported)
-import arrow/ipc (ipc-read, ipc-write)
+import arrow/buf (ArrowError, BadMagic, BadUtf8, buf-of, Malformed, Truncated, Unsupported)
+import arrow/ipc (ipc-write)
+import arrow/validate (ipc-read-valid)
 import data/core (Err, Ok)
 import data/machine (wrapping-sub-i64)
 import route/lent (lent-at, lent-bytes, lent-out)
@@ -40,18 +43,19 @@ code e = case e of
   Truncated _ -> 1
   BadMagic -> 2
   Malformed _ -> 3
+  BadUtf8 -> 3
   Unsupported _ -> 4
   _ -> 5
 
--- | 0 when the `len` bytes at `input` are an Arrow file or stream that reads, else the code.
+-- | 0 when the `len` bytes at `input` are an Arrow file or stream whose every value holds, else the code.
 check: RawPtr U8 -> I64 -> I64
-check input len = case ipc-read (lent-bytes input len) of
+check input len = case ipc-read-valid (buf-of (lent-bytes input len)) of
   Ok _ -> 0
   Err e -> code e
 
 -- | The table in the `len` bytes at `input`, a file or a stream, as a little-endian file.
 to-ipc-file: RawPtr U8 -> I64 -> RawPtr U8 -> I64 -> [IO] I64
-to-ipc-file input len out cap = case ipc-read (lent-bytes input len) of
+to-ipc-file input len out cap = case ipc-read-valid (buf-of (lent-bytes input len)) of
   Ok t -> lent-out (ipc-write t) (lent-at out) cap
   Err e -> wrapping-sub-i64 0 (code e)
 
@@ -63,7 +67,7 @@ failed = wrapping-sub-i64 (wrapping-sub-i64 0 9223372036854775807) 1
 -- in wrapping 64-bit arithmetic, nulls as zero. Its failure is a number a sum can also be, so a
 -- caller who must tell them apart calls `check` first.
 sum: RawPtr U8 -> I64 -> I64
-sum input len = case ipc-read (lent-bytes input len) of
+sum input len = case ipc-read-valid (buf-of (lent-bytes input len)) of
   Err _ -> failed
   Ok t -> case sum-columns array-sum t of
     Err _ -> failed

@@ -31,10 +31,12 @@ let total: i64 = cinch_arrow::sum(&data);
 
 Each takes bytes, opens no file and keeps nothing between calls.
 
-- **`check`** gives 0 when the bytes are an Arrow file or stream that reads, and one of the
-  codes below when they are not. It checks that every buffer is as long as its column needs,
-  and that every offset, view, union slot, run end and dictionary index points at something
-  there.
+- **`check`** gives 0 when the bytes are an Arrow file or stream whose every value holds, and one
+  of the codes below when they are not. It checks that every buffer is as long as its column needs,
+  that every offset, view, union slot, run end and dictionary index points at something there, and
+  the rules of Arrow C++'s full validation: each column's stated count of nulls is the true one,
+  text is UTF-8, no map key is null, and dates, times and decimals are in range. It reads every
+  value, so it takes time in proportion to the file. The other two calls check the same first.
 - **`to_ipc_file`** reads a file or a stream, of either byte order and from metadata version 4
   on, and gives the same table as a little-endian file of version 5. Input it refuses raises
   `cinch_arrow.CinchError` in Python and gives `Err` in Rust, each with the same `code`.
@@ -48,13 +50,12 @@ Each takes bytes, opens no file and keeps nothing between calls.
 | --- | --- |
 | 1 | it ends early, or a place it states lies outside it |
 | 2 | it opens as an Arrow file and does not end as one |
-| 3 | it is malformed: what it states does not hold together |
+| 3 | it is malformed: what it states does not hold together, or a value breaks its type's rules |
 | 4 | it uses something this library does not read, a compressed body among them |
 
 ## Limits
 
-- Text is not checked to be UTF-8, and a column's stated count of nulls is not compared with
-  its validity bits.
+- A field declared without nulls that holds one is not refused.
 - Compressed files and streams are refused, with code 4.
 - Each call copies its input once from Rust, and once or twice from Python: twice when it is
   given anything but `bytes`. `to_ipc_file` holds the input and its output together.
