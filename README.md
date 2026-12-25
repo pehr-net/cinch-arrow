@@ -641,7 +641,7 @@ Cinch generally, and every port adds to them. The items this port met and cites:
 | `arrow/array.cinch` | Types, each type's buffer layout, arrays, value accessors, dictionaries, builders, a column sum through `buf-sum-ints`, a kernel in `arrow/buf` that checks each buffer once and reads validity a byte at a time |
 | `arrow/endian.cinch` | `to-little`: an array read from a big-endian file rewritten little-endian, buffer by buffer according to its role |
 | `arrow/ipc.cinch` | `ipc-read-buf: Buf -> Result ArrowError Table` (`ipc-scan-any`, a file's `ipc-scan` or a stream's `ipc-scan-stream`, then `ipc-assemble`), `ipc-read` for `Bytes`, and `ipc-write: Table -> Bytes` |
-| `arrow/compress.cinch` | `ipc-read-buf-compressed`: a scan's LZ4 and Zstandard buffers decoded through the codecs library, the one module with foreign code |
+| `arrow/compress.cinch` | `ipc-read-buf-compressed`: a scan's LZ4 and Zstandard buffers decoded through the codecs library, the one module with foreign code. One file may decode to 1 GiB (`default-max-out`); past that it is refused with `TooLarge` before the memory is taken. `ipc-read-buf-compressed-within` takes a limit of the caller's |
 | `codecs/` | The codecs library, Rust: one C-ABI function, `cinch_arrow_decompress`, over lz4_flex and ruzstd |
 | `arrow/integration.cinch` | Arrow's JSON integration format read into a `Table`, and `table-diff`, the comparison Arrow's validators make |
 | `malformed.cinch` | Malformed files, each refused when read for its own reason, one of them mapped |

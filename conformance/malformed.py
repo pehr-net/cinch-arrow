@@ -9,7 +9,8 @@ wraps to the true size. Every reader runs in a process of its own, held to 4 GiB
 
 Prints a line a file: what each reader did. `read` and `refused` are answers; `killed` is a
 signal, a panic or an abort. Exit 1 when cinch-arrow reads a changed file or is killed, or does
-not read an unchanged one. The other two readers are reported, not judged.
+not read an unchanged one. Compressed files are then read at limits on what they decode to: at
+their true total, one byte under it, and, for a small file of 1.25 GiB, at the default. The other two readers are reported, not judged.
 """
 import io
 import resource
@@ -109,14 +110,45 @@ def changed():
             yield f'{codec} buffer stated as {v} bytes', put(packed, here[0], '<q', v), False
 
 
+def table(codec, columns):
+    """A file of one batch of `columns`, named by their place."""
+    import pyarrow as pa  # noqa: PLC0415 - only the writer needs it
+
+    out = io.BytesIO()
+    batch = pa.record_batch(columns, names=[f'c{i}' for i in range(len(columns))])
+    with pa.ipc.new_file(out, batch.schema, options=pa.ipc.IpcWriteOptions(compression=codec)) as w:
+        w.write_batch(batch)
+    return out.getvalue()
+
+
+def totals():
+    """(name, file, limit or None, what read-file must print first)."""
+    import pyarrow as pa  # noqa: PLC0415
+
+    ints = pa.array([7] * ROWS, pa.int64())
+    words = pa.DictionaryArray.from_arrays(pa.array([0, 1] * ROWS, pa.int32())[:ROWS],
+                                           pa.array(['a' * 4096, 'b' * 4096], pa.binary(4096)))
+    zeros = pa.Array.from_buffers(pa.int64(), 1 << 23, [None, pa.py_buffer(bytes(64 << 20))])
+    for codec in ('lz4', 'zstd'):
+        # three columns of 8 bytes a row; then a dictionary of two values and 4-byte indices
+        for what, columns, total in (('three columns', [ints] * 3, 24 * ROWS),
+                                     ('a dictionary', [words], 8192 + 4 * ROWS)):
+            file = table(codec, columns)
+            yield f'{codec} {what} at its total', file, total, 'read'
+            yield f'{codec} {what} one byte under', file, total - 1, f'refused: decodes to more than {total - 1}'
+            yield f'{codec} {what} at 0', file, 0, 'refused: decodes to more than 0'
+        yield f'{codec} 1.25 GiB of zeros', table(codec, [zeros] * 20), None, f'refused: decodes to more than {1 << 30}'
+    yield 'plain at 0', written(), 0, 'read'
+
+
 def limited():
     resource.setrlimit(resource.RLIMIT_AS, (4 << 30, 4 << 30))
     resource.setrlimit(resource.RLIMIT_CORE, (0, 0))
 
 
-def judged(argv, path):
+def judged(argv, *args):
     try:
-        ran = subprocess.run([*argv, path], capture_output=True, text=True, errors='replace', timeout=60,
+        ran = subprocess.run([*argv, *args], capture_output=True, text=True, errors='replace', timeout=60,
                              check=False, preexec_fn=limited)
     except subprocess.TimeoutExpired:
         return 'killed', 'no answer in 60 s'
@@ -143,7 +175,13 @@ def main():
             print(f'{"ok   " if ok else "WRONG"} {name}{differ}')
             for who, (how, said) in got.items():
                 print(f'        {who:8} {how:7} {said}')
-    print(f'{len(files)} files, {wrong} wrong')
+        for name, data, limit, want in totals():
+            path.write_bytes(data)
+            how, said = judged([ours], str(path), *([] if limit is None else [str(limit)]))
+            ok = said.startswith(want) and how == want.split(':')[0]
+            wrong += not ok
+            print(f'{"ok   " if ok else "WRONG"} {name}, a file of {len(data):,} bytes: {how} {said}')
+    print(f'{len(files)} files and the limits, {wrong} wrong')
     return 1 if wrong else 0
 
 
