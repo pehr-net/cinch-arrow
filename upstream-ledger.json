@@ -1,0 +1,64 @@
+{
+ "upstreams": {
+  "arrow-format": {
+   "since": "90e35ebf8f39f2919a806b393216ba4dc8e1ca5d",
+   "pin_checked": "90e35ebf8f39f2919a806b393216ba4dc8e1ca5d",
+   "commits": [],
+   "at_pin": [
+    {
+     "id": "write-stream",
+     "what": "Writing the IPC stream format; the port writes files and reads both",
+     "paths": ["docs/source/format/IPC.rst"],
+     "ours": ["arrow/ipc.cinch: ipc-write"],
+     "class": "feature",
+     "disposition": "pending",
+     "why": "waits for a caller that needs a stream written",
+     "recorded": "2026-12-24"
+    },
+    {
+     "id": "write-compressed",
+     "what": "Writing record batch bodies compressed with LZ4 or Zstandard; the port reads both and writes plain",
+     "paths": ["docs/source/format/IPC.rst", "format/Message.fbs"],
+     "ours": ["arrow/ipc.cinch: ipc-write", "arrow/compress.cinch"],
+     "class": "feature",
+     "disposition": "pending",
+     "why": "waits for a caller that needs smaller files, and for a compressor: the codecs library only decodes",
+     "recorded": "2026-12-24"
+    },
+    {
+     "id": "dictionary-replacement",
+     "what": "A stream may replace a dictionary after a record batch; the port refuses such a stream",
+     "paths": ["docs/source/format/IPC.rst"],
+     "ours": ["arrow/ipc.cinch: ipc-scan-stream"],
+     "class": "feature",
+     "disposition": "pending",
+     "why": "waits for batches that keep the dictionary they were read with; no gold stream replaces one",
+     "recorded": "2026-12-24"
+    },
+    {
+     "id": "write-big-endian",
+     "what": "Writing big-endian buffers; the port reads them and writes little-endian",
+     "paths": ["format/Schema.fbs"],
+     "ours": ["arrow/ipc.cinch: ipc-write"],
+     "class": "feature",
+     "disposition": "not-applicable",
+     "why": "the format lets a writer use its own byte order, and the port runs only on little-endian machines",
+     "recorded": "2026-12-24",
+     "decided": "2026-12-24"
+    }
+   ]
+  },
+  "arrow-rs": {
+   "since": "5d46410e46b2f5c09fc5dbdef856efcc28541c85",
+   "pin_checked": "5d46410e46b2f5c09fc5dbdef856efcc28541c85",
+   "commits": [],
+   "at_pin": []
+  },
+  "arrow-testing": {
+   "since": "5a26d35785ff8761e56d79eebff971f6f737e18c",
+   "pin_checked": "5a26d35785ff8761e56d79eebff971f6f737e18c",
+   "commits": [],
+   "at_pin": []
+  }
+ }
+}

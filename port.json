@@ -177,6 +177,11 @@
    "sandbox": "build",
    "script": "steps/test.sh"
   },
+  "stage3": {
+   "help": "the suite built by Stage 3 and run: the round trip, then the malformed files; argument: the optimisation level (2)",
+   "sandbox": "build",
+   "script": "steps/stage3.sh"
+  },
   "malformed": {
    "help": "malformed.cinch built by Stage 3: malformed files, each refused for its reason, one through a mapping (writes nothing back)",
    "sandbox": "build",
@@ -192,10 +197,17 @@
    "sandbox": "build",
    "script": "steps/malformed-compare.sh"
   },
-  "gold": {
+  "conformance": {
    "help": "arrow-testing's gold files through the integration driver built by Stage 3; arguments: run-gold.py's (--arrow-rs, --writer PATH, --show)",
    "sandbox": "build",
-   "script": "steps/gold.sh"
+   "script": "steps/conformance.sh",
+   "bring_back": [
+    {
+     "from": "result.json",
+     "to": "conformance/result.json",
+     "as": "file"
+    }
+   ]
   },
   "callgrind": {
    "help": "instructions per slot of the column sum, int64 and each narrow width, under callgrind, each less a scan of the same file (reads)",

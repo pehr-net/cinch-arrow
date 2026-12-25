@@ -12,30 +12,15 @@ code disagrees with it, the bug is ours, and an unclear point in the specificati
 question for the Arrow project, not ours to settle in code. Cinch is its authors'; the
 patches in the Cinch Patch Series are offered to them, theirs to take, change or refuse.
 
-**Status: written from Cinch's documentation and standard library source, then compiled and
-run on the VM [Where Cinch runs](#where-cinch-runs) describes, with Cinch at commit
-`e5cec2255531` (2026-12-22) and Rust 1.100.1.** Both programs typecheck, the round trip in `main.cinch`
-runs clean, mapped reads included, and the driver validates all 91 gold files and their 91
-streams, built at the default level and at `--opt-level 2`. At Cinch `dd48b4847`,
-on Stage 3 with no patches and built with cinch-flatbuffers' main branch at `e0f5814`, the
-round trip, the malformed files and the 91 gold files pass, and every claim of
-[proofs/result.json](proofs/result.json) was checked. The cinch-flatbuffers release pinned
-here needs two patches ([Where Cinch runs](#where-cinch-runs)). Every recursion is proved
-to terminate but one, a sum loop marked `#[diverges]` that only the timing programs call, to
-price the counter a termination proof needs. Getting there
-took a list of fixes the documentation did not prepare us for; the friction log
-gives each, with the change to Cinch or its docs that would have saved it.
+**Status: conformant.** At Cinch `dd48b4847` (2026-12-24), on Stage 3 with no patches and built with
+cinch-flatbuffers' main branch at `e0f5814`, the round trip, the malformed files and all 91 of
+Arrow's gold files pass, and every claim of [proofs/result.json](proofs/result.json) was
+checked. The cinch-flatbuffers release pinned here needs two patches ([Working
+here](#working-here)). Every recursion is proved to terminate but one, a sum loop marked
+`#[diverges]` that only the timing programs call, to price the counter a termination proof
+needs. How the library is made, and why, is [docs/design.md](docs/design.md).
 
-## Part of the Cinch projects
-
-cinch-arrow is one of the Cinch Ports, one of our three Cinch projects. Each project has a page
-on the fork's [`pehr/projects` branch](https://github.com/pehr-net/cinch/tree/pehr/projects), its public face; the maintainers' README holds the
-table of all three. This repository holds the port alone: its build and test steps are its own (`port.json`,
-`steps/`), run by a porting driver, `run.py`, through the maintainers' tooling; the driver and routes that let Rust and Python call it are
-cinch-bindings, and the compiler patches its findings led to are the
-Cinch Patch Series.
-
-## What it covers
+## What works
 
 | Area | Covered | Refused or absent |
 | --- | --- | --- |
@@ -46,251 +31,27 @@ Cinch Patch Series.
 
 Anything refused comes back as `Err (Unsupported ...)`, never as wrong data.
 
-## Files
+## What is proved, and what is tested
 
-| File | What it holds |
-| --- | --- |
-| `arrow/buf.cinch` | Error type and `Buf`: bounds-checked, read-only byte ranges over `Bytes` or mapped memory |
-| `arrow/view.cinch` | `View`, a slice of mapped memory: an abstract type only this module can make or cut, and its bounded loads |
-| `arrow/metadata.cinch` | Arrow's FlatBuffers tables (Schema.fbs, Message.fbs, File.fbs) as cinch-flatbuffers schema values; `footer-open` and `message-open` verify a private copy of a footer or message before anything reads it |
-| `arrow/mapped.cinch` | `map-file`: a file mapped read-only and private, through Linux syscalls, as a `Buf` that owns the mapping |
-| `arrow/array.cinch` | Types, each type's buffer layout, arrays, value accessors, dictionaries, builders, a column sum through `buf-sum-ints`, a kernel in `arrow/buf` that checks each buffer once and reads validity a byte at a time |
-| `arrow/endian.cinch` | `to-little`: an array read from a big-endian file rewritten little-endian, buffer by buffer according to its role |
-| `arrow/ipc.cinch` | `ipc-read-buf: Buf -> Result ArrowError Table` (`ipc-scan-any`, a file's `ipc-scan` or a stream's `ipc-scan-stream`, then `ipc-assemble`), `ipc-read` for `Bytes`, and `ipc-write: Table -> Bytes` |
-| `arrow/compress.cinch` | `ipc-read-buf-compressed`: a scan's LZ4 and Zstandard buffers decoded through the codecs library, the one module with foreign code |
-| `codecs/` | The codecs library, Rust: one C-ABI function, `cinch_arrow_decompress`, over lz4_flex and ruzstd |
-| `arrow/integration.cinch` | Arrow's JSON integration format read into a `Table`, and `table-diff`, the comparison Arrow's validators make |
-| `malformed.cinch` | Malformed files, each refused when read for its own reason, one of them mapped |
-| `read-file.cinch`, `conformance/malformed.py` | One file read by path, and such files given to cinch-arrow, arrow-rs and pyarrow side by side |
-| `main.cinch` | Round trip: write, read, write again, compare bytes and values; then save `roundtrip.arrow`, map it and check it in place |
-| `json-integration-test.cinch` | The driver Arrow's integration runner calls: `--mode=JSON_TO_ARROW` and `--mode=VALIDATE` |
-| `conformance/run-gold.py` | Runs the driver over every gold file and stream in an arrow-testing checkout and reports pass, not covered or fail |
-| `bench.cinch`, `bench/run-bench.py` | A timing probe over a mapped file, and the run that times it against pyarrow ([Speed](#speed)) |
-| `compare.cinch`, `competitors/`, `bench/compare.py` | A Cinch program timing cinch-arrow against arrow-rs and pyarrow, reached through the `crates` and `pypi` routes and through `competitors/`' hand-written C ABI ([Speed](#speed)) |
-| `cinch-arrow.cinch` | cinch-arrow as a library other languages call: `sum`, exported as `cmp_cinch_arrow_sum` |
-| `Cargo.toml` | cinch-arrow as a Rust crate, the `rust` route: configuration only, naming the driver's build script and crate root |
-| `package.toml`, `docs/package-readme.md` | cinch-arrow as a Cinch package (its version, licence and its one dependency, cinch-flatbuffers, pinned to a release's commit) and what PyPI and crates.io show for it; `cinch-project --make-pypi --make-cargo` reads both (cinch-bindings' project/README.md, "Publishing to PyPI and crates.io") |
+`run.py prove` has Stage 3 check six claims, and refuse at least one false version of each
+([proofs/result.json](proofs/result.json)). The exact wording, with what is left out, is in
+`port.json` under `proofs`; what the claims rest on is under `environment`.
 
-## Design choices
+| Claim | State | In short |
+| --- | --- | --- |
+| `parser/bounds` | Partly proved | Every byte the reader loads, from memory or a mapped file, is in bounds. Tested and reviewed: that a mapped slice's address is one the kernel gave |
+| `parser/no-fault` | Partly proved | No input makes the reader trap. It rests on the mapping as `parser/bounds` does: a file cut short while it is mapped still faults |
+| `kernel/bounds` | Partly proved | Every index and range taken from a file's data lies in the array it points into. Tested: the column kernels' and slot views' own loads, checked once per buffer, and a union's slots |
+| `effects/pure-core`, `effects/capability-only`, `effects/foreign-listed` | Checked from the types and the source | The reader and writer do no I/O and reach no C symbol; `arrow/mapped` and `arrow/compress`, which do, are outside the first two |
 
-- **Each type names its buffers once.** `layout` gives the buffers IPC carries for a
-  type, in order (validity, offsets, values, sizes), and the reader and writer place
-  buffers by that list rather than by a case per type. A view type's data buffers
-  follow its own, their number given per array by the batch's `variadicBufferCounts`.
-- **A dictionary-encoded array is its indices plus its dictionary.** The field's type
-  is the type of its values; its arrays have its index type's layout and carry the
-  dictionary as the chunks it arrived in, a first batch and then its deltas, so a delta
-  appends rather than copies. Dictionaries are read in footer order and a dictionary of
-  dictionaries takes the inner one as it stands when it is read. The writer writes each
-  dictionary once, inner ones first, as a first batch and deltas.
-- **One byte order in memory.** A big-endian file's arrays are rewritten little-endian
-  as they are read, by buffer role: offsets, sizes and fixed-width values reversed per
-  value (a decimal whole, an interval per field, a view's length, index and offset),
-  bitmaps, bytes and one-byte type ids kept. Everything past the reader sees one layout,
-  at the cost of copying those buffers, which is what Arrow C++ does when asked to swap
-  on read. The FlatBuffers metadata is little-endian in every file.
-- **Accessors follow the indirection.** `arr-union` gives a union slot's child and the
-  slot within it, `arr-run` a run-end-encoded slot's run (by binary search on the run
-  ends), `arr-dict-slot` a dictionary-encoded slot's entry, `arr-range` a list or list
-  view's run of child slots. Decimals and intervals are read as their bytes
-  (`arr-fixed`); dates, times, timestamps, durations and year-month intervals as
-  integers in their unit (`arr-int`); half floats as doubles, exactly.
-- **Nested arrays hold their children.** A list holds offsets and one child array, a
-  struct one child per field, a fixed-size list one child `size` times as long, and a
-  map is a list of key-value structs, as in Arrow's own layout. IPC flattens them depth
-  first, a field node and its buffers then its children's, and the reader rebuilds the
-  tree the same way. Child fields and arrays sit in spine types (`Fields`, `Arrays`)
-  rather than `List`, the form Cinch's checker accepts in every recursive data type;
-  the std lib's JSON and gob types are built the same way.
-- **The in-memory form is the IPC form.** An `Array` holds its validity bitmap, offsets
-  and values exactly as Arrow lays them out, so writing is serialising buffers, not
-  converting. An empty validity buffer means no nulls, as the format allows.
-- **Every read is checked.** Each byte the reader loads carries a proved bound, and a read
-  outside its buffer returns `Err` (`proofs` in `port.json` states what is proved and what
-  is trusted; the column kernels below load by address after one check). A length from the
-  file is multiplied exactly, so one whose size passes 2^63 is too long rather than small. A
-  reader also refuses any buffer too short for its array's length, offsets that fall
-  or overrun, a view outside its data buffer, a list view or union slot outside its
-  child, run ends that do not rise or do not cover the array, and a dictionary index
-  outside its dictionary, so a malformed file fails at read time rather than showing up
-  later as nulls. A batch's row count must be each of its columns' length, and a compressed
-  buffer's stated length at most what its codec can expand to. `malformed.cinch` holds a file
-  for each, and `conformance/malformed.py` changes one stated size at a time in others. Accessors test an index or range
-  again where they use it, since a mapped file can change after it was read.
-- **FlatBuffers through cinch-flatbuffers, verified before use.** IPC metadata is read
-  and written with [cinch-flatbuffers](https://github.com/pehr-net/cinch-flatbuffers),
-  a general FlatBuffers runtime and the one dependency, declared in `package.toml` under
-  `[dependencies]` at a release's commit, which the maintainers' tooling ships (its README, "Depending on
-  another port"). Arrow's tables are
-  schema values in `arrow/metadata`, so no code is generated from Arrow's `.fbs` files.
-  Every footer, schema and message header is verified against its schema before a field
-  is read, at the Rust verifier's limits, as arrow-rs does with its `VerifierOptions`; a
-  refusal is `Err (Malformed ...)` naming the piece and the verifier's reason. The builder
-  writes the layout the reference builders write (each field its own width, defaults left
-  out, identical vtables shared), adding fields in arrow-rs's order.
-- **Metadata is verified on a private copy.** Each footer and message header is copied
-  into a `Bytes` of its own, verified there and read from there. A mapped file can be
-  changed by whatever else holds it open, so bytes verified in place could differ by the
-  time they are read; a copy cannot. Metadata is a few hundred bytes a message, and the
-  bodies, which hold the data, stay views into the file.
-- **Written bytes changed once, when the metadata moved to cinch-flatbuffers.** Until
-  then the builder gave every field an 8-byte slot, wrote each vtable at full width and
-  shared none, a layout cinch-flatbuffers does not reproduce. Files now carry the layout
-  every reference builder writes; the data in them is the same. Files written before
-  still read: `run-gold.py --writer` has the earlier driver write each case and this one
-  read it back.
-- **Views, not copies.** A `Buf` is a slice of `Bytes` or of mapped memory, and slicing
-  shares storage, so each array's buffers point into the file. Only a `String` copies
-  (`arr-utf8`); `arr-utf8-raw` returns the bytes as a view.
-- **Mapped memory through three trusted loads.** Cinch's mmap call returns an address
-  that no `Bytes` can wrap, so `arrow/view` reads mapped memory with three `unsafe` inline
-  LLVM prims (a byte, a 32-bit and a 64-bit little-endian load). They check nothing;
-  the reader reaches them through `mapped-*`, which take the slice's bound as a
-  precondition, and the column kernels check the whole range first. The compiler records each as a
-  trust assumption in the build manifest, and `cinch verify-prims --audit-unsafe` audits
-  them. The standard library's own `raw-load-*` prims do the same loads but carry the
-  `[MVar]` effect, because they serve shared memory that changes; a private read-only
-  mapping does not change while it is mapped, so these are pure and the reader stays
-  free of effects.
-- **A mapped slice cannot be made up.** `arrow/view` exports the type `View` without its
-  constructor, so every slice's address and length come from what the kernel mapped or from
-  a cut proved inside another slice, and a read tests only its own position. The programs in
-  `proofs/hidden` try to forge one from outside: each is refused, and builds once the one rule it breaks is
-  lifted (`run.py hidden`).
-- **The mapping lives as long as its views.** A `View` holds the mapping in a
-  `Managed` handle (Cinch's reference-counted finalizer), and every slice, array and
-  table read from it shares the handle, as Arrow C++'s buffers hold their parent. The
-  last one dropped unmaps the file. A slice's address is used only inside
-  `with-managed`, which keeps the handle alive across each load.
-- **Foreign code stays in one module.** Reading is a pure scan, which slices each
-  message's buffers as stored, and a pure assembly, which builds the table from a scan
-  whose buffers are plain. `ipc-read-buf` is the two together and refuses a compressed
-  body. `arrow/compress` decodes a scan's buffers between them, so its `IO` effect,
-  and the need to link native code, reach only programs that import it, and
-  every check the reader makes runs on decoded data.
-- **Codecs in Rust, through the C ABI, without C.** The pinned standard library carries
-  pure-Cinch LZ4 frame and Zstandard (`text/lz4`, `text/zstd`), which the generated
-  library docs do not list; until both decode Arrow's compressed gold files, `codecs/` wraps
-  lz4_flex and ruzstd, both MIT and pure Rust (the usual `zstd` crate compiles the C
-  library), in one `extern "C"` function that decodes into a buffer Cinch allocates at
-  the length the buffer's prefix states, and fails on any other length. It is built
-  with `panic = "abort"`, since an unwind cannot cross into Cinch.
-- **The reclaimer issues its own syscall.** A `Managed` reclaimer has the empty effect
-  row, so it cannot call the standard library's `[IO]` `linux/munmap`. `arrow/mapped`
-  declares the munmap syscall as its own `unsafe` prim, as the standard library's
-  `linux-munmap` and the `terminal-ui` package do. Freeing a mapping nothing can reach
-  is invisible to the program, as freeing a heap block is.
+Beside the claims:
 
-### Views
-
-`with-int-array`, `with-float-array`, `with-bool-array` and `with-str-array` hand their
-continuation a view of one array's slots (`IntSlots s`, `FloatSlots s`, `BoolSlots s`,
-`StrSlots s`), each mapping entered once. What the checker proves about a view:
-
-- **It cannot leave the continuation.** `s` is the continuation's own region
-  (`forall s. Option (IntSlots s) -> r`), so returning a view, or anything holding one,
-  is refused ("the polymorphic type variable `s` would escape its `forall`"). Outside the
-  continuation its addresses may be unmapped.
-- **Every read is below the count it is given.** `int-slot-at`, `float-bits-at`,
-  `bool-slot-at`, `str-start-at` and the rest take the view's count as `n` and
-  `(0 <= i, i < n)` as preconditions, discharged by an `if` at the call; a read without one
-  is refused at compile time. Positions are `I64`, so the proof costs no `Nat` arithmetic.
-  That `n`, the kind and the width are the same view's as the address is by reading, not
-  proved: upstream Cinch does not take a precondition over the view itself. So these reads
-  stay in arrow/buf, with the loops that use them (`sum-int-view`). Other
-  modules read a view through checked readers, `int-slot-of`, `float-slot-of`,
-  `bool-slot-of`, `str-slot-of` and `str-byte-of`, each `None` out of range or null.
-- **A read at a chosen width is proved to be at the view's width.** `int-slot-kind-at`
-  takes `kd == kind`, `kind` being the view's, since a wider kind would read past the buffer the view
-  checked; a loop that carries the kind takes the same precondition, and the branch that
-  picks the literal discharges it. The int8 branch passing the int64 kind is refused.
-- **A string's bytes are proved inside the data, not inside the string.** Offsets are
-  the file's data, so `str-byte-at` takes `j < n`, `n` being the data's length: a malformed offset
-  reads the wrong bytes of the buffer, never outside it.
-
-What is trusted, and checked by review and by gold: each `with-*-slots` constructor in
-arrow/buf, which checks once that the buffers hold the slots the view claims, and each
-accessor's one-line body, a load the precondition keeps inside them. Each kind has its
-own view type, so a float cannot be read through an int8 view's narrower bounds. Gold's
-SUMS mode reads every top-level array of every gold file through its view and through
-the checked accessors and requires them to agree slot by slot; a view broken on purpose
-(a float width, a bitmap, a string end, an offset width) fails 3 to 11 files.
-
-## Where Cinch runs
-
-Cinch runs only on the two VMs that the maintainers' tooling builds, cincha and chatg, never on the
-workstation; the maintainers' README, "Where Cinch runs", gives the rules and the deploy.
-`port.json` names the files that go there, with cinch-bindings' `project/`, `routes/` and its
-embed and publish benches laid over them, and the steps, each a script in `steps/` that the
-porting driver, `run.py`, runs in a sandbox there:
-
-```bash
-run.py --list            # the steps
-run.py fetch             # arrow-testing at its pin and every lockfile's crates, once, for offline builds
-run.py codecs            # codecs/' tests and release build
-run.py check             # cinch check on every module, on the Rust seed: a second opinion
-run.py malformed         # malformed files, each refused for its reason
-run.py hidden            # programs that forge a slice of mapped memory, each refused
-run.py malformed-compare # those and more, beside arrow-rs and pyarrow
-run.py prove             # the claims in port.json: checks built, false programs refused
-run.py test              # the round trip
-run.py gold              # the gold files through the integration driver
-run.py gold -- --arrow-rs --writer PATH   # the same, judged by arrow-rs too,
-                         # and the files an earlier driver at PATH writes read back
-run.py bench             # the timing run against pyarrow (a timing step)
-run.py compare           # Speed: the record into bench/results/ (a timing step)
-run.py embed             # Rust and Python calling cinch-arrow (a timing step)
-run.py package           # the PyPI project and the crate, installed and called
-run.py --sh '"$CINCH" check arrow/ipc.cinch'   # any command, in the shipped tree
-```
-
-Every step but `check` builds with Stage 3, Cinch's own compiler. cinch-arrow's own modules
-build on it at Cinch `dd48b4847` with no patches. `check` asks the Rust seed for a second
-opinion; today it refuses `buf-slice`'s and `view-cut`'s proofs (friction item 119), which Stage 3 accepts.
-cinch-flatbuffers 0.1.1, the release pinned here, needs two of the series' patches:
-- 0013, so a wrapping step reads as exact in range: the bound of its `u32` load;
-- 0002, for its reader, whose proof names the builder's `abs-of`, a unit the library object
-  already provides.
-
-A timing step's record is directional (Preliminary) unless it runs inside a timing window,
-when it may be reviewed. The compiler table in "Speed" is made by the maintainers' tooling,
-which builds `bench.cinch` with each compiler and reads `bench/compilers.py`, as is the
-lockfile of `codecs/Cargo.toml` after it changes.
-
-- **cargo refuses here.** `.cargo/config.toml` points it at a package source that does not
-  exist, so `cargo build` in this repository stops before downloading anything; the VM is sent
-  the source without it. It works from inside the repository only: never run
-  `cargo --manifest-path` from another directory.
-- **A file reaches the VM only when `port.json` names it**, so a new file stays on the
-  workstation until it is listed there.
-
-
-## What compiling and running settled
-
-- **Foreign code can write a fresh `Bytes`.** The codecs decode into memory Cinch
-  allocated, and the decoded LZ4 and Zstandard buffers match the JSON, so the source and
-  destination both stay held across the call.
-- **Two Rust static libraries do not link together.** Cinch's runtime and the codecs both
-  define Rust's allocator symbols (`__rust_alloc` and three more), so the driver links the
-  codecs' shared library, `libcinch_arrow_codecs.so`, found at run time through
-  `LD_LIBRARY_PATH`.
-- **`Managed` works for a payload record.** `main.cinch` maps the file it wrote, reads a
-  table through the mapping, and compares it; it exits 0, so the mapping stays alive
-  while the views use it.
-- **Every recursion is proved to terminate.** Walks over the type tree recurse on the
-  `Fields` and `Arrays` spines, which the checker follows through record fields; walks
-  that must take a field's children from a helper (`child-fields`) carry a nesting
-  depth, `#[decreases(depth, fields)]`, and refuse past 64 levels, Arrow C++'s
-  `kMaxNestingDepth`. That limit is also what stops a malformed file whose type refers
-  to itself. Loops over a byte range count down a `Nat`. Friction item 12 (the series' friction.md) gives the
-  rules this took.
-- **Optimised builds give wrong answers for top-level heap constants.** At
-  `--opt-level` 1 or more, the second read of a top-level `String` or `Bytes` constant
-  sees a different value (seed friction item 18, friction-rust-seed.md). The library makes such values per use, by
-  a function of `Unit`, and passes the gold suite at levels 0 and 2.
-
-What holds for Cinch on the VMs in general, Node included, is in the maintainers' README,
-"Where Cinch runs".
+- **`run.py hidden`**: three programs that try to forge a slice of mapped memory from outside
+  `arrow/view`, each refused by the compiler, and each built once the one rule it breaks is
+  lifted. A test, not a proof.
+- **`run.py malformed`** and **`malformed-compare`**: malformed files, each refused for its
+  reason, and read beside arrow-rs and pyarrow.
+- What the checker holds about a column's views is in docs/design.md, "Views".
 
 ## Conformance
 
@@ -315,10 +76,10 @@ piece of metadata is compared byte for byte with ours (`conformance/arrow-rs`). 
 `--writer` another build of the driver writes each case as well and this one reads it.
 
 ```bash
-run.py gold
+run.py conformance
 ```
 
-That step builds the codecs and the driver on the VM, then run `run-gold.py` there
+That step builds the codecs and the driver on the VM, then runs `run-gold.py` there
 against arrow-testing at its pin. The VM has Ubuntu's `python3-pyarrow` (23.0.1, Arrow C++),
 so every case also has Arrow C++ read the file our writer made and the gold file, and
 requires the two tables to be equal. All 91 pass that too. pyarrow's `Table.equals`
@@ -778,7 +539,7 @@ How the kernels and views get their speed, from the earlier runs:
   the loop, the compiler makes one copy of the loop per width, and
   `int-slot-kind-at` requires the kind proved equal to the view's, which the branch
   supplies. Chosen per read it cost 1.2 ns. A width class instead is passed as a
-  dictionary at run time (seed friction item 40, friction-rust-seed.md). See "Views" under Design choices.
+  dictionary at run time (seed friction item 40, friction-rust-seed.md). See "Views" in docs/design.md.
 - **The pinned compiler links the standard library as an object LLVM cannot see into**,
   so every standard-library operation stays a call (seed friction item 20, friction-rust-seed.md); patch 0006 lowers
   it with the program at `--opt-level 2`. Stage 3 has the same gap one module at a time:
@@ -787,13 +548,107 @@ How the kernels and views get their speed, from the earlier runs:
 - **Memory is the mapping.** Cinch's peak resident set is 252 MiB, the file it touched;
   pyarrow's is 301 MiB, the file and its interpreter.
 
-## Friction log
+## Working here
 
-What made getting started with Cinch less predictable than its materials promised, each with
-the change to Cinch or its docs that would have saved it, is the Cinch Patch Series'
-friction.md: it is about Cinch generally, and every port adds to it. Items
-are cited by number from here and elsewhere.
+Cinch runs only on the two VMs that the maintainers' tooling builds, cincha and chatg, never on the
+workstation; the maintainers' README, "Where Cinch runs", gives the rules and the deploy.
+`port.json` names the files that go there, with cinch-bindings' `project/`, `routes/` and its
+embed and publish benches laid over them, and the steps, each a script in `steps/` that the
+porting driver, `run.py`, runs in a sandbox there:
 
+```bash
+run.py --list            # the steps
+run.py fetch             # arrow-testing at its pin and every lockfile's crates, once, for offline builds
+run.py codecs            # codecs/' tests and release build
+run.py check             # cinch check on every module, on the Rust seed: a second opinion
+run.py malformed         # malformed files, each refused for its reason
+run.py hidden            # programs that forge a slice of mapped memory, each refused
+run.py malformed-compare # those and more, beside arrow-rs and pyarrow
+run.py prove             # the claims in port.json: checks built, false programs refused
+run.py test              # the round trip
+run.py stage3            # the round trip and the malformed files, the whole suite
+run.py conformance       # the gold files through the integration driver
+run.py conformance -- --arrow-rs --writer PATH   # the same, judged by arrow-rs too,
+                         # and the files an earlier driver at PATH writes read back
+run.py bench             # the timing run against pyarrow (a timing step)
+run.py compare           # Speed: the record into bench/results/ (a timing step)
+run.py embed             # Rust and Python calling cinch-arrow (a timing step)
+run.py package           # the PyPI project and the crate, installed and called
+run.py --sh '"$CINCH" check arrow/ipc.cinch'   # any command, in the shipped tree
+```
+
+Every step but `check` builds with Stage 3, Cinch's own compiler. cinch-arrow's own modules
+build on it at Cinch `dd48b4847` with no patches. `check` asks the Rust seed for a second
+opinion; today it refuses `buf-slice`'s and `view-cut`'s proofs (friction item 119), which Stage 3 accepts.
+cinch-flatbuffers 0.1.1, the release pinned here, needs two of the series' patches:
+- 0013, so a wrapping step reads as exact in range: the bound of its `u32` load;
+- 0002, for its reader, whose proof names the builder's `abs-of`, a unit the library object
+  already provides.
+
+A timing step's record is directional (Preliminary) unless it runs inside a timing window,
+when it may be reviewed. The compiler table in "Speed" is made by the maintainers' tooling,
+which builds `bench.cinch` with each compiler and reads `bench/compilers.py`, as is the
+lockfile of `codecs/Cargo.toml` after it changes.
+
+- **cargo refuses here.** `.cargo/config.toml` points it at a package source that does not
+  exist, so `cargo build` in this repository stops before downloading anything; the VM is sent
+  the source without it. It works from inside the repository only: never run
+  `cargo --manifest-path` from another directory.
+- **A file reaches the VM only when `port.json` names it**, so a new file stays on the
+  workstation until it is listed there.
+
+cinch-arrow is one of the Cinch Ports, one of our three Cinch projects. Each project has a page
+on the fork's [`pehr/projects` branch](https://github.com/pehr-net/cinch/tree/pehr/projects), its public face; the maintainers' README holds the
+table of all three. This repository holds the port alone: its build and test steps are its own (`port.json`,
+`steps/`), run by a porting driver, `run.py`, through the maintainers' tooling; the driver and routes that let Rust and Python call it are
+cinch-bindings, and the compiler patches its findings led to are the
+Cinch Patch Series.
+
+What upstream has changed since the pins of `upstream.json` is kept in `upstream-ledger.json`, a
+line of decision for each commit; `watch.py`, the porting kit's, adds new ones.
+
+## Friction met
+
+What made getting started with Cinch less predictable than its materials promised is the Cinch
+Patch Series' friction.md, and friction-rust-seed.md for the Rust seed alone: both are about
+Cinch generally, and every port adds to them. The items this port met and cites:
+
+- 9: a precondition could not call a quantified function, nor a guard be read as one; closed for
+  Arrow, which now builds unpatched.
+- 12: which recursions the termination checker follows.
+- 21 and 22: a module could not see the library's scalar implementations, so each stayed a call.
+- 119: the seed refuses the guards of `buf-slice` and `view-cut`, which Stage 3 accepts.
+- Seed 18: top-level heap constants read wrongly in optimised builds; seed 20: the library is an
+  object LLVM cannot see into; seed 40: a width class is passed at run time.
+
+## Layout
+
+| File | What it holds |
+| --- | --- |
+| `arrow/buf.cinch` | Error type and `Buf`: bounds-checked, read-only byte ranges over `Bytes` or mapped memory |
+| `arrow/view.cinch` | `View`, a slice of mapped memory: an abstract type only this module can make or cut, and its bounded loads |
+| `arrow/metadata.cinch` | Arrow's FlatBuffers tables (Schema.fbs, Message.fbs, File.fbs) as cinch-flatbuffers schema values; `footer-open` and `message-open` verify a private copy of a footer or message before anything reads it |
+| `arrow/mapped.cinch` | `map-file`: a file mapped read-only and private, through Linux syscalls, as a `Buf` that owns the mapping |
+| `arrow/array.cinch` | Types, each type's buffer layout, arrays, value accessors, dictionaries, builders, a column sum through `buf-sum-ints`, a kernel in `arrow/buf` that checks each buffer once and reads validity a byte at a time |
+| `arrow/endian.cinch` | `to-little`: an array read from a big-endian file rewritten little-endian, buffer by buffer according to its role |
+| `arrow/ipc.cinch` | `ipc-read-buf: Buf -> Result ArrowError Table` (`ipc-scan-any`, a file's `ipc-scan` or a stream's `ipc-scan-stream`, then `ipc-assemble`), `ipc-read` for `Bytes`, and `ipc-write: Table -> Bytes` |
+| `arrow/compress.cinch` | `ipc-read-buf-compressed`: a scan's LZ4 and Zstandard buffers decoded through the codecs library, the one module with foreign code |
+| `codecs/` | The codecs library, Rust: one C-ABI function, `cinch_arrow_decompress`, over lz4_flex and ruzstd |
+| `arrow/integration.cinch` | Arrow's JSON integration format read into a `Table`, and `table-diff`, the comparison Arrow's validators make |
+| `malformed.cinch` | Malformed files, each refused when read for its own reason, one of them mapped |
+| `read-file.cinch`, `conformance/malformed.py` | One file read by path, and such files given to cinch-arrow, arrow-rs and pyarrow side by side |
+| `main.cinch` | Round trip: write, read, write again, compare bytes and values; then save `roundtrip.arrow`, map it and check it in place |
+| `json-integration-test.cinch` | The driver Arrow's integration runner calls: `--mode=JSON_TO_ARROW` and `--mode=VALIDATE` |
+| `conformance/run-gold.py` | Runs the driver over every gold file and stream in an arrow-testing checkout and reports pass, not covered or fail |
+| `bench.cinch`, `bench/run-bench.py` | A timing probe over a mapped file, and the run that times it against pyarrow ([Speed](#speed)) |
+| `compare.cinch`, `competitors/`, `bench/compare.py` | A Cinch program timing cinch-arrow against arrow-rs and pyarrow, reached through the `crates` and `pypi` routes and through `competitors/`' hand-written C ABI ([Speed](#speed)) |
+| `cinch-arrow.cinch` | cinch-arrow as a library other languages call: `sum`, exported as `cmp_cinch_arrow_sum` |
+| `Cargo.toml` | cinch-arrow as a Rust crate, the `rust` route: configuration only, naming the driver's build script and crate root |
+| `package.toml`, `docs/package-readme.md` | cinch-arrow as a Cinch package (its version, licence and its one dependency, cinch-flatbuffers, pinned to a release's commit) and what PyPI and crates.io show for it; `cinch-project --make-pypi --make-cargo` reads both (cinch-bindings' project/README.md, "Publishing to PyPI and crates.io") |
+| `steps/`, `port.json` | The port's steps, and what it ships, claims and rests on |
+| `proofs/` | The claims' checks, their false versions, the forgeries of `run.py hidden`, and the result |
+| `upstream.json`, `upstream-ledger.json` | The upstreams followed, at their pins, and what was decided about each later change |
+| `docs/` | [Design](docs/design.md), [speed](docs/performance-path.md), [Stage 3 against the seed](docs/stage3-evaluation.md), and [what Arrow asks of the standard library](docs/stdlib-for-arrow.md) |
 
 ## Licence
 
@@ -801,9 +656,3 @@ Copyright 2026 Pehr Anderson. Apache-2.0 ([LICENSE](LICENSE)), for the whole rep
 LLVM-exception since main `65ea4eeaa` (2026-12-21), which covers the compiler, its standard
 library and the `cinch-bootstrap` crate cinch-bindings' driver builds on; revisions before it
 carry no licence.
-
-## Where it lives
-
-`origin` is the maintainers' private copy, on their own
-Forgejo that is the backup. Nothing is public; a public copy waits on the copyright holder
-and a cut of this README for outside readers.

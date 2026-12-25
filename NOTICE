@@ -7,3 +7,11 @@ An independent implementation of the Apache Arrow columnar format and IPC format
 written in deference to their authors. Not affiliated with or endorsed by the Apache
 Software Foundation, the Apache Arrow project or the Cinch project. Apache Arrow and
 Arrow are trademarks of the Apache Software Foundation.
+
+Written from Apache Arrow's format specification (apache/arrow, Apache-2.0, copyright the
+Apache Software Foundation): arrow/metadata.cinch holds the tables of its format/*.fbs files
+as Cinch values. The integration driver keeps the command line of arrow-rs's
+(apache/arrow-rs, Apache-2.0), and the docs cite arrow-rs's code by line. Nothing is copied
+unchanged from either. Fetched when a step needs them and never copied here: arrow-testing's
+gold files (Apache-2.0), and the Rust crates each Cargo.lock names, lz4_flex and ruzstd (MIT)
+among them.
