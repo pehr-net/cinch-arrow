@@ -24,6 +24,8 @@ documents rather than either's structure. It takes three choices from them: Arro
 limit of 64 nested levels, and from arrow-rs's integration tests that a value under a null
 slot is not compared and that floats compare by their bits.
 
-Nothing is copied unchanged from either. Fetched when a step needs them and never copied
-here: the gold files of apache/arrow-testing (Apache-2.0), and the Rust crates each
-Cargo.lock names, lz4_flex and ruzstd (MIT) among them.
+Nothing is copied unchanged from either. conformance/routes holds
+six small gold files of apache/arrow-testing (Apache-2.0) and five made by changing or
+cutting one of them; its cases.json says which. Fetched when a step needs them and never
+copied here: the rest of those gold files, and the Rust crates each Cargo.lock names,
+lz4_flex and ruzstd (MIT) among them.

@@ -553,7 +553,7 @@ How the kernels and views get their speed, from the earlier runs:
 Cinch runs only on the two VMs that the maintainers' tooling builds, cincha and chatg, never on the
 workstation; the maintainers' README, "Where Cinch runs", gives the rules and the deploy.
 `port.json` names the files that go there, with cinch-bindings' `project/`, `routes/` and its
-embed and publish benches laid over them, and the steps, each a script in `steps/` that the
+embed bench laid over them, and the steps, each a script in `steps/` that the
 porting driver, `run.py`, runs in a sandbox there:
 
 ```bash
@@ -573,7 +573,8 @@ run.py conformance -- --arrow-rs --writer PATH   # the same, judged by arrow-rs 
 run.py bench             # the timing run against pyarrow (a timing step)
 run.py compare           # Speed: the record into bench/results/ (a timing step)
 run.py embed             # Rust and Python calling cinch-arrow (a timing step)
-run.py package           # the PyPI project and the crate, installed and called
+run.py package           # the wheel and the crate, into scratch/packages/; publishes nothing
+run.py exports           # both installed offline, and the route cases run from Rust and Python
 run.py --sh '"$CINCH" check arrow/ipc.cinch'   # any command, in the shipped tree
 ```
 
@@ -642,9 +643,10 @@ Cinch generally, and every port adds to them. The items this port met and cites:
 | `conformance/run-gold.py` | Runs the driver over every gold file and stream in an arrow-testing checkout and reports pass, not covered or fail |
 | `bench.cinch`, `bench/run-bench.py` | A timing probe over a mapped file, and the run that times it against pyarrow ([Speed](#speed)) |
 | `compare.cinch`, `competitors/`, `bench/compare.py` | A Cinch program timing cinch-arrow against arrow-rs and pyarrow, reached through the `crates` and `pypi` routes and through `competitors/`' hand-written C ABI ([Speed](#speed)) |
-| `cinch-arrow.cinch` | cinch-arrow as a library other languages call: `sum`, exported as `cmp_cinch_arrow_sum` |
-| `Cargo.toml` | cinch-arrow as a Rust crate, the `rust` route: configuration only, naming the driver's build script and crate root |
-| `package.toml`, `docs/package-readme.md` | cinch-arrow as a Cinch package (its version, licence and its one dependency, cinch-flatbuffers, pinned to a release's commit) and what PyPI and crates.io show for it; `cinch-project --make-pypi --make-cargo` reads both (cinch-bindings' project/README.md, "Publishing to PyPI and crates.io") |
+| `cinch-arrow.cinch` | cinch-arrow called from Rust and Python: `check`, `to_ipc_file` and `sum` ([docs/package-readme.md](docs/package-readme.md)) |
+| `conformance/routes/` | Calls to `cinch-arrow.cinch` with the answer each must give, for the `exports` step |
+| `Cargo.toml` | cinch-arrow as a Rust crate by path, for the `embed` step: configuration only, naming the driver's build script and crate root |
+| `package.toml`, `docs/package-readme.md` | cinch-arrow as a Cinch package (its version, licence and its one dependency, cinch-flatbuffers, pinned to a release's commit) and what PyPI and crates.io show for it; the `package` step reads both |
 | `steps/`, `port.json` | The port's steps, and what it ships, claims and rests on |
 | `proofs/` | The claims' checks, their false versions, the forgeries of `run.py hidden`, and the result |
 | `upstream.json`, `upstream-ledger.json` | The upstreams followed, at their pins, and what was decided about each later change |
