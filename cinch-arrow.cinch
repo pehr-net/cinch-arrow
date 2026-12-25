@@ -23,6 +23,9 @@
 --
 -- `check` returns 0 or the code. `to-ipc-file` writes its result into the buffer the caller
 -- lends (`out`, `cap`, route/lent) and returns its length, or the code negated.
+--
+-- A null pointer has no code: Cinch's runtime ends the process (exit 71) before an export runs.
+-- The Rust and Python bindings never pass one, for empty input either.
 
 import arrow/array (column-sum, Table)
 import arrow/buf (ArrowError, BadMagic, Malformed, Truncated, Unsupported)
