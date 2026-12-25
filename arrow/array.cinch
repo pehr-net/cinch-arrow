@@ -60,7 +60,7 @@ export arr-valid, arr-int, arr-float, arr-bool, arr-fixed, arr-utf8, arr-utf8-ra
 export arr-offset, arr-range, slot-range, arr-union, arr-run, arr-dict-slot, union-position
 export f64-to-half
 export arr-from-ints, arr-from-bools, arr-from-strings, arr-build, bitmap
-export table-column, table-rows, array-sum, sum-columns, column-sum, column-sum-slots, column-sum-reader, with-int-array
+export table-column, table-rows, array-sum, array-sum-slots, array-sum-reader, sum-columns, column-sum, column-sum-slots, column-sum-reader, with-int-array
 export with-float-array, with-bool-array, with-str-array
 export max-depth, too-deep
 export Dicts (..), dict-fields, plain-field, with-dict, with-children, attach, attach-all, add-dict, each-slot, id-lookup
@@ -850,23 +850,28 @@ array-sum a = case (int-width a.kind, a.dict) of
 column-sum: Table -> Nat -> Result ArrowError I64
 column-sum t col = sum-batches array-sum t col
 
--- | `column-sum` read slot by slot through `arr-int`: the reference the
+-- | `array-sum` read slot by slot through `arr-int`: the reference the
 -- kernel is checked against.
+array-sum-slots: ArrowArray -> Result ArrowError I64
+array-sum-slots a = if holds-ints a then sum-ints a (nat-of a.len) 0 0 else Err WrongType
+
 column-sum-slots: Table -> Nat -> Result ArrowError I64
-column-sum-slots t col = sum-batches (\a -> if holds-ints a then sum-ints a (nat-of a.len) 0 0 else Err WrongType) t col
+column-sum-slots t col = sum-batches array-sum-slots t col
 
--- | Every integer column of `t` summed by `f` (`column-sum` or its two twins) and added up;
+-- | Every integer column of `t` summed by `f` (`array-sum` or its two twins) and added up;
 -- columns of other types are passed over, and an error in any integer column is the answer.
-sum-columns: (Table -> Nat -> Result ArrowError I64) -> Table -> Result ArrowError I64
-sum-columns f t = sum-columns-below f t (list/length-nat t.schema) 0
+sum-columns: (ArrowArray -> Result ArrowError I64) -> Table -> Result ArrowError I64
+sum-columns f t = list/foldl (\acc b -> sum-arrays f b.columns acc) (Ok 0) t.batches
 
--- | Columns 0 .. k-1.
-sum-columns-below: (Table -> Nat -> Result ArrowError I64) -> Table -> Nat -> I64 -> Result ArrowError I64
-sum-columns-below f t k acc =
-  if k == 0 then Ok acc
-    else case f t (k - 1) of
-      Ok v -> sum-columns-below f t (k - 1) (wrapping-add-i64 acc v)
-      Err WrongType -> sum-columns-below f t (k - 1) acc
+-- One pass over a batch's columns, so a table of many costs one step each.
+sum-arrays: (ArrowArray -> Result ArrowError I64) -> List ArrowArray -> Result ArrowError I64 -> Result ArrowError I64
+sum-arrays f columns acc = case acc of
+  Err e -> Err e
+  Ok n -> case columns of
+    Nil -> Ok n
+    Cons a rest -> case f a of
+      Ok v -> sum-arrays f rest (Ok (wrapping-add-i64 n v))
+      Err WrongType -> sum-arrays f rest (Ok n)
       Err e -> Err e
 
 -- | `k` given a view of integer array `a`'s slots (`int-slot-of`, `sum-int-view`)
@@ -906,12 +911,15 @@ with-str-array a k = case a.kind of
   TLargeBinary -> with-str-slots a.offsets a.values a.validity (masked-of a) 8 a.len k
   _ -> k None
 
--- | `column-sum` read slot by slot through `with-int-array`, or `arr-int` where that
+-- | `array-sum` read slot by slot through `with-int-array`, or `arr-int` where that
 -- gives no reader.
-column-sum-reader: Table -> Nat -> Result ArrowError I64
-column-sum-reader t col = sum-batches (\a -> if holds-ints a then with-int-array a (\r -> case r of
+array-sum-reader: ArrowArray -> Result ArrowError I64
+array-sum-reader a = if holds-ints a then with-int-array a (\r -> case r of
   Some s -> Ok (sum-int-view s)
-  None -> sum-ints a (nat-of a.len) 0 0) else Err WrongType) t col
+  None -> sum-ints a (nat-of a.len) 0 0) else Err WrongType
+
+column-sum-reader: Table -> Nat -> Result ArrowError I64
+column-sum-reader t col = sum-batches array-sum-reader t col
 
 -- | `f` over column `col` of every batch, added up. The schema is asked first, so a table of no
 -- batches answers for its columns too.

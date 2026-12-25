@@ -9,7 +9,7 @@
 -- every integer column of the Arrow IPC file at `path`, null slots counting as zero, in wrapping
 -- 64-bit arithmetic; on any failure the most negative int64.
 
-import arrow/array (column-sum, sum-columns)
+import arrow/array (array-sum, sum-columns)
 import arrow/ipc (ipc-read-buf)
 import arrow/mapped (map-file)
 import data/core (Err, None, Ok, Some)
@@ -28,7 +28,7 @@ sum-file name = do
     Err _ -> failed
     Ok file -> case ipc-read-buf file of
       Err _ -> failed
-      Ok t -> case sum-columns column-sum t of
+      Ok t -> case sum-columns array-sum t of
         Err _ -> failed
         Ok total -> total
 

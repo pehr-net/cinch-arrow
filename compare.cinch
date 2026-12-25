@@ -24,7 +24,7 @@
 -- Exit status: 0 done; 3 pyarrow could not be imported; 64 a bad command line.
 -- A library that fails prints its sum as the most negative I64.
 
-import arrow/array (column-sum, sum-columns)
+import arrow/array (array-sum, sum-columns)
 import arrow/buf (i64-text)
 import arrow/ipc (ipc-read-buf)
 import arrow/mapped (map-file)
@@ -79,7 +79,7 @@ cinch-sum path = do
     Err _ -> failed-i64
     Ok file -> case ipc-read-buf file of
       Err _ -> failed-i64
-      Ok t -> case sum-columns column-sum t of
+      Ok t -> case sum-columns array-sum t of
         Err _ -> failed-i64
         Ok total -> total
 

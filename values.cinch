@@ -3,7 +3,7 @@
 --
 -- Exit status: 0 every answer as it should be; 1 one was not.
 
-import arrow/array (arr-binary, arr-bool, arr-build, arr-dict-slot, arr-fixed, arr-float, arr-from-bools, arr-from-ints, arr-from-strings, arr-int, arr-range, arr-run, arr-union, arr-utf8, arr-utf8-raw, arr-valid, arrays-of, ArrowArray, Batch, column-sum, column-sum-reader, column-sum-slots, DictChunks, Field, field, NoDict, sum-columns, Table, TInt, TList, TUtf8, with-dict)
+import arrow/array (arr-binary, arr-bool, arr-build, arr-dict-slot, arr-fixed, arr-float, arr-from-bools, arr-from-ints, arr-from-strings, arr-int, arr-range, arr-run, arr-union, arr-utf8, arr-utf8-raw, arr-valid, array-sum, arrays-of, ArrowArray, Batch, column-sum, column-sum-reader, column-sum-slots, DictChunks, Field, field, NoDict, sum-columns, Table, TInt, TList, TUtf8, with-dict)
 import arrow/buf (ArrowError, BadUtf8, buf-len, i64-text, le32, le64, Malformed, OutOfRange, Truncated, WrongType)
 import arrow/ipc (ipc-read, ipc-write)
 import data/bytes as bytes
@@ -125,8 +125,8 @@ checks _ =
      , ("sum of a short buffer", one i64-text (column-sum short-table 0), "truncated")
      , ("sum by slots of a short buffer", one i64-text (column-sum-slots short-table 0), "truncated")
      , ("sum of no column", one i64-text (column-sum ints-table 1), "malformed")
-     , ("sum of a table with none", one i64-text (sum-columns column-sum text-table), "0")
-     , ("sum of a table that fails", one i64-text (sum-columns column-sum short-table), "truncated")
+     , ("sum of a table with none", one i64-text (sum-columns array-sum text-table), "0")
+     , ("sum of a table that fails", one i64-text (sum-columns array-sum short-table), "truncated")
      ]
 
 say: String -> [IO] Unit

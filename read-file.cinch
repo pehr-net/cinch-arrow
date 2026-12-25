@@ -5,7 +5,7 @@
 --
 -- Exit status: 0 read; 1 refused; 10 the file could not be mapped; 64 a bad command line.
 
-import arrow/array (column-sum, sum-columns, table-rows)
+import arrow/array (array-sum, sum-columns, table-rows)
 import arrow/buf (ArrowError, BadUtf8, Buf, buf-of, i64-text, Malformed, rd-u8, TooLarge, Truncated, Unsupported)
 import arrow/compress (default-max-out, ipc-read-buf-compressed-within)
 import arrow/mapped (map-file)
@@ -71,6 +71,6 @@ main = do
               _ <- say (string/concat "refused: " (why e))
               1
             Ok t -> do
-              _ <- say (string/concat "read, " (string/concat (i64-text (table-rows t)) (string/concat " rows, sum " (sum-text (sum-columns column-sum t)))))
+              _ <- say (string/concat "read, " (string/concat (i64-text (table-rows t)) (string/concat " rows, sum " (sum-text (sum-columns array-sum t)))))
               0
     _ -> 64
