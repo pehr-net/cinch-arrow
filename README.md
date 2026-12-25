@@ -42,17 +42,16 @@ not use this library on files you did not make.
   comes back as whatever its bytes hold.
 - **A sum of 0 can mean there was no sum.** `column-sum` counts a column that is not of integers,
   or cannot be read, as 0. Test the column's type first.
-- **A small file can use up the memory.** Buffers that all name the same bytes, or a footer that
-  lists one batch many times, are each copied where the file is byte-swapped or written again.
-  The process ends when memory runs out.
-- **The Rust and Python functions end the process on ordinary input.** The code that copies a
-  caller's bytes in takes 64 bytes of stack a byte: on a thread with a stack of 2 MiB an input of
-  about 32 KB overflows it, and with 8 MiB one of about 130 KB. That code is in the bindings, not
-  in this library, and a program written in Cinch does not use it.
-- **A file with very many columns, buffers or batches overflows the stack**, when read as well as
-  when written, and the process ends without an error. On a thread with a stack of 2 MiB, as Rust
-  gives one, files with 300,000 columns, 400,000 buffers in one column (6.4 MB in all) and 100,000
-  batches each did it on 2026-12-25; the smallest that does is not known.
+
+## Large and hostile files
+
+On 2026-12-25 the Rust and Python functions were run on threads with stacks of 2 and 8 MiB. Files
+with 300,000 columns, 400,000 buffers in one column, 100,000 batches, 300,000 children of one struct
+and 3,000 dictionary columns, and one column of 48 MB, were each read and written back as the same
+table pyarrow reads. A file whose buffers all name the same bytes, or whose footer lists one batch
+twice, is refused: each is a way for a small file to ask for much more memory than it holds. Types
+nested deeper than 64 are refused too. Memory still grows with the file: writing the one of 300,000
+columns, 48 MB, took about 1 GB.
 
 ## What works
 
