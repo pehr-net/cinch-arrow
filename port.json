@@ -286,6 +286,19 @@
      "kernel/bounds"
     ]
    },
+   "source-meaning": {
+    "relied_on_by": "every claim"
+   },
+   "termination-checker": {
+    "relied_on_by": [
+     "parser/bounds",
+     "parser/no-fault",
+     "kernel/bounds"
+    ]
+   },
+   "new-buffer-is-zero": {
+    "not_relied_on": "no claim here is about the bytes of an output. By reading, the reader's own new buffers are written whole: buf-bytes and arrow/mapped's path copy over every byte, and arrow/compress, outside the claims, refuses a buffer its codec did not fill"
+   },
    "bit-vector-checker": {
     "not_relied_on": "no proof here is by bv_decide; cinch-flatbuffers' lemmas that are belong to its own claims"
    },
