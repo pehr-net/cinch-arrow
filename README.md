@@ -26,6 +26,26 @@ price the counter a termination proof needs. Getting there
 took a list of fixes the documentation did not prepare us for; the friction log
 gives each, with the change to Cinch or its docs that would have saved it.
 
+## Known faults
+
+Found on 2026-12-25 and not repaired yet. The first two give wrong data without an error, so do
+not use this library on files you did not make.
+
+- **A bad value reads as a null.** Opening a file checks its lengths, offsets and indexes, but
+  not that its text is UTF-8. `arr-utf8` returns `None` for a string that is not UTF-8, exactly as
+  it does for a null. The other accessors (`arr-int`, `arr-range` and the rest) turn every failed
+  read into `None` too: they meet one on an array you built yourself, or on a mapped file that
+  changed after it was opened. `None` is also the answer for a slot past the end and for a column
+  of another type.
+- **A null can read as a value.** A column's stated count of nulls is not compared with its
+  validity bits. When a file states 0, the bits are never looked at, and a slot they mark as null
+  comes back as whatever its bytes hold.
+- **A small file can use up the memory.** Buffers that all name the same bytes, or a footer that
+  lists one batch many times, are each copied where the file is byte-swapped or written again.
+  The process ends when memory runs out.
+- **Writing a table of very many buffers can overflow the stack**, at some hundreds of
+  thousands by our estimate, since the writer takes a stack frame for each.
+
 ## Part of the Cinch projects
 
 cinch-arrow is one of the Cinch Ports, one of our three Cinch projects. Each project has a page
@@ -44,7 +64,8 @@ Cinch Patch Series.
 | IPC | File and stream formats, told apart by the file's opening magic; V5 metadata, and V4 from before Arrow 1.0 (unions with a validity bitmap); reads pre-0.15 unprefixed messages; reads big-endian files, swapping to little-endian; reads LZ4 and Zstandard bodies through Rust codecs | Writing streams, writing big-endian, writing compressed bodies |
 | Memory | Arrow layout; read arrays are views into the file, held in memory or mapped (Linux), the mapping living as long as any view | The C data interface |
 
-Anything refused comes back as `Err (Unsupported ...)`, never as wrong data.
+A type or feature this table lists as refused comes back as `Err (Unsupported ...)`. A bad value inside a
+file can still come back as a null: see [Known faults](#known-faults).
 
 ## Files
 
