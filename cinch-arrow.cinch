@@ -33,7 +33,7 @@ import data/list as list
 import data/machine (wrapping-add-i64, wrapping-sub-i64)
 import data/path as path
 import data/string as string
-import route/lent (lent-bytes, lent-out)
+import route/lent (lent-at, lent-bytes, lent-out)
 
 -- | The code for each refusal.
 code: ArrowError -> I64
@@ -53,7 +53,7 @@ check input len = case ipc-read (lent-bytes input len) of
 -- | The table in the `len` bytes at `input`, a file or a stream, as a little-endian file.
 to-ipc-file: RawPtr U8 -> I64 -> RawPtr U8 -> I64 -> [IO] I64
 to-ipc-file input len out cap = case ipc-read (lent-bytes input len) of
-  Ok t -> lent-out (ipc-write t) out cap
+  Ok t -> lent-out (ipc-write t) (lent-at out) cap
   Err e -> wrapping-sub-i64 0 (code e)
 
 -- | What `sum` returns when there is no table to sum: the most negative I64.
