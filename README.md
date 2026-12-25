@@ -53,6 +53,13 @@ twice, is refused: each is a way for a small file to ask for much more memory th
 nested deeper than 64 are refused too. Memory still grows with the file: writing the one of 300,000
 columns, 48 MB, took about 1 GB.
 
+**Writing needs a FlatBuffers fix that is not released yet.** These runs, and the proofs in
+`proofs/result.json`, used cinch-flatbuffers at commit 09f2d3f. `package.toml` still names 0.1.1, whose
+`count` keeps a stack frame an item. Built with that one, writing a file with 400,000 buffers in one
+column or 100,000 batches overflows a 2 MiB stack and ends the process. Reading them does not. The pin
+moves when a FlatBuffers release has the fix. The Rust and Python functions also need cinch-bindings at
+eff21d5 or later, whose copy of a caller's bytes takes the same stack whatever their length.
+
 ## What works
 
 | Area | Covered | Refused or absent |
