@@ -29,7 +29,7 @@ export map-list, filter-list, append, every, some
 export ArrowError (..), count-i64, i64-text, nat-of, pair-one, pair-two, le32, le64, zeros, fits, bitmap-bytes
 export Buf, buf-of, buf-mapped, buf-len, buf-slice, buf-bytes, buf-pinned, buf-equals
 export rd-u8, rd-u16, rd-u32, rd-i32, rd-u64, rd-i64, sign-extend, buf-sum-ints, buf-sum-i64, buf-sum-i64-unproved
-export IntSlots, with-int-slots, int-slots-len, int-slots-kind, int-slot, int-slot-of, sum-int-view
+export IntSlots, with-int-slots, int-slots-len, int-slots-kind, int-slot-of, uint-slot-of, sum-int-view
 export FloatSlots, with-float-slots, float-slots-len, float-slots-width, float-slot-of, half-to-f64
 export BoolSlots, with-bool-slots, bool-slots-len, bool-slot-of
 export StrSlots, with-str-slots, str-slots-len, str-data-len, str-slot-of, str-byte-of
@@ -44,6 +44,7 @@ data ArrowError
   | TooLarge I64      -- decoded, it would pass this many bytes, the caller's limit
   | OutOfRange I64    -- the caller's fault: an array has no slot of this number
   | WrongType         -- the caller's fault: the accessor does not read arrays of this type
+  | Overflow          -- the value is outside what the accessor gives: a uint64 above the largest I64, which `arr-uint` reads
 
 count-i64: forall a. List a -> I64
 count-i64 xs = list/foldl (\n _ -> wrapping-add-i64 n 1) 0 xs
@@ -350,7 +351,7 @@ sum-words-by width is-signed a v n =
 -- | The load kind `slot-of` takes for a `width`-bit integer, signed or not.
 kind-of: I64 -> Bool -> I64
 kind-of width is-signed =
-  if eq-i64 width 64 then 0
+  if eq-i64 width 64 then (if is-signed then 0 else 7)
     else if eq-i64 width 32 then (if is-signed then 1 else 2)
     else if eq-i64 width 16 then (if is-signed then 3 else 4)
     else if is-signed then 5 else 6
@@ -388,7 +389,7 @@ with-int-slots values validity masked width is-signed n k =
 int-slot-at: (0 <= i, i < n) => (n: I64) -> (kd: I64) -> (vals: I64) -> (i: I64) -> I64
 int-slot-at n kd vals i = slot-of kd vals i
 
--- | The view's load kind, 0 to 6 as `kind-of` numbers them: a loop that branches on it
+-- | The view's load kind, 0 to 7 as `kind-of` numbers them: a loop that branches on it
 -- once and passes the branch's literal to `int-slot-kind-at` is specialised per width.
 int-slots-kind: forall {s: Region}. IntSlots s -> I64
 int-slots-kind rd = rd.kind
@@ -516,22 +517,27 @@ str-end-at n width offs i = str-offset width offs (wrapping-add-i64 i 1)
 str-byte-at: (0 <= j, j < n) => (n: I64) -> (sdata: I64) -> (j: I64) -> I64
 str-byte-at n sdata j = u8-to-i64 (raw-u8 sdata j)
 
--- | Slot `i`'s value, or 0 when it is null or out of range: `int-slot-at` with its
--- bound checked here.
-int-slot: forall {s: Region}. IntSlots s -> I64 -> I64
-int-slot rd i =
-  let n = rd.count in
-  if 0 <= i && i < n then (if slot-valid-at n rd.valid i then int-slot-at n rd.kind rd.vals i else 0) else 0
-
 -- The proved reads above (`int-slot-at` and the rest) stay in this module: each proves its
 -- slot below the count it is given, and only its callers here are known to give the count,
 -- kind and width of the same view as the address. Other modules read a view through the checked readers below, each `None` for a slot out of
 -- range or null, and through kernels such as `sum-int-view`, whose loops prove each
 -- read here.
 
--- | Slot `i`'s value, `None` when it is null or out of range.
+-- | Slot `i`'s value, `None` when it is null or out of range. A view of uint64 gives `None` for
+-- every slot, since not all its values fit an I64: `uint-slot-of` reads it.
 int-slot-of: forall {s: Region}. IntSlots s -> I64 -> Option I64
-int-slot-of rd i =
+int-slot-of rd i = if eq-i64 rd.kind 7 then None else slot-bits-of rd i
+
+-- | Slot `i` of a view of unsigned integers of any width, `None` when it is null or out of
+-- range. A view of signed integers gives `None` for every slot.
+uint-slot-of: forall {s: Region}. IntSlots s -> I64 -> Option U64
+uint-slot-of rd i =
+  let kind = rd.kind in
+  if eq-i64 kind 2 || eq-i64 kind 4 || 6 <= kind then option/map wrapping-i64-to-u64 (slot-bits-of rd i) else None
+
+-- | Slot `i` as 64 bits, a uint64's read as an I64's.
+slot-bits-of: forall {s: Region}. IntSlots s -> I64 -> Option I64
+slot-bits-of rd i =
   let n = rd.count in
   if 0 <= i && i < n then (if slot-valid-at n rd.valid i then Some (int-slot-at n rd.kind rd.vals i) else None) else None
 
@@ -585,6 +591,7 @@ sum-int-view rd =
     else if 4 == kind then sum-int-slots n kind rd.vals rd.valid 4 k 0 0
     else if 5 == kind then sum-int-slots n kind rd.vals rd.valid 5 k 0 0
     else if 6 == kind then sum-int-slots n kind rd.vals rd.valid 6 k 0 0
+    else if 7 == kind then sum-int-slots n kind rd.vals rd.valid 7 k 0 0
     else 0
 
 -- | Slots `i` onward, `k` of them, of a view read as kind `kd`: each read proves its
@@ -613,10 +620,10 @@ half-to-f64 h =
       f64-from-bits (wrapping-i64-to-u64 (bit-or-i64 top (bit-or-i64 (wrapping-shl-i64 (wrapping-add-i64 e 1008) 52) (wrapping-shl-i64 m 42))))
 
 -- | Slot `i` at `a` as `kind` reads it: 0 int64, 1 int32, 2 uint32, 3 int16, 4 uint16,
--- 5 int8, 6 uint8.
+-- 5 int8, 6 uint8, 7 uint64, whose bits are read as an I64's.
 slot-of: I64 -> I64 -> I64 -> I64
 slot-of kind a i =
-  if eq-i64 kind 0 then slot-i64 a i
+  if eq-i64 kind 0 || eq-i64 kind 7 then slot-i64 a i
     else if eq-i64 kind 1 then slot-s32 a i
     else if eq-i64 kind 2 then slot-u32 a i
     else if eq-i64 kind 3 then slot-s16 a i

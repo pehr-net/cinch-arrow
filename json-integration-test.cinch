@@ -28,8 +28,8 @@
 -- support (archery counts every nonzero status as a failure, so a runner
 -- skips such cases by name); 64 a bad command line.
 
-import arrow/array (arr-binary, arr-bool, arr-float, arr-int, ArrowArray, Batch, column-sum, column-sum-reader, column-sum-slots, Table, with-bool-array, with-float-array, with-int-array, with-str-array)
-import arrow/buf (ArrowError, BadMagic, BadUtf8, bool-slot-of, BoolSlots, Buf, buf-len, count-i64, float-slot-of, FloatSlots, i64-text, int-slot-of, IntSlots, Malformed, nat-of, OsError, OutOfRange, rd-u8, str-byte-of, str-slot-of, StrSlots, TooLarge, Truncated, Unsupported, WrongType)
+import arrow/array (arr-binary, arr-bool, arr-float, arr-int, arr-uint, ArrowArray, Batch, column-sum, column-sum-reader, column-sum-slots, Table, with-bool-array, with-float-array, with-int-array, with-str-array)
+import arrow/buf (ArrowError, BadMagic, BadUtf8, bool-slot-of, BoolSlots, Buf, buf-len, count-i64, float-slot-of, FloatSlots, i64-text, int-slot-of, int-slots-kind, IntSlots, Malformed, nat-of, OsError, OutOfRange, Overflow, rd-u8, str-byte-of, str-slot-of, StrSlots, TooLarge, Truncated, uint-slot-of, Unsupported, WrongType)
 import arrow/compress (default-max-out, ipc-read-buf-compressed, ipc-read-buf-compressed-with)
 import arrow/integration (json-table, table-diff)
 import arrow/ipc (ipc-write)
@@ -88,6 +88,7 @@ error-text e = case e of
   TooLarge limit -> string/concat (string/concat "decodes to more than " (i64-text limit)) " bytes"
   OutOfRange i -> string/concat "no slot " (i64-text i)
   WrongType -> "an array of another type"
+  Overflow -> "an integer too large for a signed 64-bit one"
 
 -- | Report `e` and choose its exit status.
 fail-with: ArrowError -> [IO] Int
@@ -163,10 +164,12 @@ array-views-agree a =
     Some rd -> str-view-agrees a rd n 0
     None -> True)
 
--- | Whether an accessor's answer and a view's agree: both null, or both the same value.
+-- | Whether an accessor's answer and a view's agree: both null, both the same value, or
+-- neither for arrays of this type.
 same-slot: forall a. (a -> a -> Bool) -> Result ArrowError (Option a) -> Option a -> Bool
 same-slot eq x y = case (x, y) of
   (Ok None, None) -> True
+  (Err WrongType, None) -> True
   (Ok (Some v), Some w) -> eq v w
   _ -> False
 
@@ -174,7 +177,9 @@ same-slot eq x y = case (x, y) of
 int-view-agrees: forall {s: Region}. ArrowArray -> IntSlots s -> Nat -> I64 -> Bool
 int-view-agrees a rd k i =
   if k == 0 then True
-    else if same-slot (\v w -> eq-i64 v w) (arr-int a i) (int-slot-of rd i) then int-view-agrees a rd (k - 1) (wrapping-add-i64 i 1)
+    else if (eq-i64 (int-slots-kind rd) 7 || same-slot (\v w -> eq-i64 v w) (arr-int a i) (int-slot-of rd i))
+              && same-slot (\v w -> eq-u64 v w) (arr-uint a i) (uint-slot-of rd i) then
+      int-view-agrees a rd (k - 1) (wrapping-add-i64 i 1)
     else False
 
 #[decreases(k)]

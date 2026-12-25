@@ -78,7 +78,11 @@ Each accessor (`arr-int`, `arr-utf8`, `arr-range` and the rest) gives one of thr
 - `Ok (Some v)`: the value.
 - `Ok None`: a null.
 - `Err why`: the slot cannot be read. `OutOfRange` is a slot past the end, `WrongType` a column the
-  accessor does not read, `BadUtf8` text that is not UTF-8, `Truncated` a buffer too short.
+  accessor does not read, `BadUtf8` text that is not UTF-8, `Truncated` a buffer too short, and
+  `Overflow` a uint64 above the largest int64 asked of `arr-int`.
+
+`arr-uint` reads unsigned columns whole. A sum is modulo 2^64: for unsigned columns, take its 64 bits as
+unsigned.
 
 `column-sum` gives `Ok total` or `Err why`, and `WrongType` for a column that is not of integers or
 is dictionary-encoded. `sum-columns` adds up a table's integer columns and passes over the others.
@@ -750,8 +754,8 @@ Counted by feature, so roughly, against the Rust crates arrow-ipc and arrow-sche
 
 | | of all features | of the planned ones |
 |---|---|---|
-| Code | 65% (60 of 91) | 66% (60 of 90) |
-| Tests | 61% (56 of 91) | 62% (56 of 90) |
+| Code | 67% (61 of 91) | 67% (61 of 90) |
+| Tests | 62% (57 of 91) | 63% (57 of 90) |
 | Proved in bounds | 0% (0 of 91) | 0% (0 of 90) |
 | Proved never to trap | 0% (0 of 91) | 0% (0 of 90) |
 | Proved to end | 0% (0 of 91) | 0% (0 of 90) |
@@ -760,10 +764,6 @@ Counted by feature, so roughly, against the Rust crates arrow-ipc and arrow-sche
 Code: we have it, for a program in Cinch; what Rust and Python can call is said elsewhere on this page. Tests: its answers were compared with the reference or an official test set. The three proofs of safety are counted apart: in bounds (every read and write by index stays inside its buffer), never to trap (running out of memory or stack is not counted as one), and always to end. All three hold of 0% (0 of 91), which is the one figure the results page gives. Proved right: that it gives the right answer is proved. A proof is of the port's own code: what that calls in the standard library is outside it, unless the claim says otherwise. A function with no read by index, or nothing that can trap, is ticked only where a claim covers it, and a type or a constant has nothing to prove and is not. Computed from the committed list and results, never typed in.
 
 **Not written yet:** `Canonical extension types as types of their own (Uuid, Json, Bool8, Opaque, FixedShapeTensor, VariableShapeTensor, TimestampWithOffset)`, `Dictionary deltas, written (DictionaryHandling::Delta)`, `Dictionary replacement in a stream, read`, `Dictionary replacement in a stream, written (DictionaryHandling::Resend)`, `pyarrow: unify_dictionaries, one dictionary for all batches of a file`, `Footer metadata (FileReader::custom_metadata, FileWriter::write_metadata)`, `pyarrow: metadata of one batch`, `Stream format, read batch by batch (StreamReader)`, `Stream format, decoded as its bytes arrive (StreamDecoder)`, `One batch of a file by its number (FileReader::set_index, FileDecoder)`, `Only the columns asked for (with_projection)`, `The schema alone, from a schema message (try_schema_from_ipc_buffer)`, `pyarrow: one message at a time (MessageReader, read_message)`, `pyarrow: one batch from its message (read_record_batch)`, `Read from or written to a caller's own stream (Read, Write)`, `LZ4 bodies, written`, `Zstandard bodies, written, with a level`, `Reading without those checks (with_skip_validation)`, `Refusing misaligned buffers instead of accepting them (with_require_alignment)`, `Limits on the footer's tables and depth, set by the caller`, `File format, written batch by batch (FileWriter)`, `Stream format, written (StreamWriter, StreamEncoder)`, `Alignment chosen by the caller (IpcWriteOptions)`, `Metadata version 4, and messages without the prefix, written`, `pyarrow: tensors, read and written`, `pyarrow: sparse tensors, read and written`, `pyarrow: a batch's or a tensor's size before writing it`, `pyarrow: statistics of a read or a write (ReadStats, WriteStats)`, `pyarrow: columns decoded on several threads`.
-
-**Partly written, and counted as not written:**
-
-- `Type: UInt64`: `arr-int` gives a value above the signed 64-bit maximum as a negative number
 
 **Left out on purpose:**
 

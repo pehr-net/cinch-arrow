@@ -44,7 +44,7 @@
 -- Values under a null slot do not count, and floats compare by their bits.
 -- Dictionary ids are not compared, since a writer may number them afresh.
 
-import arrow/array (add-dict, arr-binary, arr-bool, arr-build, arr-fixed, arr-float, arr-int, arr-range, arr-run, arr-union, arr-valid, Arrays, ArraysCons, ArraysEnd, ArrowArray, ArrowType, attach, attach-all, Batch, bitmap, child-fields, DayTime, Dense, dict-fields, DictChunks, DictEncoding, Dicts, f64-to-half, Field, Fields, fields-of, FieldsCons, FieldsEnd, fixed-bytes, has-validity, id-lookup, int-width, IntervalUnit, layout-type, max-depth, Meta, Micro, Milli, MonthDayNano, Nano, NoDict, offset-width, Second, Sparse, Table, TBinary, TBinaryView, TBool, TDate, TDecimal, TDuration, TFixedBinary, TFixedList, TFloat, TimeUnit, TInt, TInterval, TLargeBinary, TLargeList, TLargeListView, TLargeUtf8, TList, TListView, TMap, TNull, too-deep, TRunEnd, TStruct, TTime, TTimestamp, TUnion, TUtf8, TUtf8View, UnionMode, YearMonth)
+import arrow/array (add-dict, arr-binary, arr-bool, arr-build, arr-fixed, arr-float, arr-int, arr-int-bits, arr-range, arr-run, arr-union, arr-valid, Arrays, ArraysCons, ArraysEnd, ArrowArray, ArrowType, attach, attach-all, Batch, bitmap, child-fields, DayTime, Dense, dict-fields, DictChunks, DictEncoding, Dicts, f64-to-half, Field, Fields, fields-of, FieldsCons, FieldsEnd, fixed-bytes, has-validity, id-lookup, int-width, IntervalUnit, layout-type, max-depth, Meta, Micro, Milli, MonthDayNano, Nano, NoDict, offset-width, Second, Sparse, Table, TBinary, TBinaryView, TBool, TDate, TDecimal, TDuration, TFixedBinary, TFixedList, TFloat, TimeUnit, TInt, TInterval, TLargeBinary, TLargeList, TLargeListView, TLargeUtf8, TList, TListView, TMap, TNull, too-deep, TRunEnd, TStruct, TTime, TTimestamp, TUnion, TUtf8, TUtf8View, UnionMode, YearMonth)
 import arrow/buf (ArrowError, Buf, buf-bytes, buf-len, buf-of, count-i64, i64-text, le32, le64, Malformed, nat-of, pair-one, pair-two, rd-u8, Unsupported, zeros)
 import data/bool (not)
 import data/bytes as bytes
@@ -120,7 +120,7 @@ as-bool j = case j of
   _ -> bad "expected true or false"
 
 -- | A decimal string as I64: signed first, then unsigned, whose values above
--- the I64 maximum wrap negative as `arr-int` returns them.
+-- the I64 maximum wrap negative as `arr-int-bits` returns them.
 text-i64: String -> Result ArrowError I64
 text-i64 s = case atoi s of
   Ok v -> Ok v
@@ -797,7 +797,7 @@ entry-eq-in c k cb m = case cb of
 
 value-eq: ArrowArray -> I64 -> ArrowArray -> I64 -> Bool
 value-eq a i b j = case int-width a.kind of
-  Some _ -> read-eq (\x y -> eq-i64 x y) (arr-int a i) (arr-int b j)
+  Some _ -> read-eq (\x y -> eq-i64 x y) (arr-int-bits a i) (arr-int-bits b j)
   None -> case a.kind of
     TFloat _ -> read-eq (\x y -> eq-u64 (f64-bits x) (f64-bits y)) (arr-float a i) (arr-float b j)
     TBool -> read-eq (\p q -> p == q) (arr-bool a i) (arr-bool b j)

@@ -3,8 +3,8 @@
 --
 -- Exit status: 0 every answer as it should be; 1 one was not.
 
-import arrow/array (arr-binary, arr-bool, arr-build, arr-dict-slot, arr-fixed, arr-float, arr-from-bools, arr-from-ints, arr-from-strings, arr-int, arr-range, arr-run, arr-union, arr-utf8, arr-utf8-raw, arr-valid, array-sum, arrays-of, ArrowArray, Batch, column-sum, column-sum-reader, column-sum-slots, DictChunks, Field, field, FieldsCons, FieldsEnd, NoDict, sum-columns, Table, TInt, TList, TMap, TStruct, TUtf8, with-dict)
-import arrow/buf (ArrowError, BadUtf8, buf-len, buf-of, i64-text, le32, le64, Malformed, OutOfRange, Truncated, WrongType)
+import arrow/array (arr-binary, arr-bool, arr-build, arr-dict-slot, arr-fixed, arr-float, arr-from-bools, arr-from-ints, arr-from-strings, arr-int, arr-range, arr-run, arr-uint, arr-union, arr-utf8, arr-utf8-raw, arr-valid, array-sum, arrays-of, ArrowArray, Batch, column-sum, column-sum-reader, column-sum-slots, DictChunks, Field, field, FieldsCons, FieldsEnd, NoDict, sum-columns, Table, TInt, TList, TMap, TStruct, TUtf8, with-dict)
+import arrow/buf (ArrowError, BadUtf8, buf-len, buf-of, i64-text, le32, le64, Malformed, OutOfRange, Overflow, Truncated, WrongType)
 import arrow/ipc (ipc-read, ipc-write)
 import arrow/validate (ipc-read-valid)
 import data/bytes as bytes
@@ -30,6 +30,7 @@ refusal e = case e of
   Truncated _ -> "truncated"
   OutOfRange _ -> "no slot"
   WrongType -> "wrong type"
+  Overflow -> "too large"
   Malformed _ -> "malformed"
   _ -> "another error"
 
@@ -109,11 +110,26 @@ checks _ =
       ints-table = one-column (field "n" True (TInt 64 True)) 3 ints
       text-table = one-column (field "text" True TUtf8) 2 names
       short-table = one-column (field "n" True (TInt 64 True)) 3 short
+      least = wrapping-sub-i64 (wrapping-sub-i64 0 9223372036854775807) 1
+      wide = arr-build (TInt 64 False) 3 (Some [True, True, False]) (empty ()) (build/concat [le64 7, le64 least, le64 least]) (empty ()) Nil Nil NoDict
+      top = (\v -> if eq-u64 v 9223372036854775808 then "2^63" else "another value")
   in [ ("int value", answer i64-text (arr-int ints 0), "7")
      , ("int null", answer i64-text (arr-int ints 1), "null")
      , ("int past the end", answer i64-text (arr-int ints 3), "no slot")
      , ("int before the start", answer i64-text (arr-int ints (wrapping-sub-i64 0 1)), "no slot")
      , ("int of text", answer i64-text (arr-int names 0), "wrong type")
+     , ("int, a uint64 that fits", answer i64-text (arr-int wide 0), "7")
+     , ("int, 2^63 as uint64", answer i64-text (arr-int wide 1), "too large")
+     , ("int, a null uint64", answer i64-text (arr-int wide 2), "null")
+     , ("uint, 2^63", answer top (arr-uint wide 1), "2^63")
+     , ("uint null", answer top (arr-uint wide 2), "null")
+     , ("uint of int64", answer top (arr-uint ints 0), "wrong type")
+     , ("uint, 2^63 written and read", (case back (one-column (field "n" True (TInt 64 False)) 3 wide) of
+         None -> "unread"
+         Some b -> answer top (arr-uint b 1)), "2^63")
+     , ("dictionary index of 2^63", (case arr-dict-slot (with-dict wide (DictChunks (arrays-of [names]))) 1 of
+         Err (Malformed why) -> why
+         _ -> "another answer"), "dictionary index out of range")
      , ("int in a short buffer", answer i64-text (arr-int short 1), "truncated")
      , ("bool value", answer yes-no (arr-bool flags 0), "yes")
      , ("bool null", answer yes-no (arr-bool flags 1), "null")
