@@ -195,7 +195,14 @@
   "gold": {
    "help": "arrow-testing's gold files through the integration driver built by Stage 3; arguments: run-gold.py's (--arrow-rs, --writer PATH, --show)",
    "sandbox": "build",
-   "script": "steps/gold.sh"
+   "script": "steps/gold.sh",
+   "bring_back": [
+    {
+     "from": "result.json",
+     "to": "conformance/result.json",
+     "as": "file"
+    }
+   ]
   },
   "callgrind": {
    "help": "instructions per slot of the column sum, int64 and each narrow width, under callgrind, each less a scan of the same file (reads)",

@@ -38,7 +38,9 @@ Usage: run-gold.py [--writer OLD] [--arrow-rs CHECK [--show]] ARROW_TESTING_DIR 
 """
 
 import argparse
+import datetime
 import gzip
+import json
 import shutil
 import subprocess
 import sys
@@ -154,6 +156,7 @@ def main():
     ap.add_argument("--writer", type=Path, help="another driver build, whose files this one must read")
     ap.add_argument("--arrow-rs", type=Path, help="conformance/arrow-rs's program")
     ap.add_argument("--show", action="store_true", help="--arrow-rs prints each differing piece of metadata in hex")
+    ap.add_argument("--result", type=Path, help="write the counts there, as conformance/result.json holds them")
     ap.add_argument("testing", type=Path)
     ap.add_argument("driver", type=Path)
     ap.add_argument("dirs", nargs="*")
@@ -164,6 +167,7 @@ def main():
     arrow_rs = args.arrow_rs and args.arrow_rs.resolve()
     dirs = [root / d for d in args.dirs] or sorted(p for p in root.iterdir() if p.is_dir())
     counts = {"pass": 0, "not covered": 0, "FAIL": 0}
+    sections = {}
     with tempfile.TemporaryDirectory(prefix="cinch-arrow-gold-") as tmp:
         for gold_dir in dirs:
             cases = sorted(p.name[len("generated_"):-len(".json.gz")] for p in gold_dir.glob("generated_*.json.gz"))
@@ -172,11 +176,18 @@ def main():
                     continue
                 verdict, detail = run_case(driver, gold_dir, case, Path(tmp), writer, arrow_rs, args.show)
                 counts[verdict] += 1
+                part = sections.setdefault(gold_dir.name, {"cases": 0, "failed": 0})
+                part["cases"] += 1
+                part["failed"] += verdict != "pass"
                 print(f"{verdict:12} {gold_dir.name}/{case}  {detail}".rstrip())
         words = kernel_words(driver, Path(tmp))
     if words:
         print(f"{words[0]:12} kernel words  {words[1]}".rstrip())
     print(f"\n{counts['pass']} passed, {counts['not covered']} not covered, {counts['FAIL']} failed")
+    if args.result:
+        args.result.write_text(json.dumps({
+            "suite": "arrow-testing's gold integration files", "passed": counts["pass"], "total": sum(counts.values()),
+            "date": datetime.date.today().isoformat(), "sections": sections}, indent=1) + "\n")
     sys.exit(1 if counts["FAIL"] or (words and words[0] == "FAIL") else 0)
 
 
