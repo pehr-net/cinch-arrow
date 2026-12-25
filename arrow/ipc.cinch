@@ -3,6 +3,10 @@
 --
 -- Upstream (upstream.json): apache/arrow apache-arrow-27.0.0 at 90e35ebf8, format/File.fbs,
 -- format/Message.fbs, format/Schema.fbs, docs/source/format/IPC.rst.
+-- Upstream (upstream.json): apache/arrow-rs 60.2.0 at 5d46410e4, arrow-ipc/src/convert.rs,
+-- arrow-ipc/src/writer.rs. The metadata writer (`build-schema`, `message`,
+-- `build-record-batch`, `footer-bytes` and what they call) is derived from these two files,
+-- rewritten in Cinch.
 --
 -- The reader finds the schema, every dictionary batch and every record batch
 -- through the footer, as the format's file readers do. Every type in

@@ -19,6 +19,15 @@ order, so that part is derived from it. The integration driver keeps the command
 driver, arrow/metadata.cinch verifies at the limits it uses, and the docs cite its code by
 line.
 
+From the NOTICE file of apache/arrow-rs; apache/arrow's opens with the same lines. Their other
+entries are for code not used here.
+
+    Apache Arrow
+    Copyright 2016-2026 The Apache Software Foundation
+
+    This product includes software developed at
+    The Apache Software Foundation (http://www.apache.org/).
+
 The rest was compared with both libraries' code on 2026-12-24 and follows the format's
 documents rather than either's structure. It takes three choices from them: Arrow C++'s
 limit of 64 nested levels, and from arrow-rs's integration tests that a value under a null
