@@ -291,7 +291,9 @@ run mapped verb out data-cut other-cut = do
         case other of
           Err _ -> 2
           Ok o ->
-            if verb == "project" then projected out t (columns-of o)
+            if verb == "project" then (case cut oc o of
+              Err e -> answer out t.schema (Err e)
+              Ok places -> projected out t places)
               else if verb == "filter_table" then (case cut oc o of
               Err e -> answer out t.schema (Err e)
               Ok os -> filter-table out t os)

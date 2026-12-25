@@ -15,7 +15,7 @@ use arrow_array::types::*;
 use arrow_array::{downcast_integer_array, downcast_temporal_array, Array, ArrayRef, ArrowNativeTypeOp, ArrowNumericType, PrimitiveArray, RecordBatch, Scalar};
 use arrow_ipc::{reader::FileReader, writer::FileWriter};
 use arrow_ord::cmp;
-use arrow_schema::{ArrowError, DataType, Field, IntervalUnit, Schema, SchemaRef};
+use arrow_schema::{ArrowError, DataType, Field, IntervalUnit, Schema, SchemaRef, TimeUnit};
 use arrow_select::take::TakeOptions;
 
 fn open(name: &str, start: &str, len: &str) -> Result<RecordBatch, ArrowError> {
@@ -103,6 +103,10 @@ fn totals(a: &dyn Array) -> String {
         DataType::Float32 => floats(a.as_primitive::<Float32Type>()),
         DataType::Float64 => floats(a.as_primitive::<Float64Type>()),
         DataType::Interval(IntervalUnit::YearMonth) => integers(a.as_primitive::<IntervalYearMonthType>()),
+        DataType::Duration(TimeUnit::Second) => integers(a.as_primitive::<DurationSecondType>()),
+        DataType::Duration(TimeUnit::Millisecond) => integers(a.as_primitive::<DurationMillisecondType>()),
+        DataType::Duration(TimeUnit::Microsecond) => integers(a.as_primitive::<DurationMicrosecondType>()),
+        DataType::Duration(TimeUnit::Nanosecond) => integers(a.as_primitive::<DurationNanosecondType>()),
         t if t.is_temporal() => downcast_temporal_array!(
             a => integers(a),
             _ => String::new()

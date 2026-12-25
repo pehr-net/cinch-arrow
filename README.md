@@ -108,7 +108,7 @@ Arrow's calculations, in modules of their own under `compute/`, as arrow-rs has 
 |---|---|---|
 | `filter`, `take`, `slice` | integers, floats, dates, times, timestamps, durations, 32-bit and 64-bit decimals, booleans, nulls, and dictionary columns by their indices | text, wider decimals, lists, structs |
 | `count` | any array with its own validity | |
-| `sum`, `sum-checked`, `min`, `max` | integers, dates and times | sums of decimals; the least and greatest boolean or text |
+| `sum`, `sum-checked`, `min`, `max` | integers, dates, times, timestamps and durations | sums of decimals; the least and greatest boolean or text |
 | `sum-float` | float64 | float16 and float32 |
 | `min-float`, `max-float` | floats of 16, 32 and 64 bits | |
 | `eq`, `neq`, `lt`, `lt-eq`, `gt`, `gt-eq` | a column with one value of its own type: integers, floats, dates, times, timestamps, durations, 32-bit and 64-bit decimals | two columns; booleans, text, dictionaries |
