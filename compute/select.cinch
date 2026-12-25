@@ -13,7 +13,7 @@ import data/bytes as bytes
 import data/bool (not)
 import data/core (Err, Nil, None, Ok, Option, Result, Some)
 
-export Mask, mask-of, filter-with, filter, take, slice
+export Mask (..), mask-of, filter-with, filter, take, slice
 
 -- Layouts ---------------------------------------------------------------------
 
