@@ -1,0 +1,12 @@
+-- | A forged slice of mapped memory: the constructor asked for by name. Refused, as arrow/view
+-- exports `View` without it.
+-- refused: `arrow/view` has no member `Mapped` to import
+import arrow/view (Mapped, View)
+import data/core
+
+widen: View -> View
+widen v = case v of
+  Mapped m a _ -> Mapped m a 1000000
+
+main: Int
+main = 0

@@ -1,0 +1,10 @@
+-- | A forged slice of mapped memory: a mapping stated by a pure function, as every reader is.
+-- refused: performed effects exceed the declared row
+import arrow/view (View, view-mapped)
+import data/core
+
+forged: I64 -> View
+forged a = view-mapped a 1000000 (\_ -> ())
+
+main: Int
+main = 0

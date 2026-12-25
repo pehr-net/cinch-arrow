@@ -49,19 +49,20 @@
  },
  "proofs": {
   "effects/pure-core": {
-   "claim": "no export of arrow/array, buf, endian, ipc or metadata has an effect in its type, and the source of every module they reach, the standard library apart, holds no foreign import and no axiom, and no prim or raw-layer import beyond those `trusts` names: arrow/buf's 10 prims, each a load from an address its callers bound, and foreign/managed, which keeps a mapped file alive. A store into a Bytes, the caller's included, shows in no type, so this says nothing of it",
+   "claim": "no export of arrow/array, buf, endian, ipc, metadata or view has an effect in its type, view-mapped apart, which is [IO] so that no pure function can call it, and the source of every module they reach, the standard library apart, holds no foreign import and no axiom, and no prim or raw-layer import beyond those `trusts` names: arrow/buf's 7 prims and arrow/view's 3, each a load from an address its callers bound, and foreign/managed, which keeps a mapped file alive. A store into a Bytes, the caller's included, shows in no type, so this says nothing of it",
    "entry": "main.cinch",
    "surface": [
     "arrow/array.cinch",
     "arrow/buf.cinch",
+    "arrow/view.cinch",
     "arrow/endian.cinch",
     "arrow/ipc.cinch",
     "arrow/metadata.cinch"
    ],
    "trusts": {
-    "arrow/buf.raw-u8": "loads from a mapped file by address, which no Bytes function can; the reader's loads carry a proved bound (mapped-*), a view proves its position below a count checked once by hand, and the column kernels check their range once by hand",
-    "arrow/buf.raw-le32": "loads from a mapped file by address, which no Bytes function can; the reader's loads carry a proved bound (mapped-*), a view proves its position below a count checked once by hand, and the column kernels check their range once by hand",
-    "arrow/buf.raw-le64": "loads from a mapped file by address, which no Bytes function can; the reader's loads carry a proved bound (mapped-*), a view proves its position below a count checked once by hand, and the column kernels check their range once by hand",
+    "arrow/view.raw-u8": "loads from a mapped file by address, which no Bytes function can; the reader's loads carry a proved bound (mapped-*), a view proves its position below a count checked once by hand, and the column kernels check their range once by hand",
+    "arrow/view.raw-le32": "loads from a mapped file by address, which no Bytes function can; the reader's loads carry a proved bound (mapped-*), a view proves its position below a count checked once by hand, and the column kernels check their range once by hand",
+    "arrow/view.raw-le64": "loads from a mapped file by address, which no Bytes function can; the reader's loads carry a proved bound (mapped-*), a view proves its position below a count checked once by hand, and the column kernels check their range once by hand",
     "arrow/buf.slot-s8": "loads one slot of a mapped column by address, for speed; the whole range is checked once, by hand, and a view also proves the slot below its count",
     "arrow/buf.slot-u8": "loads one slot of a mapped column by address, for speed; the whole range is checked once, by hand, and a view also proves the slot below its count",
     "arrow/buf.slot-s16": "loads one slot of a mapped column by address, for speed; the whole range is checked once, by hand, and a view also proves the slot below its count",
@@ -74,19 +75,20 @@
    "false": "proofs/false/effects-ambient"
   },
   "effects/capability-only": {
-   "claim": "no export of arrow/array, buf, endian, ipc or metadata does input or output, so none reaches a network, file, clock, environment or random source without a capability: the source of every module they reach, the standard library apart, holds no foreign import and no axiom, and no prim or raw-layer import beyond those `trusts` names: arrow/buf's 10 prims, each a load from an address its callers bound, and foreign/managed, which keeps a mapped file alive. arrow/mapped and arrow/compress are outside the claim: their exports are [IO] and take no capability",
+   "claim": "no export of arrow/array, buf, endian, ipc, metadata or view does input or output, so none reaches a network, file, clock, environment or random source without a capability: the source of every module they reach, the standard library apart, holds no foreign import and no axiom, and no prim or raw-layer import beyond those `trusts` names: arrow/buf's 7 prims and arrow/view's 3, each a load from an address its callers bound, and foreign/managed, which keeps a mapped file alive. arrow/mapped and arrow/compress are outside the claim: their exports are [IO] and take no capability",
    "entry": "main.cinch",
    "surface": [
     "arrow/array.cinch",
     "arrow/buf.cinch",
+    "arrow/view.cinch",
     "arrow/endian.cinch",
     "arrow/ipc.cinch",
     "arrow/metadata.cinch"
    ],
    "trusts": {
-    "arrow/buf.raw-u8": "loads from a mapped file by address, which no Bytes function can; the reader's loads carry a proved bound (mapped-*), a view proves its position below a count checked once by hand, and the column kernels check their range once by hand",
-    "arrow/buf.raw-le32": "loads from a mapped file by address, which no Bytes function can; the reader's loads carry a proved bound (mapped-*), a view proves its position below a count checked once by hand, and the column kernels check their range once by hand",
-    "arrow/buf.raw-le64": "loads from a mapped file by address, which no Bytes function can; the reader's loads carry a proved bound (mapped-*), a view proves its position below a count checked once by hand, and the column kernels check their range once by hand",
+    "arrow/view.raw-u8": "loads from a mapped file by address, which no Bytes function can; the reader's loads carry a proved bound (mapped-*), a view proves its position below a count checked once by hand, and the column kernels check their range once by hand",
+    "arrow/view.raw-le32": "loads from a mapped file by address, which no Bytes function can; the reader's loads carry a proved bound (mapped-*), a view proves its position below a count checked once by hand, and the column kernels check their range once by hand",
+    "arrow/view.raw-le64": "loads from a mapped file by address, which no Bytes function can; the reader's loads carry a proved bound (mapped-*), a view proves its position below a count checked once by hand, and the column kernels check their range once by hand",
     "arrow/buf.slot-s8": "loads one slot of a mapped column by address, for speed; the whole range is checked once, by hand, and a view also proves the slot below its count",
     "arrow/buf.slot-u8": "loads one slot of a mapped column by address, for speed; the whole range is checked once, by hand, and a view also proves the slot below its count",
     "arrow/buf.slot-s16": "loads one slot of a mapped column by address, for speed; the whole range is checked once, by hand, and a view also proves the slot below its count",
@@ -99,11 +101,12 @@
    "false": "proofs/false/effects-ambient"
   },
   "effects/foreign-listed": {
-   "claim": "arrow/array, buf, endian, ipc, metadata and mapped reach no C symbol, by a foreign import or from a prim; what the standard library calls is the compiler's. arrow/mapped's munmap is a system call in a prim's assembly, which is no C symbol. arrow/compress, which calls cinch_arrow_decompress in this package's Rust codecs, is outside the claim, since the prove step does not link them",
+   "claim": "arrow/array, buf, endian, ipc, metadata, view and mapped reach no C symbol, by a foreign import or from a prim; what the standard library calls is the compiler's. arrow/mapped's munmap is a system call in a prim's assembly, which is no C symbol. arrow/compress, which calls cinch_arrow_decompress in this package's Rust codecs, is outside the claim, since the prove step does not link them",
    "entry": "main.cinch",
    "surface": [
     "arrow/array.cinch",
     "arrow/buf.cinch",
+    "arrow/view.cinch",
     "arrow/endian.cinch",
     "arrow/ipc.cinch",
     "arrow/metadata.cinch",
@@ -113,9 +116,9 @@
    "false": "proofs/false/effects-foreign"
   },
   "parser/bounds": {
-   "claim": "every byte the IPC reader loads, from a file in memory or mapped, is in bounds: arrow/ipc, metadata, array's slot accessors and endian read through arrow/buf's rd-* and buf-bytes, whose loads each carry their bound in the slice as a precondition the guard at the site discharges, as does a slice of a slice, and through cinch-flatbuffers' reads, checked in the same build. Trusted, not proved: that a mapping holds the bytes the kernel reported at the address it gave (buf-mapped, which only arrow/mapped calls; a file cut short while mapped included), and the three unsafe loads behind mapped-u8, mapped-le32 and mapped-le64. By reading, not proved: that the length a load's bound is proved against belongs to the address or bytes it loads from; every caller takes both from one slice, which only buf-mapped and slice-within make. Outside the claim: the column kernels and slot views (with-*-slots, buf-sum-*), which load mapped memory by address after one range check and answer to kernel/bounds, and arrow/compress's codecs, which are Rust. Checked with cinch-flatbuffers' branch proofs/parser-set, not a release",
+   "claim": "every byte the IPC reader loads, from a file in memory or mapped, is in bounds: arrow/ipc, metadata, array's slot accessors and endian read through arrow/buf's rd-* and buf-bytes, whose loads each carry their bound in the slice as a precondition the guard at the site discharges, as does a slice of a slice, and through cinch-flatbuffers' reads, checked in the same build. Trusted, not proved: that a mapping holds the bytes the kernel reported at the address it gave (arrow/view's view-mapped, which is [IO], so no pure function can call it, and which in this library arrow/mapped alone calls; a file cut short while mapped included), and the three unsafe loads behind mapped-u8, mapped-le32 and mapped-le64. By reading, not proved: that the length a load's bound is proved against belongs to the address or bytes it loads from; every caller takes both from one slice. Held by the compiler: a mapped slice's type, View, is abstract, so outside arrow/view's 150 lines none can be built, widened or taken apart; inside, view-mapped makes one and view-cut cuts one, its range proved inside the slice it cuts. Outside the claim: the column kernels and slot views (with-*-slots, buf-sum-*), which load mapped memory by address after one range check and answer to kernel/bounds, and arrow/compress's codecs, which are Rust. Checked with cinch-flatbuffers' branch proofs/parser-set, not a release",
    "status": "partial",
-   "tested": "that buf-mapped and slice-within alone make a mapped slice, and that only arrow/mapped calls buf-mapped: review, and main.cinch's round trip through a mapped file",
+   "tested": "that inside arrow/view only view-mapped and view-cut make a View, and that only arrow/mapped calls view-mapped: review; that no other module can make one: the step `hidden`, whose programs name the constructor or call view-mapped from a pure function and are refused; and main.cinch's round trip through a mapped file",
    "check": "proofs/read-check.cinch",
    "proved": [
     "arrow/ipc.cinch",
@@ -123,12 +126,13 @@
     "arrow/array.cinch",
     "arrow/endian.cinch",
     "arrow/mapped.cinch",
-    "arrow/buf.cinch"
+    "arrow/buf.cinch",
+    "arrow/view.cinch"
    ],
    "false": "proofs/false/read-bounds"
   },
   "parser/no-fault": {
-   "claim": "no trap is reachable from any input in the IPC reader (arrow/ipc, metadata, array, endian, mapped and buf): every nat/from-i64 carries its 0 <= x evidence, every Nat subtraction its bound, nothing divides, and every other machine operation is a total wrapping or checked form. Outside the claim: running out of memory or stack; arrow/compress, whose codecs are Rust and which allocates the length a compressed buffer states, up to 65,536 times the bytes stored; a mapped file cut short while it is read, and the column kernels and slot views' loads, as in parser/bounds. Checked with cinch-flatbuffers' branch proofs/parser-set, not a release",
+   "claim": "no trap is reachable from any input in the IPC reader (arrow/ipc, metadata, array, endian, mapped, buf and view): every nat/from-i64 carries its 0 <= x evidence, every Nat subtraction its bound, nothing divides, and every other machine operation is a total wrapping or checked form. Outside the claim: running out of memory or stack; arrow/compress, whose codecs are Rust and which allocates the length a compressed buffer states, up to 65,536 times the bytes stored; a mapped file cut short while it is read, and the column kernels and slot views' loads, as in parser/bounds. Checked with cinch-flatbuffers' branch proofs/parser-set, not a release",
    "status": "partial",
    "tested": "that a load from a mapping cannot fault, which rests on the mapping's address and size as in parser/bounds",
    "check": "proofs/read-check.cinch",
@@ -138,7 +142,8 @@
     "arrow/array.cinch",
     "arrow/endian.cinch",
     "arrow/mapped.cinch",
-    "arrow/buf.cinch"
+    "arrow/buf.cinch",
+    "arrow/view.cinch"
    ],
    "false": "proofs/false/read-no-fault"
   },
@@ -178,6 +183,11 @@
    "help": "malformed.cinch built by Stage 3: malformed files, each refused for its reason, one through a mapping (writes nothing back)",
    "sandbox": "build",
    "script": "steps/malformed.sh"
+  },
+  "hidden": {
+   "help": "programs outside arrow/view that forge a slice of mapped memory, each refused by Stage 3 for its reason, and one that uses it rightly",
+   "sandbox": "build",
+   "script": "steps/hidden.sh"
   },
   "malformed-compare": {
    "help": "malformed files read by cinch-arrow (Stage 3), arrow-rs and pyarrow side by side (writes nothing back)",
@@ -280,7 +290,7 @@
     "not_relied_on": "no proof here is by bv_decide; cinch-flatbuffers' lemmas that are belong to its own claims"
    },
    "sat-checker": {
-    "not_relied_on": "no prim the port reaches carries a body marked justify verify; arrow/buf's prims are trusted, in the row raw-loads"
+    "not_relied_on": "no prim the port reaches carries a body marked justify verify; arrow/buf's and arrow/view's prims are trusted, in the row raw-loads"
    },
    "core-recheck": {
     "relied_on_by": "every claim"
@@ -325,7 +335,7 @@
     "note": "the soundness of Cinch's effect checker is under audit; a way nobody has found would be missed"
    },
    "raw-loads": {
-    "assumed": "arrow/buf's 10 prims load the byte or word at the address they are given, and nothing else",
+    "assumed": "arrow/buf's 7 prims and arrow/view's 3 load the byte or word at the address they are given, and nothing else",
     "relied_on_by": [
      "parser/bounds",
      "parser/no-fault",
@@ -334,9 +344,9 @@
      "effects/capability-only"
     ],
     "prims": [
-     "arrow/buf.cinch:raw-u8",
-     "arrow/buf.cinch:raw-le32",
-     "arrow/buf.cinch:raw-le64",
+     "arrow/view.cinch:raw-u8",
+     "arrow/view.cinch:raw-le32",
+     "arrow/view.cinch:raw-le64",
      "arrow/buf.cinch:slot-s8",
      "arrow/buf.cinch:slot-u8",
      "arrow/buf.cinch:slot-s16",
@@ -348,7 +358,7 @@
     "tested": "main.cinch's round trip through a mapped file, and gold's SUMS mode, which compares every column's kernel, view and checked reads"
    },
    "mapping": {
-    "assumed": "a mapped file holds the bytes the kernel reported, at the address it gave, until foreign/managed unmaps it after its last slice; only arrow/mapped calls buf-mapped, which states them",
+    "assumed": "a mapped file holds the bytes the kernel reported, at the address it gave, until foreign/managed unmaps it after its last slice; only arrow/mapped calls arrow/view's view-mapped, which states them",
     "relied_on_by": [
      "parser/bounds",
      "parser/no-fault"
@@ -449,7 +459,7 @@
     "not_shown": "arrow/compress, which calls the Rust codecs, is outside the claim; arrow/mapped's munmap is a system call in a prim's assembly, which the list does not hold; nor does it hold the runtime built-ins the standard library uses"
    },
    "raw-memory": {
-    "used": "arrow/buf loads from a mapped file by address, through 10 prims; the reader's loads carry a proved bound, the column kernels and slot views check their range once",
+    "used": "arrow/buf and arrow/view load from a mapped file by address, through 10 prims; the reader's loads carry a proved bound, the column kernels and slot views check their range once",
     "not_shown": "that the kernels' and views' loads are in bounds, which kernel/bounds says is not proved. No prim here stores, and arrow/mapped's unmap is outside the effects claims"
    },
    "caller-buffers": {

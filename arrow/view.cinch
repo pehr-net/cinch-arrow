@@ -1,0 +1,141 @@
+-- | A slice of mapped memory that cannot be made up. `View` is abstract: outside this module
+-- one can be neither built nor taken apart, so a view's address and length come from
+-- `view-mapped`, which states what the kernel mapped, or from `view-cut`, proved inside the
+-- view it cuts. A read therefore tests its own position against the length and nothing else.
+--
+-- A view holds the mapping in a `Managed` handle, as Arrow C++'s buffers hold their parent:
+-- the mapping stays open while any slice, array or table viewing it is alive, and the last one
+-- dropped unmaps it. The address is used only inside `with-managed`, which keeps the handle
+-- alive across the load.
+--
+-- This module does no input or output: `arrow/mapped` opens and maps the file.
+
+import data/bytes-builder (BytesBuilder)
+import data/bytes-builder as bytes-builder
+import data/bytes as bytes
+import data/core (Err, Ok, Result)
+import data/nat as nat
+import foreign/managed as managed
+
+export View, view-mapped, view-len, view-cut, view-bytes, view-u8, view-le32, view-le64, with-view
+export Mapping, mapping-addr, mapping-size, raw-u8, raw-le32, raw-le64
+
+-- | A live mapping: its address and length in bytes, inside the handle that unmaps it.
+data Mapping = { maddr: I64, msize: I64 }
+
+mapping-addr: Mapping -> I64
+mapping-addr mp = mp.maddr
+
+mapping-size: Mapping -> I64
+mapping-size mp = mp.msize
+
+-- | `Mapped m a n`: the `n` bytes at address `a`, all of them inside the mapping `m`. The
+-- constructor is not exported.
+data View
+  | Mapped (Managed Mapping) I64 I64
+
+-- | The whole of the mapping of `size` bytes at `addr`, which `release` unmaps when its last
+-- view is dropped. Trusted: every bound on mapped memory rests on this address and size. It is
+-- `[IO]` though it does none, so no pure function, the readers' included, can call it.
+view-mapped: I64 -> I64 -> ReclaimFn Mapping -> [IO] View
+view-mapped addr size release = do
+  let held = managed/new (Mapping { maddr = addr, msize = size }) release
+  Mapped held addr size
+
+view-len: View -> I64
+view-len v = case v of
+  Mapped _ _ n -> n
+
+-- | `f` given the view's address, run while the mapping is borrowed, so it cannot be
+-- unmapped before `f` returns. `f` must not return the address.
+with-view: forall b. View -> (I64 -> b) -> b
+with-view v f = case v of
+  Mapped m a _ -> with-managed m (\r -> f a)
+
+-- Loads by address, which check nothing: `view-*` below prove their bound, and `arrow/buf`'s
+-- column kernels check their range first.
+
+-- | The byte at address `a + i`. Unaligned loads are fine on both targets.
+prim raw-u8: I64 -> I64 -> U8
+  unsafe llvm {
+    %p = inttoptr i64 %0 to ptr
+    %q = getelementptr i8, ptr %p, i64 %1
+    %v = load i8, ptr %q, align 1
+    ret i8 %v
+  }
+
+-- | The little-endian 32-bit word at `a + i`. Little-endian targets only, so
+-- a big-endian build fails at compile time rather than reading wrong values.
+prim raw-le32: I64 -> I64 -> U32
+  unsafe llvm {
+    %p = inttoptr i64 %0 to ptr
+    %q = getelementptr i8, ptr %p, i64 %1
+    %v = load i32, ptr %q, align 1
+    ret i32 %v
+  } when endian little
+
+prim raw-le64: I64 -> I64 -> U64
+  unsafe llvm {
+    %p = inttoptr i64 %0 to ptr
+    %q = getelementptr i8, ptr %p, i64 %1
+    %v = load i64, ptr %q, align 1
+    ret i64 %v
+  } when endian little
+
+-- The proved loads take the length as a plain argument, `n`, since upstream Cinch does not
+-- read a guard that calls a function of ours as the precondition does.
+
+-- | Byte `i` of the `n` bytes at address `a`, and the little-endian word of 4 or 8 bytes from
+-- byte `i`: each caller proves the whole of it inside.
+mapped-u8: (0 <= i, i < n) => (n: I64) -> (a: I64) -> (i: I64) -> U8
+mapped-u8 n a i = raw-u8 a i
+
+mapped-le32: (0 <= i, i + 4 <= n) => (n: I64) -> (a: I64) -> (i: I64) -> U32
+mapped-le32 n a i = raw-le32 a i
+
+mapped-le64: (0 <= i, i + 8 <= n) => (n: I64) -> (a: I64) -> (i: I64) -> U64
+mapped-le64 n a i = raw-le64 a i
+
+-- | `len` bytes from `pos` of a view, sharing the mapping, or `e pos` outside it.
+view-cut: forall e. (I64 -> e) -> View -> I64 -> I64 -> Result e View
+view-cut e v pos len = case v of
+  Mapped m a n ->
+    if 0 <= pos && 0 <= len && len <= n && nat/from-i64 pos <= nat/from-i64 n - nat/from-i64 len
+      then Ok (Mapped m (cut-within n a pos len) len)
+      else Err (e pos)
+
+-- | The address of the `len` bytes from `pos` of the `n` at `a`, proved inside them.
+cut-within: (0 <= pos, 0 <= len, pos + len <= n) => (n: I64) -> (a: I64) -> (pos: I64) -> (len: I64) -> I64
+cut-within n a pos len = wrapping-add-i64 a pos
+
+view-u8: forall e. (I64 -> e) -> View -> I64 -> Result e U8
+view-u8 e v i = case v of
+  Mapped m a n -> if 0 <= i && i < n then Ok (with-managed m (\r -> mapped-u8 n a i)) else Err (e i)
+
+view-le32: forall e. (I64 -> e) -> View -> I64 -> Result e U32
+view-le32 e v i = case v of
+  Mapped m a n ->
+    if 0 <= i && 4 <= n && nat/from-i64 i <= nat/from-i64 n - 4 then Ok (with-managed m (\r -> mapped-le32 n a i))
+      else Err (e i)
+
+view-le64: forall e. (I64 -> e) -> View -> I64 -> Result e U64
+view-le64 e v i = case v of
+  Mapped m a n ->
+    if 0 <= i && 8 <= n && nat/from-i64 i <= nat/from-i64 n - 8 then Ok (with-managed m (\r -> mapped-le64 n a i))
+      else Err (e i)
+
+-- | The view's bytes, copied.
+view-bytes: View -> Bytes
+view-bytes v = case v of
+  Mapped m a n -> if 0 <= n then
+      let k = nat/from-i64 n in
+      with-managed m (\r -> bytes-builder/finish (push-mapped n a k 0 (bytes-builder/with-capacity n)))
+    else bytes/new 0
+
+-- | Bytes `i` onward of the `n` at address `a`, `k` of them at most, pushed onto `bb`.
+push-mapped: I64 -> I64 -> Nat -> I64 -> BytesBuilder %1 -> BytesBuilder
+push-mapped n a k i bb =
+  if k == 0 then bb
+    else if 0 <= i && i < n then
+      push-mapped n a (k - 1) (wrapping-add-i64 i 1) (bytes-builder/push-u8 bb (mapped-u8 n a i))
+    else bb
