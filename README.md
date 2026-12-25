@@ -230,10 +230,13 @@ library, and `--route rust|python` into a crate's static library or a wheel
 (cinch-bindings' project/README.md, "Library mode" and "Routes", give what it does and
 the rule a caller keeps).
 
-**The times below come from a Cinch with patches of ours that Cinch does not have yet**, unless a
-column says unpatched or pinned. A program you build with Cinch's own `cinch build` may be slower:
-without patch 0011 the column sums took 11 to 23 times as long. That patch reaches a program only
-through our driver, `cinch-project`, never through `cinch build`, whichever compiler has it.
+**On Cinch as it is today, cinch-arrow is about 4 to 8 times slower than arrow-rs.** The times and charts
+below come from a Cinch with 13 patches of ours that Cinch does not have, unless a column says unpatched
+or pinned, and there it is 1.6 to 3.3 times faster. The first figure is from a short trial on a busy
+machine on 2026-12-25, at Cinch `dd48b4847` with no patches; a timed run will replace it. Most of the
+difference is patch 0011, which puts the library's arithmetic in line: without it the column sums took 11
+to 23 times as long. That patch reaches a program only through our driver, `cinch-project`, never through
+`cinch build`, whichever compiler has it.
 
 ### The newest run
 
@@ -268,7 +271,8 @@ Every difference is significant at p < 0.05 (Wilcoxon's signed-rank test on the 
 them by default, once per column and batch, and would check text too if the file held any
 (`ArrayDataBuilder::build` calls `validate_data`; only an `unsafe` setting turns it off). pyarrow's reader
 was called without its `validate(full=True)`. So part of the lead over arrow-rs is work cinch-arrow does
-not do here, and how much has not been measured.
+not do here. In the trial above, with every library checking every value, that work was 1 ms or less of
+arrow-rs's 20 to 24 ms a call.
 
 The Cinch side runs: the `compare` step builds `compare.cinch` on
 patched Stage 3 at `--opt 2` with both routes and the crates manifest `routes/crates`, and
