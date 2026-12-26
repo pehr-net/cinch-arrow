@@ -1,0 +1,119 @@
+-- | The check of the compute claims (port.json "proofs", compute:*). Building it with Stage 3 checks
+-- compute/slots, select, aggregate, compare, boolean and table whole. Run, it filters, takes, slices, sums and
+-- compares a column of five slots, one null, and exits 0 when each answer is right, a row outside the column is
+-- refused, and every twin of a false program holds.
+
+import arrow/array (arr-from-bools, arr-from-ints, arr-from-strings, arr-int, ArrowArray, Batch, field, Table, TInt, TUtf8)
+import arrow/buf (ArrowError, Unsupported)
+import compute/aggregate (count, max, min, sum, sum-checked, sum-float)
+import compute/boolean as boolean
+import compute/compare (gt, lt-eq, scalar-float, scalar-int)
+import compute/select (filter, slice, take)
+import compute/table (filter-batch, fold-batches, map-batches, project)
+import data/bool (not)
+import data/core (Cons, Err, List, Nil, None, Ok, Option, Result, Some)
+import data/machine (f64-bits)
+import proofs/compute-twins (compute-twins-hold)
+
+same: Option I64 -> Option I64 -> Bool
+same x y = case (x, y) of
+  (Some a, Some b) -> eq-i64 a b
+  (None, None) -> True
+  _ -> False
+
+-- | Whether an array's slots from `i` are `xs` and no more.
+holds-only: ArrowArray -> I64 -> List (Option I64) -> Bool
+holds-only a i xs = case xs of
+  Nil -> eq-i64 a.len i
+  Cons x rest -> (case arr-int a i of
+    Ok y -> same x y && holds-only a (wrapping-add-i64 i 1) rest
+    Err _ -> False)
+
+gives: Result ArrowError ArrowArray -> List (Option I64) -> Bool
+gives r xs = case r of
+  Ok a -> holds-only a 0 xs
+  Err _ -> False
+
+-- | The rows of `a` above `low` and at most `high`.
+between: ArrowArray -> I64 -> I64 -> Result ArrowError ArrowArray
+between a low high = do
+  above <-? gt a (scalar-int low)
+  within <-? lt-eq a (scalar-int high)
+  both <-? boolean/and above within
+  filter a both
+
+-- | How many rows of two batches of `a` are above `low`.
+rows-above: ArrowArray -> I64 -> Result ArrowError I64
+rows-above a low =
+  let b = Batch { rows = a.len, columns = [a] } in
+  let t = Table { schema = [field "x" True (TInt 64 True)], metadata = Nil, batches = [b, b] } in
+  do
+    kept <-? map-batches (\x -> above-in low x) t
+    fold-batches (\n x -> Ok (wrapping-add-i64 n x.rows)) 0 kept
+
+-- | A text column stops `filter-batch`, which drops none, and `project` leaves it out.
+text-refused: ArrowArray -> Bool
+text-refused a =
+  let names = arr-from-strings [Some "a", None, Some "b", Some "c", Some "d"] in
+  let t = Table { schema = [field "name" True TUtf8, field "x" True (TInt 64 True)], metadata = Nil,
+          batches = [Batch { rows = a.len, columns = [names, a] }] } in
+  let keep = \b -> filter-batch b (arr-from-bools [Some True, Some False, Some True, Some False, None]) in
+  let whole = case map-batches keep t of
+        Err (Unsupported _) -> True
+        _ -> False in
+  whole && (case (do
+      ints <-? project [1] t
+      map-batches keep ints) of
+    Ok k -> (case k.batches of
+      Cons b Nil -> eq-i64 b.rows 2 && (case b.columns of
+        Cons x Nil -> holds-only x 0 [Some 5, Some (-7)]
+        _ -> False)
+      _ -> False)
+    Err _ -> False)
+
+above-in: I64 -> Batch -> Result ArrowError Batch
+above-in low b = case b.columns of
+  Nil -> Ok b
+  Cons x _ -> do
+    mask <-? gt x (scalar-int low)
+    filter-batch b mask
+
+refused: Result ArrowError ArrowArray -> Bool
+refused r = case r of
+  Ok _ -> False
+  Err _ -> True
+
+answers: Result ArrowError (Option I64) -> Option I64 -> Bool
+answers r x = case r of
+  Ok y -> same y x
+  Err _ -> False
+
+answers-float: Result ArrowError (Option F64) -> F64 -> Bool
+answers-float r x = case r of
+  Ok (Some y) -> eq-u64 (f64-bits y) (f64-bits x)
+  _ -> False
+
+counts: Result ArrowError I64 -> I64 -> Bool
+counts r n = case r of
+  Ok m -> eq-i64 m n
+  Err _ -> False
+
+main: Int
+main =
+  let a = arr-from-ints [Some 5, None, Some (-7), Some 9, Some 2] in
+  let none = arr-from-ints [None, None] in
+  if not (compute-twins-hold ()) then 1
+    else if not (gives (filter a (arr-from-bools [Some True, Some True, Some False, None, Some True])) [Some 5, None, Some 2]) then 2
+    else if not (gives (filter a (arr-from-bools [Some False, Some False, Some True])) [Some (-7)]) then 3
+    else if not (gives (take a (arr-from-ints [Some 3, None, Some 3, Some 1])) [Some 9, None, Some 9, None]) then 4
+    else if not (refused (take a (arr-from-ints [Some 5]))) || not (refused (take a (arr-from-ints [Some (-1)]))) then 5
+    else if not (gives (slice a 1 3) [None, Some (-7), Some 9]) || not (gives (slice a 5 0) []) then 6
+    else if not (refused (slice a 4 2)) || not (refused (slice a (-1) 1)) || not (refused (slice a 0 (-1))) then 7
+    else if not (answers (sum a) (Some 9)) || not (answers (sum-checked a) (Some 9)) || not (answers (sum none) None) then 8
+    else if not (answers (min a) (Some (-7))) || not (answers (max a) (Some 9)) || not (answers (min none) None) then 9
+    else if not (gives (between a (-7) 5) [Some 5, Some 2]) || not (refused (gt a (scalar-float 2.0))) then 12
+    else if not (answers-float (sum-float (scalar-float 2.5)) 2.5) then 13
+    else if not (counts (rows-above a 2) 4) then 14
+    else if not (text-refused a) then 15
+    else if not (counts (count a) 4) then 10
+    else 0

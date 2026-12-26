@@ -900,9 +900,9 @@ sum-arrays f columns acc = case acc of
       Err e -> Err e
 
 -- | `k` given a view of integer array `a`'s slots (`int-slot-of`, `uint-slot-of`, `sum-int-view`)
--- that enters its mappings once, where a read through `arr-int` enters them per slot
--- and allocates its answer. The view cannot leave `k`. `None` for an array not of integers or not in a mapping:
--- read that one through `arr-int`.
+-- that enters its buffers once, where a read through `arr-int` enters them per slot
+-- and allocates its answer. The view cannot leave `k`. `None` for an array not of integers or
+-- whose buffers are too short.
 with-int-array: forall r. ArrowArray -> (forall s. Option (IntSlots s) -> r) -> r
 with-int-array a k = case int-width a.kind of
   None -> k None

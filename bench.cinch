@@ -2,7 +2,9 @@
 -- on the command line and does one thing with it, so a run's wall time, less
 -- a `start` run's, is the cost of that thing.
 --
---   bench MODE PATH
+--   bench MODE PATH [memory]
+--
+-- `memory` copies the file into memory and reads the copy, for the cost of the same work there.
 --
 -- start: return at once, the process start-up every other mode also pays.
 -- scan: map the file and read its table in place. sum: also add up every
@@ -19,9 +21,10 @@
 -- command line.
 
 import arrow/array (array-sum, array-sum-reader, array-sum-slots, ArrowArray, Batch, sum-columns, table-rows)
-import arrow/buf (ArrowError, Buf, buf-sum-i64, buf-sum-i64-unproved, i64-text, nat-of, rd-i64)
+import arrow/buf (ArrowError, Buf, buf-bytes, buf-of, buf-sum-i64, buf-sum-i64-unproved, i64-text, nat-of, rd-i64)
 import arrow/ipc (ipc-read-skip-validation)
 import arrow/mapped (map-file)
+import data/bool (not)
 import data/core (Cons, Err, List, Nil, Ok, Result)
 import data/nat as nat
 import data/option as option
@@ -61,10 +64,10 @@ sum-arrays mode arrays acc = case arrays of
     sum-arrays mode rest (wrapping-add-i64 acc s)
 
 -- | Read the mapped file and add it up as `mode` says.
-report: String -> Result ArrowError Buf -> [IO] Int
-report mode mapped = case mapped of
+report: Bool -> String -> Result ArrowError Buf -> [IO] Int
+report copied mode mapped = case mapped of
   Err _ -> 2
-  Ok file -> case ipc-read-skip-validation file of
+  Ok file -> case ipc-read-skip-validation (if copied then buf-of (buf-bytes file) else file) of
     Err _ -> 2
     Ok t -> do
       let total = if mode == "sum" then sum-columns array-sum t
@@ -86,5 +89,10 @@ main = do
       if mode == "start" then 0
         else do
           mapped <- map-file (path/from-string path)
-          report mode mapped
+          report False mode mapped
+    Ok (Cons mode (Cons path (Cons place Nil))) ->
+      if not (place == "memory") then 64
+        else do
+          mapped <- map-file (path/from-string path)
+          report True mode mapped
     _ -> 64

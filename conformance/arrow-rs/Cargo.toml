@@ -16,8 +16,11 @@ publish = false
 # Apache-2.0. arrow-rs at the release competitors/ pins. Default features off: no IPC
 # compression, whose codecs would bring C; the gold files this reads are uncompressed.
 arrow-array = { version = "60.2.0", default-features = false }
+arrow-arith = { version = "60.2.0", default-features = false }
 arrow-ipc = { version = "60.2.0", default-features = false }
+arrow-ord = { version = "60.2.0", default-features = false }
 arrow-schema = { version = "60.2.0", default-features = false }
+arrow-select = { version = "60.2.0", default-features = false }
 
 [profile.release]
 panic = "abort"

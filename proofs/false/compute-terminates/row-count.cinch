@@ -1,0 +1,10 @@
+-- | False terminates: compute/select.cinch's `gather` counting its rows up to `n` by a wrapping step,
+-- which need not come nearer to `n`.
+import data/core
+
+#[decreases(n - j)]
+gather: I64 -> I64 -> I64 -> I64
+gather n j p = if eq-i64 j n then p else gather n (wrapping-add-i64 j 1) (wrapping-add-i64 p 8)
+
+main: Int
+main = if eq-i64 (gather 3 0 0) 24 then 0 else 1

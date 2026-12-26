@@ -1,0 +1,12 @@
+-- | False terminates: compute/select.cinch's `keep-ones` ending when the mask word is empty, its count of
+-- slots left untouched, so its measure never falls.
+import data/core
+
+#[decreases(k)]
+keep-ones: (k: Nat) -> U64 -> I64 -> I64
+keep-ones k m p =
+  if k == 0 || eq-u64 m 0 then p
+    else keep-ones k (bit-and-u64 m (wrapping-sub-u64 m 1)) (wrapping-add-i64 p 1)
+
+main: Int
+main = if eq-i64 (keep-ones 3 5 0) 2 then 0 else 1

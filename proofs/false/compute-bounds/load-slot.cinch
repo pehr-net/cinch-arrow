@@ -1,0 +1,11 @@
+-- | False bounds: compute/slots.cinch's `load-slot`, one slot past the count (`i <= n`).
+import data/core
+
+slot-at: (0 <= i, i < n) => (n: I64) -> (a: I64) -> (i: I64) -> I64
+slot-at n a i = wrapping-add-i64 a i
+
+load-slot: I64 -> I64 -> I64 -> I64
+load-slot n a i = if 0 <= i && i <= n then slot-at n a i else 0
+
+main: Int
+main = if eq-i64 (load-slot 4 0 1) 1 then 0 else 1

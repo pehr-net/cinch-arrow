@@ -1,0 +1,174 @@
+-- | A column compared with one value: `eq`, `neq`, `lt`, `lt-eq`, `gt` and `gt-eq`, as arrow-rs 60.2.0's
+-- arrow-ord has them (docs/verbs.md, "Comparison and logic"). The value is an array of one slot, as an
+-- arrow-rs `Scalar` is, of the column's own type.
+--
+-- Integers, floats, dates, times, timestamps, durations, and decimals of 32 and 64 bits. A null slot
+-- answers null, and a null value answers null for every slot. Floats go by IEEE 754's totalOrder: a NaN
+-- equals a NaN of the same bits, and -0 is below 0.
+
+#![deny(undeclared-diverges)]
+
+import arrow/array (ArrowArray, arr-from-ints, arrays-of, ArrowType, fixed-bytes, Micro, Milli, Nano, NoDict, Second, TDate, TDecimal, TDuration, TFloat, TimeUnit, TInt, TNull, TTime, TTimestamp)
+import arrow/buf (ArrowError, bitmap-bytes, Buf, buf-of, Malformed, nat-of, Truncated, with-base, WrongType)
+import compute/slots (bit-set, bits-hold, booleans, Flipped, holds, key, load-int, low-bits, new-out, ones, Order, out-buf, out-limit, Plain, put-word, Total, with-bits, words-of)
+import data/bool (not)
+import data/bytes as bytes
+import data/core (Cons, Err, Nil, None, Ok, Option, Result, Some)
+import data/machine (bit-xor-u64, f64-bits)
+
+export eq, neq, lt, lt-eq, gt, gt-eq, scalar-int, scalar-float
+
+-- Values ----------------------------------------------------------------------
+
+-- | An int64 and a float64 to compare a column with.
+scalar-int: I64 -> ArrowArray
+scalar-int x = arr-from-ints [Some x]
+
+scalar-float: F64 -> ArrowArray
+scalar-float x =
+  let e = buf-of (bytes/new 0) in
+  let b = new-out 8 in
+  let lim = out-limit b in
+  let _ = put-word b lim 0 (wrapping-u64-to-i64 (f64-bits x)) in
+  ArrowArray { kind = TFloat 64, len = 1, nulls = 0, validity = e, offsets = e, values = buf-of b, sizes = e,
+          variadic = Nil, children = arrays-of Nil, dict = NoDict }
+
+-- Types -----------------------------------------------------------------------
+
+-- | How the slots of a type are read as numbers: their width in bytes, whether signed, and the order.
+data Number = { width: I64, signed: Bool, order: Order }
+
+-- | The number both types hold, None where they differ or hold none.
+number: ArrowType -> ArrowType -> Option Number
+number s t =
+  let w = fixed-bytes s in
+  let narrow = eq-i64 w 1 || eq-i64 w 2 || eq-i64 w 4 || eq-i64 w 8 in
+  let same = narrow && eq-i64 w (fixed-bytes t) in
+  let when = \ok sign o -> if ok then Some (Number { width = w, signed = sign, order = o }) else None in
+  case (s, t) of
+    (TInt _ x, TInt _ y) -> when (same && x == y) x (if eq-i64 w 8 && not x then Flipped else Plain)
+    (TFloat _, TFloat _) -> when same True Total
+    (TDate _, TDate _) -> when same True Plain
+    (TTime u _, TTime v _) -> when (same && eq-i64 (unit u) (unit v)) True Plain
+    (TTimestamp u x, TTimestamp v y) -> when (eq-i64 (unit u) (unit v) && same-zone x y) True Plain
+    (TDuration u, TDuration v) -> when (eq-i64 (unit u) (unit v)) True Plain
+    (TDecimal _ p x, TDecimal _ q y) -> when (same && eq-i64 p q && eq-i64 x y) True Plain
+    _ -> None
+
+unit: TimeUnit -> I64
+unit u = case u of
+  Second -> 0
+  Milli -> 1
+  Micro -> 2
+  Nano -> 3
+
+same-zone: Option String -> Option String -> Bool
+same-zone x y = case (x, y) of
+  (Some a, Some b) -> a == b
+  (None, None) -> True
+  _ -> False
+
+-- Comparisons -----------------------------------------------------------------
+
+-- | What a slot is tested for against the value. The other three are the negations of these.
+data Test
+  | Equal
+  | Below
+  | Above
+
+eq: ArrowArray -> ArrowArray -> Result ArrowError ArrowArray
+eq a s = compare Equal 0 a s
+
+neq: ArrowArray -> ArrowArray -> Result ArrowError ArrowArray
+neq a s = compare Equal ones a s
+
+lt: ArrowArray -> ArrowArray -> Result ArrowError ArrowArray
+lt a s = compare Below 0 a s
+
+lt-eq: ArrowArray -> ArrowArray -> Result ArrowError ArrowArray
+lt-eq a s = compare Above ones a s
+
+gt: ArrowArray -> ArrowArray -> Result ArrowError ArrowArray
+gt a s = compare Above 0 a s
+
+gt-eq: ArrowArray -> ArrowArray -> Result ArrowError ArrowArray
+gt-eq a s = compare Below ones a s
+
+-- | `a`'s slots tested against the one slot of `s`, each answer flipped where `flip` is all ones.
+compare: Test -> U64 -> ArrowArray -> ArrowArray -> Result ArrowError ArrowArray
+compare t flip a s =
+  if not (eq-i64 s.len 1) then Err (Malformed "a value to compare with is an array of one slot")
+    else case (a.dict, s.dict) of
+      (NoDict, NoDict) -> (case (a.kind, s.kind) of
+        (TNull, TNull) -> all-null a.len
+        _ -> (case number a.kind s.kind of
+          None -> Err WrongType
+          Some num ->
+            if not (holds a.values a.len num.width && bits-hold a.validity a.len) then Err (Truncated a.len)
+              else if not (holds s.values 1 num.width && bits-hold s.validity 1) then Err (Truncated 1)
+              else if not (with-bits s.validity (\v -> bit-set 1 v 0)) then all-null a.len
+              else do
+                bits <-? test-slots t flip num a s
+                Ok (booleans a.len a.validity bits)))
+      _ -> Err WrongType
+
+-- | `n` nulls.
+all-null: I64 -> Result ArrowError ArrowArray
+all-null n =
+  if n < 0 then Err (Malformed "a negative length")
+    else
+      let size = bitmap-bytes n in
+      let out = new-out size in
+      let lim = out-limit out in
+      let done = clear-words out lim (words-of n) 0 in
+      do
+        bits <-? out-buf out size (if size <= wrapping-shl-i64 done 3 then size else (-1))
+        Ok (booleans n bits bits)
+
+#[decreases(k)]
+clear-words: (out: Bytes) -> (lim: { l: I64 | l + 8 <= bytes/len-i64 out }) -> (k: Nat) -> I64 -> I64
+clear-words out lim k j =
+  if k == 0 then j
+    else
+      let _ = put-word out lim (wrapping-shl-i64 j 3) 0 in
+      let next = wrapping-add-i64 j 1 in
+      clear-words out lim (k - 1) next
+
+test-slots: Test -> U64 -> Number -> ArrowArray -> ArrowArray -> Result ArrowError Buf
+test-slots t flip num a s =
+  let n = a.len in
+  let size = bitmap-bytes n in
+  let out = new-out size in
+  let lim = out-limit out in
+  let x = with-base s.values (\p -> key num.order (load-int 1 num.width num.signed p 0)) in
+  let words = words-of n in
+  let done = with-base a.values (\p -> test-words out lim t num.order flip x n num.width num.signed p words 0) in
+  out-buf out size (if size <= wrapping-shl-i64 done 3 then size else (-1))
+
+-- | The answers for row words `j` onward, `k` words, each written whole; the words written in all.
+#[decreases(k)]
+test-words: (out: Bytes) -> (lim: { l: I64 | l + 8 <= bytes/len-i64 out }) -> Test -> Order -> U64 -> I64 -> I64 -> I64 -> Bool -> I64 -> (k: Nat) -> I64 -> I64
+test-words out lim t o flip x n w is-signed a k j =
+  if k == 0 then j
+    else
+      let base = wrapping-shl-i64 j 6 in
+      let m = bit-xor-u64 (test-rows t o x n w is-signed a 64 base 0 0) flip in
+      let bits = low-bits m (wrapping-sub-i64 n base) in
+      let _ = put-word out lim (wrapping-shl-i64 j 3) (wrapping-u64-to-i64 bits) in
+      let next = wrapping-add-i64 j 1 in
+      test-words out lim t o flip x n w is-signed a (k - 1) next
+
+-- | The answers for rows `i` onward, `k` of them, as bits from bit `up`.
+#[decreases(k)]
+test-rows: Test -> Order -> I64 -> I64 -> I64 -> Bool -> I64 -> (k: Nat) -> I64 -> U32 -> U64 -> U64
+test-rows t o x n w is-signed a k i up acc =
+  if k == 0 then acc
+    else
+      let y = key o (load-int n w is-signed a i) in
+      let hit = case t of
+            Equal -> eq-i64 y x
+            Below -> y < x
+            Above -> x < y
+      in
+      let acc2 = if hit then bit-or-u64 acc (wrapping-shl-u64 1 up) else acc in
+      test-rows t o x n w is-signed a (k - 1) (wrapping-add-i64 i 1) (wrapping-add-u32 up 1) acc2

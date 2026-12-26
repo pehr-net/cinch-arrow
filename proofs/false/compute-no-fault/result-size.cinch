@@ -1,0 +1,9 @@
+-- | False no-fault: compute/slots.cinch's `new-out` taking a size to a count without its `0 <= x` test.
+import data/core
+import data/nat as nat
+
+room: I64 -> Nat
+room size = nat/from-i64 size + 8
+
+main: Int
+main = if room 8 == 16 then 0 else 1

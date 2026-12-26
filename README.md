@@ -20,6 +20,11 @@ but one, a sum loop marked `#[diverges]` that only the timing programs call, to 
 counter a termination proof needs. How the library is made, and why, is
 [docs/design.md](docs/design.md).
 
+Arrow's calculations have begun ([Compute](#compute)): `filter`, `take`, `slice`, the count, sums, least and
+greatest, comparisons with one value, and `and`, `or` and `not`. Every case is compared with arrow-rs and
+pyarrow. Their proofs, too, are about staying inside a buffer and ending; that an answer is right, and that
+`filter` keeps the rows in their order, is tested, not proved.
+
 Not done or not covered: compressed bodies need the codecs of `codecs/`, which are Rust; tensors, sparse
 tensors and Arrow's C data interface are not read or written. The proofs are about termination
 and staying inside a buffer, not that the values read are the right ones, which the gold files
@@ -106,9 +111,42 @@ is dictionary-encoded. `sum-columns` adds up a table's integer columns and passe
 A type or feature this table lists as refused comes back as `Err (Unsupported ...)`. A bad value inside a
 file can still come back as a null: see [Known faults](#known-faults).
 
+## Compute
+
+Arrow's calculations, in modules of their own under `compute/`, as arrow-rs has them. Written so far:
+
+| Verb | Of what | Not yet |
+|---|---|---|
+| `filter`, `take`, `slice` | integers, floats, dates, times, timestamps, durations, 32-bit and 64-bit decimals, booleans, nulls, and dictionary columns by their indices | text, wider decimals, lists, structs |
+| `count` | any array with its own validity | |
+| `sum`, `sum-checked`, `min`, `max` | integers, dates, times, timestamps and durations | sums of decimals; the least and greatest boolean or text |
+| `sum-float` | float64 | float16 and float32 |
+| `min-float`, `max-float` | floats of 16, 32 and 64 bits | |
+| `eq`, `neq`, `lt`, `lt-eq`, `gt`, `gt-eq` | a column with one value of its own type: integers, floats, dates, times, timestamps, durations, 32-bit and 64-bit decimals | two columns; booleans, text, dictionaries |
+| `and`, `or`, `not`, `and-kleene`, `or-kleene` | booleans | |
+| `filter-batch` | every column of a batch, the mask counted once for all; a column `filter` does not take is an error, not dropped | text, as `filter` |
+| `project` | a table with chosen columns, by place, in any order | |
+| `map-batches`, `fold-batches` | a table's batches, one after another, up to the first error | |
+
+- A result has the array's own type. Nulls are counted from the bitmap, never taken from the count a file states.
+- `filter` drops a row whose mask is null. A mask shorter than the array drops the rest, as in arrow-rs;
+  a longer one is refused.
+- `take` gives a null for a null row number, whatever number lies under it, and refuses one outside the array.
+- `slice` shares the array's values. It copies the bitmaps when it starts off a byte, one bit a row.
+- No loop keeps stack for a row: the step `compute` runs every case on a 2 MiB stack, columns of 8,000,000
+  rows among them. Every result's size is known before its buffer is made.
+- `sum` wraps at the column's own width, and is `None` where nothing is valid. `sum-checked` refuses an
+  overflow. A `uint64` answer is its 64 bits in an `I64`.
+- `sum-float` adds in the order arrow-rs does on x86-64 as `cargo` builds it, so its answer is arrow-rs's to
+  the bit: four lanes when no slot is null, two when one is. pyarrow adds pairwise, and its last digits differ.
+- The least and greatest float go by IEEE 754's totalOrder, so a NaN counts, by its sign. So do the comparisons:
+  a NaN equals a NaN of the same bits, and -0 is below 0. pyarrow goes by IEEE 754's own rules there.
+- A comparison's value is an array of one slot (`scalar-int`, `scalar-float`), as arrow-rs's `Scalar` is. A null
+  slot answers null. In `and` and `or` a null on either side does too, but not in the Kleene forms where the other side settles it.
+
 ## What is proved, and what is tested
 
-`run.py prove` has Stage 3 check six claims, and refuse at least one false version of each
+`run.py prove` has Stage 3 check eleven claims, six of the reader and writer and five of the verbs under `compute/`, and refuse at least one false version of each
 ([proofs/result.json](proofs/result.json)). The exact wording, with what is left out, is in
 `port.json` under `proofs`; what the claims rest on is under `environment`.
 
@@ -118,6 +156,14 @@ file can still come back as a null: see [Known faults](#known-faults).
 | `parser/no-fault` | Partly proved | No input makes the reader trap. It rests on the mapping as `parser/bounds` does: a file cut short while it is mapped still faults |
 | `kernel/bounds` | Partly proved | Every index and range taken from a file's data lies in the array it points into. Tested: the column kernels' and slot views' own loads, checked once per buffer, and a union's slots |
 | `effects/pure-core`, `effects/capability-only`, `effects/foreign-listed` | Checked from the types and the source | The reader and writer do no I/O and reach no C symbol; `arrow/mapped` and `arrow/compress`, which do, are outside the first two |
+| `compute:kernel/bounds` | Partly proved | Every load a verb makes is inside the count or size its loop is given, and every store inside the result's own buffer. By reading, not proved: that this count or size is that of the address loaded from |
+| `compute:kernel/no-overflow` | Partly proved | No array makes a verb trap. A load by address rests on its address and size, as in `compute:kernel/bounds`; running out of memory is left out, and a `take`'s result is as large as its row numbers ask |
+| `compute:kernel/bounded-output` | Partly proved | Every loop of a verb ends. Tested: that a result is no larger than the rows kept or asked for |
+| `compute:effects/pure-core` | Checked from the types and the source | No verb does I/O. Left out: a store into a buffer the caller holds, which no type shows; by reading, a verb stores only into buffers it made |
+| `compute:effects/foreign-listed` | Checked from the source | The verbs reach no C symbol of their own; what the standard library calls is the compiler's |
+
+No claim says that a verb's answer is right, or that `filter` keeps the rows in their order. Both are
+tested: `run.py compute` compares every case with arrow-rs and pyarrow.
 
 Beside the claims:
 
@@ -805,6 +851,8 @@ Cinch generally, and every port adds to them. The items this port met and cites:
 | `arrow/validate.cinch` | `validate-array`, the check of an array's values that the readers make ([Checking every value](#checking-every-value)) |
 | `arrow/compress.cinch` | `ipc-read-buf-compressed`: a scan's LZ4 and Zstandard buffers decoded through the codecs library, the one module with foreign code. One file may decode to 1 GiB (`default-max-out`); past that it is refused with `TooLarge` before the memory is taken. `ipc-read-buf-compressed-within` takes a limit of the caller's |
 | `codecs/` | The codecs library, Rust: one C-ABI function, `cinch_arrow_decompress`, over lz4_flex and ruzstd |
+| `compute/slots.cinch`, `compute/select.cinch`, `compute/aggregate.cinch`, `compute/compare.cinch`, `compute/boolean.cinch`, `compute/table.cinch` | [Compute](#compute): how a slot, a bitmap word and a result are read and made; `filter`, `take` and `slice`; the count, sums, least and greatest; the comparisons; `and`, `or` and `not`; the verbs over a table's batches |
+| `verbs.cinch`, `conformance/compute/judge.py` | The verbs run over a file's columns, and their comparison with arrow-rs and pyarrow |
 | `arrow/integration.cinch` | Arrow's JSON integration format read into a `Table`, and `table-diff`, the comparison Arrow's validators make |
 | `malformed.cinch` | Malformed files, each refused when read for its own reason, one of them mapped |
 | `read-file.cinch`, `conformance/malformed.py` | One file read by path, and such files given to cinch-arrow, arrow-rs and pyarrow side by side |
@@ -838,6 +886,8 @@ bounds and free of traps, down to the length and address of a mapped file. The s
 there is a proof that this length belongs to this address, which is reviewed and tested so far.
 
 <!-- coverage:begin -->
+**Of the whole library, 28% (67 of 236) of the planned features are written** and 26% (63 of 236) tested, counted in 2 lists. The figures below are one list's alone.
+
 Counted by feature, so roughly, against the Rust crates arrow-ipc and arrow-schema 60.2.0, and pyarrow.ipc 25.0.1 where it has more: 91 public features, of which 90 are planned here.
 
 | | of all features | of the planned ones |
@@ -865,8 +915,8 @@ Counted by feature, so roughly, against the Rust crates arrow-select, arrow-ord,
 
 | | of all features | of the planned ones |
 |---|---|---|
-| Code | 0% (0 of 147) | 0% (0 of 146) |
-| Tests | 0% (0 of 147) | 0% (0 of 146) |
+| Code | 4% (6 of 147) | 4% (6 of 146) |
+| Tests | 4% (6 of 147) | 4% (6 of 146) |
 | Proved in bounds | 0% (0 of 147) | 0% (0 of 146) |
 | Proved never to trap | 0% (0 of 147) | 0% (0 of 146) |
 | Proved to end | 0% (0 of 147) | 0% (0 of 146) |
@@ -874,11 +924,24 @@ Counted by feature, so roughly, against the Rust crates arrow-select, arrow-ord,
 
 Code: we have it, for a program in Cinch; what Rust and Python can call is said elsewhere on this page. Tests: its answers were compared with the reference or an official test set. The three proofs of safety are counted apart: in bounds (every read and write by index stays inside its buffer), never to trap (running out of memory or stack is not counted as one), and always to end. All three hold of 0% (0 of 147), which is the one figure the results page gives. Proved right: that it gives the right answer is proved. A proof is of the port's own code: what that calls in the standard library is outside it, unless the claim says otherwise. A function with no read by index, or nothing that can trap, is ticked only where a claim covers it, and a type or a constant has nothing to prove and is not. Computed from the committed list and results, never typed in.
 
-**Not written yet:** `filter`, `filter_record_batch`, `FilterBuilder and FilterPredicate, a mask prepared for reuse`, `prep_null_mask_filter`, `SlicesIterator`, `take`, `take_arrays`, `take_record_batch`, `concat`, `concat_batches`, `slice (arrow-array)`, `zip`, `ScalarZipper, prepared for reuse`, `nullif`, `interleave`, `interleave_record_batch`, `merge`, `merge_n`, `shift`, `BatchCoalescer`, `garbage_collect_dictionary, garbage_collect_any_dictionary`, `union_extract, union_extract_by_id`, `eq`, `neq`, `lt`, `lt_eq`, `gt`, `gt_eq`, `distinct`, `not_distinct`, `in_list, in_list_utf8`, `compare_byte_view`, `make_comparator`, `sort_to_indices`, `sort, sort_limit`, `partial_sort`, `partition_validity`, `lexsort, lexsort_to_indices`, `LexicographicalComparator, FixedLexicographicalComparator`, `rank`, `partition`, `and`, `or`, `and_kleene`, `or_kleene`, `and_not`, `not`, `is_null`, `is_not_null`, `sum_checked, sum_array_checked`, `product`, `product_checked`, `min, min_array, and min_ for each layout`, `max, max_array, and max_ for each layout`, `bool_and`, `bool_or`, `pyarrow: count`, `add`, `add_wrapping`, `sub`, `sub_wrapping`, `mul`, `mul_wrapping`, `div`, `rem`, `neg`, `neg_wrapping`, `multiply_fixed_point, and its checked and dyn forms`, `bitwise_and`, `bitwise_or`, `bitwise_xor`, `bitwise_not`, `bitwise_and_not`, `bitwise_shift_left`, `bitwise_shift_right`, `date_part`, `unary, try_unary, and their _mut forms`, `binary, try_binary, and their _mut forms`, `cast: integer to integer`, `cast: integer and float`, `cast: boolean and number`, `cast: number and string`, `cast: decimal to decimal`, `cast: decimal and integer`, `cast: decimal and float`, `cast: decimal and string`, `cast: dates, times and timestamps to each other`, `cast: dates, times and timestamps to string and back`, `cast: durations and intervals`, `cast: string and binary layouts to each other`, `cast: list layouts to each other, and their items`, `cast: struct by its fields`, `cast: to and from a dictionary`, `cast: to and from run ends`, `can_cast_types`, `display: a value as text`, `parse: a value from text`, `pretty: a table as text`, `base64: encode and decode`, `length, bit_length`, `substring`, `substring_by_char`, `starts_with`, `ends_with`, `contains`, `like, nlike`, `ilike, nilike`, `eq_ignore_ascii_case`, `concat_elements_dyn and its typed forms`, `regexp_is_match`, `regexp_match`, `RowConverter: rows as bytes that compare in order, and back`, `pyarrow: abs, sign`, `pyarrow: exp, expm1, sqrt, power`, `pyarrow: logarithms (ln, log10, log2, log1p, logb)`, `pyarrow: trigonometric and hyperbolic functions`, `pyarrow: round, ceil, floor, trunc, round_to_multiple`, `pyarrow: is_nan, is_inf, is_finite`, `pyarrow: xor, and_not_kleene`, `pyarrow: max_element_wise, min_element_wise`, `pyarrow: case_when, choose, coalesce, replace_with_mask`, `pyarrow: fill_null_forward, fill_null_backward, drop_null`, `pyarrow: index_in, index, indices_nonzero`, `pyarrow: first, last, min_max`, `pyarrow: mean, variance, stddev, skew, kurtosis`, `pyarrow: quantile, median, mode, tdigest, winsorize`, `pyarrow: unique, value_counts, count_distinct`, `pyarrow: cumulative_sum and the other running totals`, `pyarrow: pairwise_diff`, `pyarrow: partition_nth_indices, select_k_unstable`, `pyarrow: rank_quantile, rank_normal`, `pyarrow: inverse_permutation, scatter`, `pyarrow: case, capitals and reversal of text (utf8_upper, ascii_reverse and the like)`, `pyarrow: padding, trimming and centring of text`, `pyarrow: splitting, joining, repeating and replacing of text`, `pyarrow: tests of what text is made of (utf8_is_alpha and the like)`, `pyarrow: utf8_normalize`, `pyarrow: find_substring, count_substring, extract_regex`, `pyarrow: strftime, strptime`, `pyarrow: floor_temporal, ceil_temporal, round_temporal`, `pyarrow: time between two dates (days_between and the like)`, `pyarrow: assume_timezone, local_timestamp, is_dst`, `pyarrow: list_element, list_slice, list_flatten, list_parent_indices`, `pyarrow: make_struct, struct_field, map_lookup`, `pyarrow: random`.
+**Not written yet:** `FilterBuilder and FilterPredicate, a mask prepared for reuse`, `prep_null_mask_filter`, `SlicesIterator`, `take_arrays`, `take_record_batch`, `concat`, `concat_batches`, `zip`, `ScalarZipper, prepared for reuse`, `nullif`, `interleave`, `interleave_record_batch`, `merge`, `merge_n`, `shift`, `BatchCoalescer`, `garbage_collect_dictionary, garbage_collect_any_dictionary`, `union_extract, union_extract_by_id`, `distinct`, `not_distinct`, `in_list, in_list_utf8`, `compare_byte_view`, `make_comparator`, `sort_to_indices`, `sort, sort_limit`, `partial_sort`, `partition_validity`, `lexsort, lexsort_to_indices`, `LexicographicalComparator, FixedLexicographicalComparator`, `rank`, `partition`, `and_not`, `is_null`, `is_not_null`, `product`, `product_checked`, `bool_and`, `bool_or`, `add`, `add_wrapping`, `sub`, `sub_wrapping`, `mul`, `mul_wrapping`, `div`, `rem`, `neg`, `neg_wrapping`, `multiply_fixed_point, and its checked and dyn forms`, `bitwise_and`, `bitwise_or`, `bitwise_xor`, `bitwise_not`, `bitwise_and_not`, `bitwise_shift_left`, `bitwise_shift_right`, `date_part`, `unary, try_unary, and their _mut forms`, `binary, try_binary, and their _mut forms`, `cast: integer to integer`, `cast: integer and float`, `cast: boolean and number`, `cast: number and string`, `cast: decimal to decimal`, `cast: decimal and integer`, `cast: decimal and float`, `cast: decimal and string`, `cast: dates, times and timestamps to each other`, `cast: dates, times and timestamps to string and back`, `cast: durations and intervals`, `cast: string and binary layouts to each other`, `cast: list layouts to each other, and their items`, `cast: struct by its fields`, `cast: to and from a dictionary`, `cast: to and from run ends`, `can_cast_types`, `display: a value as text`, `parse: a value from text`, `pretty: a table as text`, `base64: encode and decode`, `length, bit_length`, `substring`, `substring_by_char`, `starts_with`, `ends_with`, `contains`, `like, nlike`, `ilike, nilike`, `eq_ignore_ascii_case`, `concat_elements_dyn and its typed forms`, `regexp_is_match`, `regexp_match`, `RowConverter: rows as bytes that compare in order, and back`, `pyarrow: abs, sign`, `pyarrow: exp, expm1, sqrt, power`, `pyarrow: logarithms (ln, log10, log2, log1p, logb)`, `pyarrow: trigonometric and hyperbolic functions`, `pyarrow: round, ceil, floor, trunc, round_to_multiple`, `pyarrow: is_nan, is_inf, is_finite`, `pyarrow: xor, and_not_kleene`, `pyarrow: max_element_wise, min_element_wise`, `pyarrow: case_when, choose, coalesce, replace_with_mask`, `pyarrow: fill_null_forward, fill_null_backward, drop_null`, `pyarrow: index_in, index, indices_nonzero`, `pyarrow: first, last, min_max`, `pyarrow: mean, variance, stddev, skew, kurtosis`, `pyarrow: quantile, median, mode, tdigest, winsorize`, `pyarrow: unique, value_counts, count_distinct`, `pyarrow: cumulative_sum and the other running totals`, `pyarrow: pairwise_diff`, `pyarrow: partition_nth_indices, select_k_unstable`, `pyarrow: rank_quantile, rank_normal`, `pyarrow: inverse_permutation, scatter`, `pyarrow: case, capitals and reversal of text (utf8_upper, ascii_reverse and the like)`, `pyarrow: padding, trimming and centring of text`, `pyarrow: splitting, joining, repeating and replacing of text`, `pyarrow: tests of what text is made of (utf8_is_alpha and the like)`, `pyarrow: utf8_normalize`, `pyarrow: find_substring, count_substring, extract_regex`, `pyarrow: strftime, strptime`, `pyarrow: floor_temporal, ceil_temporal, round_temporal`, `pyarrow: time between two dates (days_between and the like)`, `pyarrow: assume_timezone, local_timestamp, is_dst`, `pyarrow: list_element, list_slice, list_flatten, list_parent_indices`, `pyarrow: make_struct, struct_field, map_lookup`, `pyarrow: random`.
 
 **Partly written, and counted as not written:**
 
-- `sum, sum_array`: integers only; it wraps at 64 bits, not at the width of the column; and a column with no values gives 0, where arrow-rs gives none
+- `filter`: fixed-width types up to 64 bits, Bool, Null and dictionary indices; not text, wider decimals, lists or structs
+- `filter_record_batch`: columns of the types filter takes; not text
+- `take`: fixed-width types up to 64 bits, Bool, Null and dictionary indices; not text, wider decimals, lists or structs
+- `slice (arrow-array)`: fixed-width types up to 64 bits, Bool, Null and dictionary indices; not text, wider decimals, lists or structs
+- `eq`: integers, floats, dates and times, and decimals of up to 64 bits, against one value; not a second column, booleans, text or dictionaries
+- `neq`: integers, floats, dates and times, and decimals of up to 64 bits, against one value; not a second column, booleans, text or dictionaries
+- `lt`: integers, floats, dates and times, and decimals of up to 64 bits, against one value; not a second column, booleans, text or dictionaries
+- `lt_eq`: integers, floats, dates and times, and decimals of up to 64 bits, against one value; not a second column, booleans, text or dictionaries
+- `gt`: integers, floats, dates and times, and decimals of up to 64 bits, against one value; not a second column, booleans, text or dictionaries
+- `gt_eq`: integers, floats, dates and times, and decimals of up to 64 bits, against one value; not a second column, booleans, text or dictionaries
+- `sum, sum_array`: integers, dates, times and float64; not float16, float32 or decimals
+- `sum_checked, sum_array_checked`: integers, dates and times; not floats or decimals
+- `min, min_array, and min_ for each layout`: numbers, dates and times; not booleans, decimals, text or fixed-size binary
+- `max, max_array, and max_ for each layout`: numbers, dates and times; not booleans, decimals, text or fixed-size binary
 
 **Left out on purpose:**
 

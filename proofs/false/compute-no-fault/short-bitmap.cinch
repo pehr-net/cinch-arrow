@@ -1,0 +1,10 @@
+-- | False no-fault: compute/slots.cinch's `bits-word` without its `8 <= size` test, so a bitmap of
+-- fewer than 8 bytes takes the limit below zero.
+import data/core
+import data/nat as nat
+
+whole-word: I64 -> I64 -> Bool
+whole-word size p = 0 <= p && 0 <= size && nat/from-i64 p <= nat/from-i64 size - 8
+
+main: Int
+main = if whole-word 16 8 then 0 else 1

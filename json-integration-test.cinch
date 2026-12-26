@@ -28,8 +28,8 @@
 -- support (archery counts every nonzero status as a failure, so a runner
 -- skips such cases by name); 64 a bad command line.
 
-import arrow/array (arr-binary, arr-bool, arr-float, arr-int, arr-uint, ArrowArray, Batch, column-sum, column-sum-reader, column-sum-slots, Table, with-bool-array, with-float-array, with-int-array, with-str-array)
-import arrow/buf (ArrowError, BadMagic, BadUtf8, bool-slot-of, BoolSlots, Buf, buf-len, count-i64, float-slot-of, FloatSlots, i64-text, int-slot-of, int-slots-kind, IntSlots, Malformed, nat-of, OsError, OutOfRange, Overflow, rd-u8, str-byte-of, str-slot-of, StrSlots, TooLarge, Truncated, uint-slot-of, Unsupported, WrongType)
+import arrow/array (arr-binary, arr-bool, arr-float, arr-int, arr-uint, ArrowArray, Batch, column-sum, column-sum-reader, column-sum-slots, int-width, Table, TBinary, TBool, TFloat, TLargeBinary, TLargeUtf8, TUtf8, with-bool-array, with-float-array, with-int-array, with-str-array)
+import arrow/buf (ArrowError, BadMagic, BadUtf8, bool-slot-of, BoolSlots, Buf, buf-bytes, buf-len, buf-of, count-i64, float-slot-of, FloatSlots, i64-text, int-slot-of, int-slots-kind, IntSlots, Malformed, nat-of, OsError, OutOfRange, Overflow, rd-u8, str-byte-of, str-slot-of, StrSlots, TooLarge, Truncated, uint-slot-of, Unsupported, WrongType)
 import arrow/compress (default-max-out, ipc-read-buf-compressed, ipc-read-buf-compressed-with)
 import arrow/integration (json-table, table-diff)
 import arrow/ipc (ipc-write)
@@ -143,7 +143,8 @@ validate a = do
 
 -- | Whether every top-level array of every batch reads the same through its view
 -- (`with-int-array`, `with-float-array`, `with-bool-array`, `with-str-array`) as through
--- the checked accessors, slot by slot, nulls included.
+-- the checked accessors, slot by slot, nulls included, and every one of a kind that has a view
+-- gives it unless it is empty.
 views-agree: Table -> Bool
 views-agree t = all (\b -> all array-views-agree b.columns) t.batches
 
@@ -152,16 +153,25 @@ array-views-agree a =
   let n = nat-of a.len in
   with-int-array a (\r -> case r of
     Some rd -> int-view-agrees a rd n 0
-    None -> True)
+    None -> eq-i64 a.len 0 || option/is-none (int-width a.kind))
   && with-float-array a (\r -> case r of
     Some rd -> float-view-agrees a rd n 0
-    None -> True)
+    None -> eq-i64 a.len 0 || (case a.kind of
+      TFloat _ -> False
+      _ -> True))
   && with-bool-array a (\r -> case r of
     Some rd -> bool-view-agrees a rd n 0
-    None -> True)
+    None -> eq-i64 a.len 0 || (case a.kind of
+      TBool -> False
+      _ -> True))
   && with-str-array a (\r -> case r of
     Some rd -> str-view-agrees a rd n 0
-    None -> True)
+    None -> eq-i64 a.len 0 || (case a.kind of
+      TUtf8 -> False
+      TBinary -> False
+      TLargeUtf8 -> False
+      TLargeBinary -> False
+      _ -> True))
 
 -- | Whether an accessor's answer and a view's agree: both null, both the same value, or
 -- neither for arrays of this type.
@@ -239,25 +249,31 @@ sums-differ t k at =
               && same-sum (column-sum-reader t (k - 1)) (column-sum-slots t (k - 1)) then sums-differ t (k - 1) (wrapping-sub-i64 at 1)
     else Some (k - 1, wrapping-sub-i64 at 1)
 
+-- | The sums and views of the mapped file, then of a copy of it in memory.
 sums: Args -> [IO] Int
 sums a = do
   mapped <- map-file (path/from-string a.arrow)
   case mapped of
     Err e -> fail-with e
     Ok file -> do
-      read <- ipc-read-buf-compressed-with (\_ -> Ok ()) default-max-out file
-      case read of
-        Err e -> fail-with e
-        Ok t -> case sums-differ t (list/length-nat t.schema) (count-i64 t.schema) of
-          None -> if views-agree t then 0 else do
-            _ <- say "a view reads differently from the checked accessors"
-            1
-          Some (k, at) -> do
-            _ <- say (string/concat "column " (string/concat (i64-text at)
-                       (string/concat ": kernel " (string/concat (sum-text (column-sum t k))
-                         (string/concat ", reader " (string/concat (sum-text (column-sum-reader t k))
-                           (string/concat ", slots " (sum-text (column-sum-slots t k)))))))))
-            1
+      in-place <- sums-of "mapped" file
+      if in-place == 0 then sums-of "in memory" (buf-of (buf-bytes file)) else in-place
+
+sums-of: String -> Buf -> [IO] Int
+sums-of how file = do
+  read <- ipc-read-buf-compressed-with (\_ -> Ok ()) default-max-out file
+  case read of
+    Err e -> fail-with e
+    Ok t -> case sums-differ t (list/length-nat t.schema) (count-i64 t.schema) of
+      None -> if views-agree t then 0 else do
+        _ <- say (string/concat how ": a view reads differently from the checked accessors")
+        1
+      Some (k, at) -> do
+        _ <- say (string/concat how (string/concat ": column " (string/concat (i64-text at)
+                   (string/concat ": kernel " (string/concat (sum-text (column-sum t k))
+                     (string/concat ", reader " (string/concat (sum-text (column-sum-reader t k))
+                       (string/concat ", slots " (sum-text (column-sum-slots t k))))))))))
+        1
 
 -- | Reads the Arrow file with every array's values checked.
 values: Args -> [IO] Int
