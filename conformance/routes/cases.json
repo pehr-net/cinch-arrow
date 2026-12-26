@@ -1,5 +1,5 @@
 {
- "_": "Route cases for cinch-arrow.cinch, run from Rust and Python alike by the kit's exports step (cinch-ports README, m11). An error is the code the module's header gives. From arrow-testing at 5a26d35785ff8761e56d79eebff971f6f737e18c, data/arrow-ipc-stream/integration/: stream and file are cpp-21.0.0/generated_duplicate_fieldnames, big-endian 1.0.0-bigendian/generated_duplicate_fieldnames.arrow_file, v4-stream 0.14.1/generated_map.stream, dictionary 4.0.0-shareddict/generated_shared_dict.arrow_file, zstd 2.0.0-compression/generated_uncompressible_zstd.arrow_file. The rest change one of those: stream-cut is stream's first 700 bytes, file-cut file's first 1000, rows-differ is file with its batch's row count (byte 0x1a0) raised to 2, index-past-dictionary is dictionary with an index (0x2c2) of 3 into 3 entries, offsets-fall is dictionary with a string offset (0x1cc) of 7 before one of 6, buffers-overlap is file with two of its values buffers (0x210, 0x230) stated as the whole body. sum's answers are the DATA of the valid integer slots in the gold files' own JSON: 93 for file, none for big-endian.",
+ "_": "Route cases for cinch-arrow.cinch, run from Rust and Python alike by the kit's exports step (cinch-ports README, m11). An error is the code the module's header gives. From arrow-testing at 5a26d35785ff8761e56d79eebff971f6f737e18c, data/arrow-ipc-stream/integration/: stream and file are cpp-21.0.0/generated_duplicate_fieldnames, big-endian 1.0.0-bigendian/generated_duplicate_fieldnames.arrow_file, v4-stream 0.14.1/generated_map.stream, dictionary 4.0.0-shareddict/generated_shared_dict.arrow_file, zstd 2.0.0-compression/generated_uncompressible_zstd.arrow_file. The rest change one of those: stream-cut is stream's first 700 bytes, file-cut file's first 1000, rows-differ is file with its batch's row count (byte 0x1a0) raised to 2, index-past-dictionary is dictionary with an index (0x2c2) of 3 into 3 entries, offsets-fall is dictionary with a string offset (0x1cc) of 7 before one of 6, buffers-overlap is file with two of its values buffers (0x210, 0x230) stated as the whole body. Three keep every length and offset right and break a rule of the values, so only a reader that looks at them refuses them: null-count-false is file with a column's count of nulls (0x270) lowered from 1 to 0, text-not-utf8 is dictionary with a string's first byte (0x1d8) made 0xff, and map-key-null is v4-stream with the first batch's validity of the map's values, 5 of 7 null, given to its keys instead (nodes 0x21c and 0x22c, buffers 0x1a4 and 0x1d4). sum's answers are the DATA of the valid integer slots in the gold files' own JSON: 93 for file, none for big-endian.",
  "cases": [
   {"name": "check/stream", "export": "check", "args": [{"file": "stream.bin"}], "returns": 0},
   {"name": "check/file", "export": "check", "args": [{"file": "file.bin"}], "returns": 0},
@@ -12,17 +12,35 @@
   {"name": "check/index-past-dictionary", "export": "check", "args": [{"file": "index-past-dictionary.bin"}], "returns": 3},
   {"name": "check/offsets-fall", "export": "check", "args": [{"file": "offsets-fall.bin"}], "returns": 3},
   {"name": "check/buffers-overlap", "export": "check", "args": [{"file": "buffers-overlap.bin"}], "returns": 3},
+  {"name": "check/null-count-false", "export": "check", "args": [{"file": "null-count-false.bin"}], "returns": 3},
+  {"name": "check/text-not-utf8", "export": "check", "args": [{"file": "text-not-utf8.bin"}], "returns": 3},
+  {"name": "check/map-key-null", "export": "check", "args": [{"file": "map-key-null.bin"}], "returns": 3},
   {"name": "check/zstd", "export": "check", "args": [{"file": "zstd.bin"}], "returns": 4},
   {"name": "check/empty", "export": "check", "args": [{"hex": ""}], "returns": 1},
+  {"name": "check/long-rows", "export": "check", "args": [{"file": "long-rows.bin"}], "returns": 0},
+  {"name": "check/long-batches", "export": "check", "args": [{"file": "long-batches.bin"}], "returns": 0},
+  {"name": "check/long-columns", "export": "check", "args": [{"file": "long-columns.bin"}], "returns": 0},
   {"name": "to-ipc-file/stream-cut", "export": "to_ipc_file", "args": [{"file": "stream-cut.bin"}], "error": 1},
   {"name": "to-ipc-file/file-cut", "export": "to_ipc_file", "args": [{"file": "file-cut.bin"}], "error": 2},
   {"name": "to-ipc-file/rows-differ", "export": "to_ipc_file", "args": [{"file": "rows-differ.bin"}], "error": 3},
   {"name": "to-ipc-file/index-past-dictionary", "export": "to_ipc_file", "args": [{"file": "index-past-dictionary.bin"}], "error": 3},
   {"name": "to-ipc-file/offsets-fall", "export": "to_ipc_file", "args": [{"file": "offsets-fall.bin"}], "error": 3},
   {"name": "to-ipc-file/buffers-overlap", "export": "to_ipc_file", "args": [{"file": "buffers-overlap.bin"}], "error": 3},
+  {"name": "to-ipc-file/null-count-false", "export": "to_ipc_file", "args": [{"file": "null-count-false.bin"}], "error": 3},
+  {"name": "to-ipc-file/text-not-utf8", "export": "to_ipc_file", "args": [{"file": "text-not-utf8.bin"}], "error": 3},
+  {"name": "to-ipc-file/map-key-null", "export": "to_ipc_file", "args": [{"file": "map-key-null.bin"}], "error": 3},
   {"name": "to-ipc-file/zstd", "export": "to_ipc_file", "args": [{"file": "zstd.bin"}], "error": 4},
+  {"name": "to-ipc-file/long-rows", "export": "to_ipc_file", "args": [{"file": "long-rows.bin"}], "output_len": 923146, "output_sha256": "6765b9a9546b725421ee7b8a19379996c275ff36c735d056538ef2bca2e2b41c"},
+  {"name": "to-ipc-file/long-batches", "export": "to_ipc_file", "args": [{"file": "long-batches.bin"}], "output_len": 528298, "output_sha256": "8465f17d389032aa301049db28c0f80d5b15d96d3bab50ea9109bd62aea246d9"},
+  {"name": "to-ipc-file/long-columns", "export": "to_ipc_file", "args": [{"file": "long-columns.bin"}], "output_len": 632322, "output_sha256": "b83e84d1bbaa3131081d4ad318aa227997fed0b8ff6dde327f559c284c0d80c1"},
   {"name": "sum/file", "export": "sum", "args": [{"file": "file.bin"}], "returns": 93},
   {"name": "sum/big-endian", "export": "sum", "args": [{"file": "big-endian.bin"}], "returns": 0},
-  {"name": "sum/file-cut", "export": "sum", "args": [{"file": "file-cut.bin"}], "returns": -9223372036854775808}
+  {"name": "sum/null-count-false", "export": "sum", "args": [{"file": "null-count-false.bin"}], "returns": -9223372036854775808},
+  {"name": "sum/text-not-utf8", "export": "sum", "args": [{"file": "text-not-utf8.bin"}], "returns": -9223372036854775808},
+  {"name": "sum/map-key-null", "export": "sum", "args": [{"file": "map-key-null.bin"}], "returns": -9223372036854775808},
+  {"name": "sum/file-cut", "export": "sum", "args": [{"file": "file-cut.bin"}], "returns": -9223372036854775808},
+  {"name": "sum/long-rows", "export": "sum", "args": [{"file": "long-rows.bin"}], "returns": -6522},
+  {"name": "sum/long-batches", "export": "sum", "args": [{"file": "long-batches.bin"}], "returns": 148500},
+  {"name": "sum/long-columns", "export": "sum", "args": [{"file": "long-columns.bin"}], "returns": 198000}
  ]
 }

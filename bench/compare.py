@@ -5,9 +5,9 @@ The program times cinch-arrow, arrow-rs and pyarrow in its own process, each aro
 sum that maps a file, reads its table and sums every column (compare.cinch), all three
 checking the file as far as `--read` says:
 
-  checked          every value: cinch-arrow's ipc-read-valid, arrow-rs as it comes, pyarrow with
+  checked          every value: cinch-arrow's ipc-read-buf, arrow-rs as it comes, pyarrow with
                    validate(full=True). The headline; its record is the bench `compare`.
-  skip-validation  no values: cinch-arrow's ipc-read-buf, arrow-rs with with_skip_validation(true),
+  skip-validation  no values: cinch-arrow's ipc-read-skip-validation, arrow-rs with with_skip_validation(true),
                    pyarrow as it comes. Its record is the bench `compare-skip-validation`.
 
 This writes the files, run-bench.py's int64 file and one per narrower type, runs the program on
@@ -51,7 +51,7 @@ def implementations(read):
     crates = HERE.parent / "routes" / "crates"
     return {
         "cinch-arrow": {"role": "cinch", "package": "cinch-arrow", "version": None,
-                        "via": f"{'ipc-read-valid' if checked else 'ipc-read-buf'}, then column-sum, the bulk kernel",
+                        "via": f"{'ipc-read-buf' if checked else 'ipc-read-skip-validation'}, then column-sum, the bulk kernel",
                         "build": {"opt_level": 2, "lto": "thin"}},
         "arrow-rs": {"role": "rust", "package": "arrow-ipc", "version": record.crate_version(crates / "Cargo.lock", "arrow-ipc"),
                      "build": record.cargo_profile(crates / "Cargo.toml"),

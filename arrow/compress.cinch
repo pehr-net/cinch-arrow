@@ -32,6 +32,7 @@
 import arrow/array (ArrowArray, Table)
 import arrow/buf (ArrowError, Buf, buf-len, buf-of, buf-pinned, buf-slice, Malformed, nat-of, rd-i64, TooLarge, Unsupported)
 import arrow/ipc (Body, Codec, DictBody, ipc-assemble-with, ipc-scan-any, Plain, Scan, Zstd)
+import arrow/validate (validate-array)
 import data/bool as bool
 import data/bytes (bytes-data)
 import data/bytes as bytes
@@ -162,12 +163,12 @@ decode-scan max-out s = do
         Ok bs -> Ok (Scan { sfields = s.sfields, smeta = s.smeta, sbig = s.sbig, sdicts = ds, sbatches = bs })
 
 -- | Read a file or a stream held in any `Buf`, compressed or not, whose compressed buffers
--- decode to at most `max-out` bytes together.
+-- decode to at most `max-out` bytes together, every array's values checked (`arrow/validate`).
 ipc-read-buf-compressed-within: I64 -> Buf -> [IO] Result ArrowError Table
-ipc-read-buf-compressed-within max-out file = ipc-read-buf-compressed-with (\_ -> Ok ()) max-out file
+ipc-read-buf-compressed-within max-out file = ipc-read-buf-compressed-with validate-array max-out file
 
--- | `ipc-read-buf-compressed-within`, `judge` asked about each array as `ipc-assemble-with` asks it:
--- `arrow/validate`'s `validate-array` checks the values.
+-- | `ipc-read-buf-compressed-within` with `judge` in place of that check, asked about each array as
+-- `ipc-assemble-with` asks it. For a file its reader trusts, `\_ -> Ok ()` skips the check.
 ipc-read-buf-compressed-with: (ArrowArray -> Result ArrowError Unit) -> I64 -> Buf -> [IO] Result ArrowError Table
 ipc-read-buf-compressed-with judge max-out file = case ipc-scan-any file of
   Err e -> Err e

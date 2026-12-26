@@ -79,7 +79,7 @@
   "Zstandard bodies, read": {"ours": ["arrow/compress.cinch:ipc-read-buf-compressed"], "tests": ["conformance/2.0.0-compression"]},
   "LZ4 bodies, written": {},
   "Zstandard bodies, written, with a level": {},
-  "What the metadata and buffers state, checked on reading": {"ours": ["arrow/validate.cinch:ipc-read-valid"], "tests": ["conformance/1.0.0-littleendian"]},
+  "What the metadata and buffers state, checked on reading": {"ours": ["arrow/validate.cinch:validate-array"], "tests": ["conformance/1.0.0-littleendian"]},
   "Reading without those checks (with_skip_validation)": {},
   "Refusing misaligned buffers instead of accepting them (with_require_alignment)": {},
   "Limits on the footer's tables and depth, set by the caller": {},

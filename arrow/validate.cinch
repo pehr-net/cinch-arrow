@@ -1,4 +1,4 @@
--- | What `arrow/ipc` does not check when it reads: that each array's stated count of nulls is the
+-- | The checks of an array's values, which `arrow/ipc`'s readers make unless told to skip them: that each array's stated count of nulls is the
 -- number its validity bits mark, and that its values are ones its type allows.
 --
 -- Upstream (upstream.json): apache/arrow apache-arrow-27.0.0 at 90e35ebf8,
@@ -21,19 +21,12 @@
 
 import arrow/array (arr-binary, arr-children, arr-fixed, arr-int, arr-union, arr-utf8, Arrays, ArraysCons, ArraysEnd, ArrowArray, ArrowType, Dense, each-slot, fixed-bytes, has-validity, Micro, Milli, Nano, Second, slot-range, Table, TBinaryView, TDate, TDecimal, TimeUnit, TLargeListView, TLargeUtf8, TListView, TMap, TNull, TTime, TUnion, TUtf8, TUtf8View)
 import arrow/buf (ArrowError, bitmap-bytes, Buf, buf-bytes, buf-equals, buf-len, buf-slice, Malformed, map-list, nat-of, pair-one, rd-u32, rd-u64, rd-u8)
-import arrow/ipc (ipc-assemble-with, ipc-scan-any)
 import data/bool (not)
 import data/core (Cons, Err, List, Nil, None, Ok, Option, Result, Some)
 import data/list as list
 import data/machine (checked-rem-i64, count-ones-u64, count-ones-u8)
 
-export ipc-read-valid, validate-array
-
--- | Read a file or a stream held in any `Buf`, its bodies stored plain, and check every array in it.
-ipc-read-valid: Buf -> Result ArrowError Table
-ipc-read-valid file = do
-  s <-? ipc-scan-any file
-  ipc-assemble-with validate-array s
+export validate-array
 
 -- | An array as `arrow/ipc` reads one, and the arrays within it. A dictionary the array points into
 -- is not looked at: many arrays can share one, so its chunks are checked by themselves.

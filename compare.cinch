@@ -11,10 +11,10 @@
 -- (`pyarrow.compute.sum`), the last two through the routes, declared below. The first
 -- argument says how much every library checks before it trusts the file:
 --
--- - `checked`: every value. cinch-arrow reads with `ipc-read-valid`, arrow-rs as it comes, and
+-- - `checked`: every value. cinch-arrow reads with `ipc-read-buf`, arrow-rs as it comes, and
 --   pyarrow's table is given to `validate(full=True)`.
--- - `skip-validation`: lengths and offsets at most. cinch-arrow reads with `ipc-read-buf`,
---   arrow-rs with `with_skip_validation(true)`, and pyarrow as it comes.
+-- - `skip-validation`: lengths and offsets at most. cinch-arrow reads with
+--   `ipc-read-skip-validation`, arrow-rs with `with_skip_validation(true)`, and pyarrow as it comes.
 --
 -- Each call is timed by portbench's clocks (competitors/src/clocks.rs): the wall
 -- clock, the calling thread's CPU time and the whole process's CPU time, so a
@@ -30,9 +30,8 @@
 
 import arrow/array (array-sum, sum-columns)
 import arrow/buf (i64-text)
-import arrow/ipc (ipc-read-buf)
+import arrow/ipc (ipc-read-buf, ipc-read-skip-validation)
 import arrow/mapped (map-file)
-import arrow/validate (ipc-read-valid)
 import data/core (Cons, Err, Nil, Ok)
 import data/machine as machine
 import data/nat as nat
@@ -80,7 +79,7 @@ cinch-sum checked path = do
   mapped <- map-file (path/from-string path)
   case mapped of
     Err _ -> failed-i64
-    Ok file -> case (if checked then ipc-read-valid file else ipc-read-buf file) of
+    Ok file -> case (if checked then ipc-read-buf file else ipc-read-skip-validation file) of
       Err _ -> failed-i64
       Ok t -> case sum-columns array-sum t of
         Err _ -> failed-i64
