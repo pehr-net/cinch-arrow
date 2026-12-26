@@ -217,7 +217,7 @@ def cases(folder):
                 out.append(Case(f"slice {name}", "slice", data, (start, length)))
                 out.append(Case(f"aggregate {name}", "aggregate", data, (start, length)))
                 kind = RNG.choice(["every", "nothing", "half", "few", "nulls"])
-                for kind in {kind, "half", "nulls"}:
+                for kind in dict.fromkeys([kind, "half", "nulls"]):  # in order, so that the seed decides every file
                     other = folder / f"mask-{len(out)}.arrow"
                     off = RNG.choice([0, 3, 8, 65])
                     save(other, pa.record_batch([mask(length + off, kind)], names=["mask"]))
