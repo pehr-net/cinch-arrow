@@ -5,8 +5,7 @@
 
 import arrow/array (arr-binary, arr-bool, arr-build, arr-dict-slot, arr-fixed, arr-float, arr-from-bools, arr-from-ints, arr-from-strings, arr-int, arr-range, arr-run, arr-uint, arr-union, arr-utf8, arr-utf8-raw, arr-valid, array-sum, arrays-of, ArrowArray, Batch, column-sum, column-sum-reader, column-sum-slots, DictChunks, Field, field, FieldsCons, FieldsEnd, NoDict, sum-columns, Table, TInt, TList, TMap, TStruct, TUtf8, with-dict)
 import arrow/buf (ArrowError, BadUtf8, buf-len, buf-of, i64-text, le32, le64, Malformed, OutOfRange, Overflow, Truncated, WrongType)
-import arrow/ipc (ipc-read, ipc-write)
-import arrow/validate (ipc-read-valid)
+import arrow/ipc (ipc-read, ipc-read-skip-validation, ipc-write)
 import data/bytes as bytes
 import data/bytes/build as build
 import data/core (Cons, Err, List, Nil, None, Ok, Option, Result, Some)
@@ -61,7 +60,7 @@ one-column f n a = Table { schema = [f], metadata = Nil, batches = [Batch { rows
 
 -- | The one column of a table written and read back.
 back: Table -> Option ArrowArray
-back t = case ipc-read (ipc-write t) of
+back t = case ipc-read-skip-validation (buf-of (ipc-write t)) of
   Ok r -> (case r.batches of
     Cons b _ -> (case b.columns of
       Cons a _ -> Some a
@@ -88,7 +87,7 @@ one-map valid keys =
 
 -- | A column written to a file, then read with its values checked.
 validated: Field -> I64 -> ArrowArray -> String
-validated f n a = case ipc-read-valid (buf-of (ipc-write (one-column f n a))) of
+validated f n a = case ipc-read (ipc-write (one-column f n a)) of
   Ok _ -> "read"
   Err (Malformed why) -> why
   Err e -> refusal e

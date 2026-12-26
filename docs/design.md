@@ -98,8 +98,8 @@ settled about Cinch.
   `with-managed`, which keeps the handle alive across each load.
 - **Foreign code stays in one module.** Reading is a pure scan, which slices each
   message's buffers as stored, and a pure assembly, which builds the table from a scan
-  whose buffers are plain. `ipc-read-buf` is the two together and refuses a compressed
-  body. `arrow/compress` decodes a scan's buffers between them, so its `IO` effect,
+  whose buffers are plain. `ipc-read-buf` is the two together, each array's values checked as it is built, and
+  refuses a compressed body; `ipc-read-skip-validation` leaves that check out. `arrow/compress` decodes a scan's buffers between them, so its `IO` effect,
   and the need to link native code, reach only programs that import it, and
   every check the reader makes runs on decoded data.
 - **Codecs in Rust, through the C ABI, without C.** The pinned standard library carries

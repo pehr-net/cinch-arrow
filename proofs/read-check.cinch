@@ -5,7 +5,7 @@
 -- past the end, and exits 0 when both are refused.
 
 import arrow/buf (buf-of)
-import arrow/ipc (ipc-read, ipc-read-buf)
+import arrow/ipc (ipc-read, ipc-read-skip-validation)
 import arrow/mapped (map-file)
 import data/bytes as bytes
 import data/core (Err, Ok)
@@ -22,7 +22,7 @@ main = do
   missing <- map-file (path/from-string "no-such-file.arrow")
   let mapped = (case missing of
     Err _ -> 0
-    Ok b -> (case ipc-read-buf b of
+    Ok b -> (case ipc-read-skip-validation b of
       Err _ -> 0
       Ok _ -> 1))
   small + mapped

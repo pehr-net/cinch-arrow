@@ -21,8 +21,9 @@
 -- Reading is two steps. `ipc-scan` finds every message through the footer and
 -- slices its body into buffers as they are stored; `ipc-assemble` builds the
 -- table from a scan whose buffers are stored plain. `ipc-read-buf` is the two
--- together, so it refuses a compressed body with `Unsupported`, and stays
--- free of foreign code; `arrow/compress` decodes a scan's compressed buffers
+-- together, every array's values checked by `arrow/validate`, and
+-- `ipc-read-skip-validation` the two without that check. Each refuses a
+-- compressed body with `Unsupported`, and stays free of foreign code; `arrow/compress` decodes a scan's compressed buffers
 -- between the two steps, through Rust codecs.
 --
 -- A file whose schema says
@@ -55,6 +56,7 @@ import arrow/array (add-dict, arr-binary, arr-children, arr-int, arr-offset, arr
 import arrow/buf (append, every, filter-list, map-list, some, ArrowError, BadMagic, bitmap-bytes, Buf, buf-bytes, buf-equals, buf-len, buf-of, buf-slice, count-i64, fits, i64-text, le32, le64, Malformed, nat-of, pair-one, pair-two, rd-i32, rd-u32, Unsupported, zeros)
 import arrow/endian (to-little)
 import flatbuffers/build (Builder, builder-new, field-slot, start-table, end-table, slot-bool, slot-u8, slot-i16, slot-i32, slot-i64, slot-offset, create-string, create-vector-offsets, create-vector-structs, create-vector-scalars, finish, finished-data)
+import arrow/validate (validate-array)
 import arrow/metadata (fb-bool, fb-i32, fb-i64, fb-string, fb-table, fb-u16, fb-u8, fb-vector, FbTable, footer-open, message-open, vec-count, vec-i32, vec-i64, vec-table)
 import data/bytes (len)
 import data/bytes as bytes
@@ -69,7 +71,7 @@ import data/result as result
 import data/string as string
 
 export Codec (..), Body (..), DictBody (..), Scan (..)
-export ipc-read, ipc-read-buf, ipc-scan, ipc-scan-stream, ipc-scan-any, ipc-assemble, ipc-assemble-with, ipc-write
+export ipc-read, ipc-read-buf, ipc-read-skip-validation, ipc-scan, ipc-scan-stream, ipc-scan-any, ipc-assemble, ipc-assemble-with, ipc-write
 
 -- A heap value is made per use, by a function of Unit, never held in a
 -- top-level constant: an optimised Cinch build (`--opt-level` 1 or more)
@@ -911,13 +913,22 @@ ipc-assemble-with judge s = do
   batches <-? assemble-batches judge s.sbig s.sfields ds s.sbatches Nil
   Ok (Table { schema = s.sfields, metadata = s.smeta, batches = batches })
 
--- | Read a file or a stream held in any `Buf` whose bodies are stored plain.
+-- | Read a file or a stream held in any `Buf` whose bodies are stored plain, every array's values
+-- checked (`arrow/validate`).
 ipc-read-buf: Buf -> Result ArrowError Table
 ipc-read-buf file = do
   s <-? ipc-scan-any file
+  ipc-assemble-with validate-array s
+
+-- | `ipc-read-buf` without the check of the values, for a file its reader trusts: every length,
+-- offset and index is still tested, so no read leaves the file, but a false count of nulls makes a
+-- null read as a value, and text that is not UTF-8 is found only when it is read.
+ipc-read-skip-validation: Buf -> Result ArrowError Table
+ipc-read-skip-validation file = do
+  s <-? ipc-scan-any file
   ipc-assemble s
 
--- | Read a file held in memory. The table's buffers are views into `file`.
+-- | `ipc-read-buf` of a file held in memory. The table's buffers are views into `file`.
 ipc-read: Bytes -> Result ArrowError Table
 ipc-read file = ipc-read-buf (buf-of file)
 
