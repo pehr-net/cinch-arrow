@@ -7,6 +7,9 @@ no Arrow library.
 
 Use it beside pyarrow or arrow-rs: check the bytes here, then read them there.
 
+**Don't give it data from people you don't trust yet**: a small file made for the purpose can take
+gigabytes of memory, and running out ends your process ([Limits](#limits)).
+
 ## Python
 
 ```python
@@ -36,7 +39,8 @@ Each takes bytes, opens no file and keeps nothing between calls.
   that every offset, view, union slot, run end and dictionary index points at something there, and
   the rules of Arrow C++'s full validation: each column's stated count of nulls is the true one,
   text is UTF-8, no map key is null, and dates, times and decimals are in range. It reads every
-  value, so it takes time in proportion to the file. The other two calls check the same first.
+  value, so an ordinary file takes time in proportion to its size; one made to be slow can take
+  far longer (see [Limits](#limits)). The other two calls check the same first.
 - **`to_ipc_file`** reads a file or a stream, of either byte order and from metadata version 4
   on, and gives the same table as a little-endian file of version 5. Input it refuses raises
   `cinch_arrow.CinchError` in Python and gives `Err` in Rust, each with the same `code`.
@@ -56,12 +60,26 @@ Each takes bytes, opens no file and keeps nothing between calls.
 
 ## Limits
 
+**Don't open Arrow files or streams from people you don't trust yet.** A small file made for the purpose can
+make every reader here, `ipc-read` and the Rust and Python functions, take far more memory or time than its
+size suggests. Found on 2026-12-26 by reading the source; the figures are calculated, not measured, and the
+repairs are still to come:
+
+- **A footer that names one message many times.** Only the bodies' lengths are added up against the file's
+  size, so a message with an empty body may be named any number of times, and one with a small body as often as
+  the sum allows. Its metadata is copied, checked and kept each time. A file of about 0.5 MB that names a
+  message of 300 KB 10,000 times keeps about 3 GB.
+- **A schema whose fields share names or metadata.** Shared text is copied each time a field refers to it. Tens
+  of KB can keep up to about 2 GB, in files and in streams.
+- **Many views of one long text.** The check that text is UTF-8 copies the text of each view, one at a time. A
+  file of 1 MB can make it copy about 16 GB in all, which takes time rather than memory.
+
 - A field declared without nulls that holds one is not refused.
 - Compressed files and streams are refused, with code 4.
 - Each call copies its input once from Rust, and once or twice from Python: twice when it is
   given anything but `bytes`. `to_ipc_file` holds the input and its output together.
-  A file whose buffers overlap, or whose footer lists a message twice, is refused with code 3,
-  so a small file cannot ask for a large copy.
+  A file is refused with code 3 when the buffers of one message hold more than its body, or when
+  the bodies its footer lists hold more than the file.
 - When memory runs out the process ends: there is no exception and no `Err`. The library's own
   heap stops at 8 GiB unless the environment says otherwise. Check the size you can afford.
 - The built library is for Linux on x86-64, glibc.
