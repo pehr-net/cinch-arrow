@@ -12,6 +12,7 @@ import compute/select (filter, slice, take)
 import compute/table (filter-batch, fold-batches, map-batches, project)
 import data/bool (not)
 import data/core (Cons, Err, List, Nil, None, Ok, Option, Result, Some)
+import data/machine (f64-bits)
 import proofs/compute-twins (compute-twins-hold)
 
 same: Option I64 -> Option I64 -> Bool
@@ -87,6 +88,16 @@ answers r x = case r of
   Ok y -> same y x
   Err _ -> False
 
+answers-float: Result ArrowError (Option F64) -> F64 -> Bool
+answers-float r x = case r of
+  Ok (Some y) -> eq-u64 (f64-bits y) (f64-bits x)
+  _ -> False
+
+counts: Result ArrowError I64 -> I64 -> Bool
+counts r n = case r of
+  Ok m -> eq-i64 m n
+  Err _ -> False
+
 main: Int
 main =
   let a = arr-from-ints [Some 5, None, Some (-7), Some 9, Some 2] in
@@ -101,13 +112,8 @@ main =
     else if not (answers (sum a) (Some 9)) || not (answers (sum-checked a) (Some 9)) || not (answers (sum none) None) then 8
     else if not (answers (min a) (Some (-7))) || not (answers (max a) (Some 9)) || not (answers (min none) None) then 9
     else if not (gives (between a (-7) 5) [Some 5, Some 2]) || not (refused (gt a (scalar-float 2.0))) then 12
-    else if not (case sum-float (scalar-float 2.5) of
-        Ok (Some x) -> x == 2.5
-        _ -> False) then 13
-    else if not (case rows-above a 2 of
-        Ok n -> eq-i64 n 4
-        Err _ -> False) then 14
+    else if not (answers-float (sum-float (scalar-float 2.5)) 2.5) then 13
+    else if not (counts (rows-above a 2) 4) then 14
     else if not (text-refused a) then 15
-    else (case count a of
-      Ok n -> if eq-i64 n 4 then 0 else 10
-      Err _ -> 11)
+    else if not (counts (count a) 4) then 10
+    else 0

@@ -1,0 +1,211 @@
+{
+ "date": "2026-12-25",
+ "port_commit": "259b7c1ff",
+ "suite": "generated columns, judged by arrow-rs 60.2.0 and pyarrow 23.0.1",
+ "sections": {
+  "slice, against arrow-rs": {
+   "passed": 232,
+   "total": 232
+  },
+  "slice, mapping and memory alike": {
+   "passed": 232,
+   "total": 232
+  },
+  "slice, against pyarrow": {
+   "passed": 232,
+   "total": 232
+  },
+  "aggregate, against arrow-rs": {
+   "passed": 227,
+   "total": 227
+  },
+  "aggregate, mapping and memory alike": {
+   "passed": 227,
+   "total": 227
+  },
+  "aggregate, against pyarrow": {
+   "passed": 227,
+   "total": 227
+  },
+  "filter, against arrow-rs": {
+   "passed": 601,
+   "total": 601
+  },
+  "filter, mapping and memory alike": {
+   "passed": 601,
+   "total": 601
+  },
+  "filter, against pyarrow": {
+   "passed": 598,
+   "total": 598
+  },
+  "take, against arrow-rs": {
+   "passed": 230,
+   "total": 230
+  },
+  "take, mapping and memory alike": {
+   "passed": 230,
+   "total": 230
+  },
+  "take, against pyarrow": {
+   "passed": 230,
+   "total": 230
+  },
+  "eq, against arrow-rs": {
+   "passed": 226,
+   "total": 226
+  },
+  "eq, mapping and memory alike": {
+   "passed": 226,
+   "total": 226
+  },
+  "eq, against pyarrow": {
+   "passed": 226,
+   "total": 226
+  },
+  "neq, against arrow-rs": {
+   "passed": 225,
+   "total": 225
+  },
+  "neq, mapping and memory alike": {
+   "passed": 225,
+   "total": 225
+  },
+  "neq, against pyarrow": {
+   "passed": 225,
+   "total": 225
+  },
+  "lt, against arrow-rs": {
+   "passed": 225,
+   "total": 225
+  },
+  "lt, mapping and memory alike": {
+   "passed": 225,
+   "total": 225
+  },
+  "lt, against pyarrow": {
+   "passed": 225,
+   "total": 225
+  },
+  "lt_eq, against arrow-rs": {
+   "passed": 225,
+   "total": 225
+  },
+  "lt_eq, mapping and memory alike": {
+   "passed": 225,
+   "total": 225
+  },
+  "lt_eq, against pyarrow": {
+   "passed": 225,
+   "total": 225
+  },
+  "gt, against arrow-rs": {
+   "passed": 226,
+   "total": 226
+  },
+  "gt, mapping and memory alike": {
+   "passed": 226,
+   "total": 226
+  },
+  "gt, against pyarrow": {
+   "passed": 226,
+   "total": 226
+  },
+  "gt_eq, against arrow-rs": {
+   "passed": 225,
+   "total": 225
+  },
+  "gt_eq, mapping and memory alike": {
+   "passed": 225,
+   "total": 225
+  },
+  "gt_eq, against pyarrow": {
+   "passed": 225,
+   "total": 225
+  },
+  "and, against arrow-rs": {
+   "passed": 226,
+   "total": 226
+  },
+  "and, mapping and memory alike": {
+   "passed": 226,
+   "total": 226
+  },
+  "and, against pyarrow": {
+   "passed": 226,
+   "total": 226
+  },
+  "or, against arrow-rs": {
+   "passed": 225,
+   "total": 225
+  },
+  "or, mapping and memory alike": {
+   "passed": 225,
+   "total": 225
+  },
+  "or, against pyarrow": {
+   "passed": 225,
+   "total": 225
+  },
+  "and_kleene, against arrow-rs": {
+   "passed": 226,
+   "total": 226
+  },
+  "and_kleene, mapping and memory alike": {
+   "passed": 226,
+   "total": 226
+  },
+  "and_kleene, against pyarrow": {
+   "passed": 226,
+   "total": 226
+  },
+  "or_kleene, against arrow-rs": {
+   "passed": 225,
+   "total": 225
+  },
+  "or_kleene, mapping and memory alike": {
+   "passed": 225,
+   "total": 225
+  },
+  "or_kleene, against pyarrow": {
+   "passed": 225,
+   "total": 225
+  },
+  "not, against arrow-rs": {
+   "passed": 226,
+   "total": 226
+  },
+  "not, mapping and memory alike": {
+   "passed": 226,
+   "total": 226
+  },
+  "not, against pyarrow": {
+   "passed": 226,
+   "total": 226
+  },
+  "filter_table, against arrow-rs": {
+   "passed": 18,
+   "total": 18
+  },
+  "filter_table, mapping and memory alike": {
+   "passed": 18,
+   "total": 18
+  },
+  "filter_table, against pyarrow": {
+   "passed": 18,
+   "total": 18
+  },
+  "project, against arrow-rs": {
+   "passed": 30,
+   "total": 30
+  },
+  "project, mapping and memory alike": {
+   "passed": 30,
+   "total": 30
+  },
+  "project, against pyarrow": {
+   "passed": 30,
+   "total": 30
+  }
+ }
+}
