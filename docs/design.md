@@ -94,7 +94,9 @@ settled about Cinch.
 - **The mapping lives as long as its views.** A `View` holds the mapping in a
   `Managed` handle (Cinch's reference-counted finalizer), and every slice, array and
   table read from it shares the handle, as Arrow C++'s buffers hold their parent. The
-  last one dropped unmaps the file. A slice's address is used only inside
+  handle is made to unmap the file when the last one is dropped, but with the Cinch
+  version pinned here that does not happen: a mapped file stays mapped until the program
+  ends ([Known faults](../README.md#known-faults)). A slice's address is used only inside
   `with-managed`, which keeps the handle alive across each load.
 - **Foreign code stays in one module.** Reading is a pure scan, which slices each
   message's buffers as stored, and a pure assembly, which builds the table from a scan

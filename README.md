@@ -48,6 +48,12 @@ every value. This one, for files you trust, leaves two things unchecked, and so 
   lengths, offsets and indexes, but not that its text is UTF-8. `arr-utf8` gives `Err BadUtf8` for
   such a string.
 
+**A mapped file stays mapped until the program ends.** With the Cinch version pinned here, dropping
+every array read from a file opened with `map-file` does not unmap it. No data is wrong, but a
+long-running program that opens many files can run out of address space. Such a program can read each
+file into memory instead, with the standard library's `fs/read` and `ipc-read`: that memory is given
+back.
+
 ## Checking every value
 
 `ipc-read`, and `ipc-read-buf` for a file in memory or mapped, refuse a file unless every array's values
