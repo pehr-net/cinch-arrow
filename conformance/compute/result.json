@@ -1,6 +1,6 @@
 {
  "date": "2026-12-25",
- "port_commit": "259b7c1ff",
+ "port_commit": "aa6161c2e",
  "suite": "generated columns, judged by arrow-rs 60.2.0 and pyarrow 23.0.1",
  "sections": {
   "slice, against arrow-rs": {
@@ -28,16 +28,16 @@
    "total": 227
   },
   "filter, against arrow-rs": {
-   "passed": 601,
-   "total": 601
+   "passed": 586,
+   "total": 586
   },
   "filter, mapping and memory alike": {
-   "passed": 601,
-   "total": 601
+   "passed": 586,
+   "total": 586
   },
   "filter, against pyarrow": {
-   "passed": 598,
-   "total": 598
+   "passed": 583,
+   "total": 583
   },
   "take, against arrow-rs": {
    "passed": 230,

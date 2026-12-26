@@ -873,6 +873,8 @@ bounds and free of traps, down to the length and address of a mapped file. The s
 there is a proof that this length belongs to this address, which is reviewed and tested so far.
 
 <!-- coverage:begin -->
+**Of the whole library, 28% (67 of 236) of the planned features are written** and 26% (63 of 236) tested, counted in 2 lists. The figures below are one list's alone.
+
 Counted by feature, so roughly, against the Rust crates arrow-ipc and arrow-schema 60.2.0, and pyarrow.ipc 25.0.1 where it has more: 91 public features, of which 90 are planned here.
 
 | | of all features | of the planned ones |
