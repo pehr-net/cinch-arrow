@@ -20,6 +20,11 @@ but one, a sum loop marked `#[diverges]` that only the timing programs call, to 
 counter a termination proof needs. How the library is made, and why, is
 [docs/design.md](docs/design.md).
 
+Arrow's calculations have begun ([Compute](#compute)): `filter`, `take`, `slice`, the count, sums, least and
+greatest, comparisons with one value, and `and`, `or` and `not`. Every case is compared with arrow-rs and
+pyarrow. Their proofs, too, are about staying inside a buffer and ending; that an answer is right, and that
+`filter` keeps the rows in their order, is tested, not proved.
+
 Not done or not covered: compressed bodies need the codecs of `codecs/`, which are Rust; tensors, sparse
 tensors and Arrow's C data interface are not read or written. The proofs are about termination
 and staying inside a buffer, not that the values read are the right ones, which the gold files
@@ -141,7 +146,7 @@ Arrow's calculations, in modules of their own under `compute/`, as arrow-rs has 
 
 ## What is proved, and what is tested
 
-`run.py prove` has Stage 3 check six claims, and refuse at least one false version of each
+`run.py prove` has Stage 3 check eleven claims, six of the reader and writer and five of the verbs under `compute/`, and refuse at least one false version of each
 ([proofs/result.json](proofs/result.json)). The exact wording, with what is left out, is in
 `port.json` under `proofs`; what the claims rest on is under `environment`.
 
@@ -151,6 +156,14 @@ Arrow's calculations, in modules of their own under `compute/`, as arrow-rs has 
 | `parser/no-fault` | Partly proved | No input makes the reader trap. It rests on the mapping as `parser/bounds` does: a file cut short while it is mapped still faults |
 | `kernel/bounds` | Partly proved | Every index and range taken from a file's data lies in the array it points into. Tested: the column kernels' and slot views' own loads, checked once per buffer, and a union's slots |
 | `effects/pure-core`, `effects/capability-only`, `effects/foreign-listed` | Checked from the types and the source | The reader and writer do no I/O and reach no C symbol; `arrow/mapped` and `arrow/compress`, which do, are outside the first two |
+| `compute:kernel/bounds` | Partly proved | Every load a verb makes is inside the count or size its loop is given, and every store inside the result's own buffer. By reading, not proved: that this count or size is that of the address loaded from |
+| `compute:kernel/no-overflow` | Partly proved | No array makes a verb trap. A load by address rests on its address and size, as in `compute:kernel/bounds`; running out of memory is left out, and a `take`'s result is as large as its row numbers ask |
+| `compute:kernel/bounded-output` | Partly proved | Every loop of a verb ends. Tested: that a result is no larger than the rows kept or asked for |
+| `compute:effects/pure-core` | Checked from the types and the source | No verb does I/O. Left out: a store into a buffer the caller holds, which no type shows; by reading, a verb stores only into buffers it made |
+| `compute:effects/foreign-listed` | Checked from the source | The verbs reach no C symbol of their own; what the standard library calls is the compiler's |
+
+No claim says that a verb's answer is right, or that `filter` keeps the rows in their order. Both are
+tested: `run.py compute` compares every case with arrow-rs and pyarrow.
 
 Beside the claims:
 
