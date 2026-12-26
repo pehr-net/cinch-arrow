@@ -12,6 +12,9 @@ code disagrees with it, the bug is ours, and an unclear point in the specificati
 question for the Arrow project, not ours to settle in code. Cinch is its authors'; the
 patches in the Cinch Patch Series are offered to them, theirs to take, change or refuse.
 
+**Don't open files from people you don't trust yet**: a small one made for the purpose can take gigabytes of memory
+([Large and hostile files](#large-and-hostile-files)).
+
 **Status: conformant.** At Cinch `dd48b4847` (2026-12-24), on Stage 3 with no patches and
 built with the library files of cinch-flatbuffers 0.1.2, the release pinned here, the round
 trip, the malformed files and all 91 of Arrow's gold files pass, and every claim of
@@ -60,7 +63,8 @@ fault above; this check refuses it. C++ also accepts the lowest integer of a dec
 precision, which has more digits than the precision allows; this check refuses it. A field declared
 without nulls that holds one is not refused, as in C++.
 
-The check reads every value once, so opening a file takes time in proportion to its size.
+The check reads every value once, so opening an ordinary file takes time in proportion to its size. A file made
+to be slow can take far longer ([Large and hostile files](#large-and-hostile-files)).
 `ipc-read-skip-validation` looks only at lengths, offsets and indexes. That the check finds every breach is tested, not proved.
 
 **Before 2026-12-25 `ipc-read` did not make this check**, and `ipc-read-valid` did. A program that called
@@ -69,12 +73,26 @@ then: their `ipc-read-buf` is what is now `ipc-read-skip-validation`.
 
 ## Large and hostile files
 
+**Don't open Arrow files or streams from people you don't trust yet.** A small file made for the purpose can
+make every reader here, `ipc-read` and the Rust and Python functions, take far more memory or time than its
+size suggests. Found on 2026-12-26 by reading the source; the figures are calculated, not measured, and the
+repairs are still to come:
+
+- **A footer that names one message many times.** Only the bodies' lengths are added up against the file's
+  size, so a message with an empty body may be named any number of times, and one with a small body as often as
+  the sum allows. Its metadata is copied, checked and kept each time. A file of about 0.5 MB that names a
+  message of 300 KB 10,000 times keeps about 3 GB.
+- **A schema whose fields share names or metadata.** Shared text is copied each time a field refers to it. Tens
+  of KB can keep up to about 2 GB, in files and in streams.
+- **Many views of one long text.** The check that text is UTF-8 copies the text of each view, one at a time. A
+  file of 1 MB can make it copy about 16 GB in all, which takes time rather than memory.
+
 On 2026-12-25 the Rust and Python functions were run on threads with stacks of 2 and 8 MiB. Files
 with 300,000 columns, 400,000 buffers in one column, 100,000 batches, 300,000 children of one struct
 and 3,000 dictionary columns, and one column of 48 MB, were each read and written back as the same
-table pyarrow reads. A file whose buffers all name the same bytes, or whose footer lists one batch
-twice, is refused: each is a way for a small file to ask for much more memory than it holds. Types
-nested deeper than 64 are refused too. Memory still grows with the file: writing the one of 300,000
+table pyarrow reads. A file is refused when the buffers of one message hold more than its body, or when
+the bodies its footer lists hold more than the file: each is a way for a small file to ask for much more
+memory than it holds. Types nested deeper than 64 are refused too. Memory still grows with the file: writing the one of 300,000
 columns, 48 MB, took about 1 GB.
 
 **This needs cinch-flatbuffers 0.1.2 or later**, which `package.toml` pins. With 0.1.1, writing a file
